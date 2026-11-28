@@ -73,6 +73,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const shortcuts = {
     rename: useShortcut("renameSession"),
     sibling: useShortcut("newSiblingSession"),
+    changes: useShortcut("openChanges"),
     close: useShortcut("closeSession"),
   };
 
@@ -312,6 +313,16 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         testId: "menu-new-sibling",
       },
     ];
+    if (session.git) {
+      items.push({
+        label: "Show changes",
+        shortcut: shortcuts.changes,
+        onSelect: () => {
+          workbench.openChanges(id);
+        },
+        testId: "menu-show-changes",
+      });
+    }
     if (session.state.status === "dormant") {
       items.push({
         label: "Resume",
