@@ -58,6 +58,8 @@ crates/
     src/session.rs         Terminal sessions: registry, output batching, flow control
     src/workspace.rs       Sessions as the user sees them: model, projects and Git,
                            launching, layout, state file, change notifications
+    src/preview.rs         Links to files printed by sessions: resolving, tokens,
+                           reading, Git diffs, the external editor, watching
     src/config.rs          User configuration
     src/diagnostics/       Logging, panic capture, redaction, diagnostics bundle
 apps/
@@ -78,6 +80,7 @@ apps/
       src/e2e.rs           Hooks for the end-to-end tests, only in builds made for them
       src/terminal.rs      Terminals of the app: channels, window ownership, shutdown
       src/workspace.rs     Workspace of the app: state directory, change events, window
+      src/preview.rs       Previews of the app: the image protocol, the change event
       src/contract.rs      Test that keeps lib/ipc.contract.json true to the Rust types
       capabilities/        Tauri permissions granted to the windows
       tauri.conf.json      Tauri configuration
