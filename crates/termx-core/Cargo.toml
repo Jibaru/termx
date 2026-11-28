@@ -40,6 +40,14 @@ tokio = { version = "1.54.1", default-features = false, features = ["io-util", "
 # Already part of the dependency tree.
 getrandom = "0.3.4"
 
+# Links and previews (`preview`). Watching the files of open previews, with
+# FSEvents, inotify or ReadDirectoryChangesW (CC0-1.0, a public domain
+# dedication: no conditions at all). `file://` addresses of links, through
+# the parser of the WHATWG URL standard; already part of the dependency
+# tree, through Tauri.
+notify = "9.0.0"
+url = "2.5.9"
+
 # Used on Unix to wait on the PTY and a wake-up pipe at the same time, so the
 # reader thread can always be stopped. Already part of the dependency tree
 # through portable-pty.

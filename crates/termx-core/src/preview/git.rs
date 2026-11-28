@@ -1,0 +1,737 @@
+//! What changed in a repository, from the `git` the user has installed.
+//!
+//! # Why `git` itself
+//!
+//! termx reads the branch from the metadata of Git directly (see
+//! [`project`](crate::workspace::project)), but a diff needs the index, the
+//! objects (packed and compressed), rename detection, `.gitattributes`,
+//! `core.autocrlf` and the rules of worktrees and submodules. The `git`
+//! the user runs already does all of that exactly as they expect, costs
+//! nothing in the size of termx, and is fast on large repositories (it
+//! uses the untracked cache and the split index the user set up). A
+//! library would add megabytes (`gix`) or a C build and the GPL with the
+//! linking exception (`git2`), for answers that could differ from the
+//! user's `git status`. Claude Code needs `git`, so it is there where
+//! termx is used; without it the views say so instead of failing.
+//!
+//! # How it is run
+//!
+//! Found on the `PATH` of the user's login shell, never through a shell,
+//! with the arguments as data, nothing on its input, a timeout, and a cap
+//! on what is read of its output (see [`program::run`]). With
+//! `GIT_OPTIONAL_LOCKS=0`, so that it never takes the lock of the index
+//! from a `git` the user runs at the same time; without a pager, colours,
+//! external diff programs or text conversion filters; with literal path
+//! specifications, so that a name with `*` in it is only that name; and
+//! with `core.fsmonitor` off, which keeps a repository that was handed to
+//! the user (an archive with its `.git` folder) from running a program of
+//! its choosing when termx looks at it. The clean filters of
+//! `.gitattributes` (Git LFS) run as they do for the user's own `git diff`.
+//!
+//! Nothing of what `git` prints is logged.
+
+use std::ffi::{OsStr, OsString};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::time::Duration;
+
+use serde::Serialize;
+
+use super::program::{self, Output, RunError};
+use super::read::{self, MAX_TEXT_BYTES};
+
+/// Longest a `git` command may take.
+pub const GIT_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Most of a diff that is read. Past that it is cut and marked truncated.
+pub const MAX_DIFF_BYTES: u64 = 2 * 1024 * 1024;
+
+/// Most lines of a diff that are kept.
+pub const MAX_DIFF_LINES: usize = 20_000;
+
+/// Most of the output of `git status` that is read.
+pub const MAX_STATUS_BYTES: u64 = 8 * 1024 * 1024;
+
+/// Most changed files that are listed.
+pub const MAX_CHANGES: usize = 5000;
+
+/// Why there is no diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Unavailable {
+    /// `git` is not installed, or not on the `PATH` of the user's shell.
+    GitMissing,
+    /// The file or the folder is in no repository.
+    NotARepository,
+    /// The path is a folder: only files have a diff.
+    Directory,
+    /// `git` did not answer in time.
+    TimedOut,
+    /// `git` failed: the repository is not the user's (`safe.directory`),
+    /// or is broken.
+    Failed,
+}
+
+impl Unavailable {
+    /// What to tell the user.
+    #[must_use]
+    pub fn message(self) -> &'static str {
+        match self {
+            Self::GitMissing => "Git is not installed, or termx cannot find it on your PATH.",
+            Self::NotARepository => "This is not in a Git repository.",
+            Self::Directory => "A folder has no diff of its own.",
+            Self::TimedOut => "Git did not answer in time.",
+            Self::Failed => "Git could not read this repository.",
+        }
+    }
+}
+
+/// What kind of line of a diff.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LineKind {
+    /// The same on both sides.
+    Context,
+    /// Only in the new version.
+    Add,
+    /// Only in the old version.
+    Del,
+}
+
+/// One line of a hunk.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DiffLine {
+    /// What it is.
+    pub kind: LineKind,
+    /// Its number in the old version, for context and removed lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub old_line: Option<u32>,
+    /// Its number in the new version, for context and added lines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub new_line: Option<u32>,
+    /// The text, without its line ending (`\r\n` included).
+    pub text: String,
+}
+
+/// One hunk of a diff.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Hunk {
+    /// Its header: `@@ -1,3 +1,4 @@ fn main`.
+    pub header: String,
+    /// Its lines.
+    pub lines: Vec<DiffLine>,
+}
+
+/// The changes of a file against the last commit: what is staged and what
+/// is not, together.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileDiff {
+    /// Whether there is a diff to show. When not, [`reason`](Self::reason)
+    /// says why.
+    pub available: bool,
+    /// Why not, for the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Why not, for the frontend.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason_kind: Option<Unavailable>,
+    /// What changed. Empty when nothing did.
+    pub hunks: Vec<Hunk>,
+    /// The diff is longer than what is shown.
+    pub truncated: bool,
+    /// The file is binary: Git shows no lines for it.
+    pub binary: bool,
+    /// The status of the file, when it changed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<ChangeStatus>,
+}
+
+impl FileDiff {
+    pub(crate) fn unavailable(why: Unavailable) -> Self {
+        Self {
+            available: false,
+            reason: Some(why.message().to_owned()),
+            reason_kind: Some(why),
+            hunks: Vec::new(),
+            truncated: false,
+            binary: false,
+            status: None,
+        }
+    }
+}
+
+/// How a file changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ChangeStatus {
+    /// Its content or its mode changed.
+    Modified,
+    /// It is new in the index.
+    Added,
+    /// It was removed.
+    Deleted,
+    /// It was moved, maybe with changes.
+    Renamed,
+    /// Git does not track it.
+    Untracked,
+}
+
+/// One changed file, as `git status` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Change {
+    /// Its path relative to the root of the working tree, with `/`.
+    pub path: String,
+    /// How it changed.
+    pub status: ChangeStatus,
+    /// Where it was renamed from.
+    pub old_path: Option<String>,
+}
+
+/// The changed files of a working tree.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Changes {
+    /// The root of the working tree.
+    pub root: PathBuf,
+    /// The files, in the order of `git status`.
+    pub files: Vec<Change>,
+    /// More files changed than [`MAX_CHANGES`].
+    pub truncated: bool,
+}
+
+/// Runs the user's `git`.
+#[derive(Debug, Clone)]
+pub struct Git {
+    program: PathBuf,
+    path_value: Option<OsString>,
+}
+
+impl Git {
+    /// The `git` on `search_path`, if there is one.
+    #[must_use]
+    pub fn find(search_path: Option<&OsStr>) -> Option<Self> {
+        let program = program::find_program("git", search_path)?;
+        Some(Self {
+            program,
+            path_value: program::path_value(search_path),
+        })
+    }
+
+    fn command(&self, dir: &Path) -> Command {
+        let mut command = Command::new(&self.program);
+        command
+            .current_dir(dir)
+            .args([
+                "--no-pager",
+                "-c",
+                "core.quotepath=off",
+                "-c",
+                "core.fsmonitor=false",
+                "-c",
+                "color.ui=never",
+            ])
+            .env("GIT_OPTIONAL_LOCKS", "0")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .env("GIT_LITERAL_PATHSPECS", "1")
+            .env("LC_ALL", "C")
+            .env_remove("GIT_DIR")
+            .env_remove("GIT_WORK_TREE")
+            .env_remove("GIT_INDEX_FILE")
+            .env_remove("GIT_OBJECT_DIRECTORY")
+            .env_remove("GIT_COMMON_DIR")
+            .env_remove("GIT_EXTERNAL_DIFF");
+        if let Some(path) = &self.path_value {
+            command.env("PATH", path);
+        }
+        command
+    }
+
+    fn run(&self, dir: &Path, args: &[&OsStr], limit: u64) -> Result<Output, Unavailable> {
+        let mut command = self.command(dir);
+        command.args(args);
+        match program::run(command, GIT_TIMEOUT, limit) {
+            Ok(output) => Ok(output),
+            Err(RunError::TimedOut) => Err(Unavailable::TimedOut),
+            Err(RunError::Spawn(_)) => Err(Unavailable::GitMissing),
+        }
+    }
+
+    /// The root of the working tree `dir` is in: the repository, linked
+    /// worktree or submodule.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable::NotARepository`] outside one.
+    pub fn work_tree(&self, dir: &Path) -> Result<PathBuf, Unavailable> {
+        let output = self.run(
+            dir,
+            &[OsStr::new("rev-parse"), OsStr::new("--show-toplevel")],
+            64 * 1024,
+        )?;
+        if !output.success {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            return Err(if stderr.contains("not a git repository") {
+                Unavailable::NotARepository
+            } else {
+                Unavailable::Failed
+            });
+        }
+        let text = String::from_utf8_lossy(&output.stdout);
+        let root = text.trim_end_matches(['\r', '\n']);
+        if root.is_empty() {
+            // Inside the `.git` folder, or a bare repository.
+            return Err(Unavailable::NotARepository);
+        }
+        Ok(crate::workspace::project::normalize(Path::new(root)))
+    }
+
+    /// What to compare with: `HEAD`, or the empty tree in a repository
+    /// with no commit yet.
+    fn base(&self, root: &Path) -> Result<String, Unavailable> {
+        let head = self.run(
+            root,
+            &[
+                OsStr::new("rev-parse"),
+                OsStr::new("--verify"),
+                OsStr::new("-q"),
+                OsStr::new("HEAD^{commit}"),
+            ],
+            1024,
+        )?;
+        if head.success {
+            return Ok("HEAD".to_owned());
+        }
+        let empty = self.run(
+            root,
+            &[
+                OsStr::new("hash-object"),
+                OsStr::new("-t"),
+                OsStr::new("tree"),
+                OsStr::new("--stdin"),
+            ],
+            1024,
+        )?;
+        let hash = String::from_utf8_lossy(&empty.stdout).trim().to_owned();
+        if !empty.success || hash.is_empty() {
+            return Err(Unavailable::Failed);
+        }
+        Ok(hash)
+    }
+
+    /// The changed files of the working tree `root`.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable`] when `git` cannot tell.
+    pub fn changes(&self, root: &Path, paths: &[&str]) -> Result<Changes, Unavailable> {
+        let mut args: Vec<&OsStr> = [
+            "status",
+            "--porcelain=v2",
+            "-z",
+            "--untracked-files=all",
+            "--find-renames",
+        ]
+        .iter()
+        .map(OsStr::new)
+        .collect();
+        if !paths.is_empty() {
+            args.push(OsStr::new("--"));
+            args.extend(paths.iter().map(OsStr::new));
+        }
+        let output = self.run(root, &args, MAX_STATUS_BYTES)?;
+        if !output.success && !output.truncated {
+            return Err(Unavailable::Failed);
+        }
+        let (files, truncated) = parse_status(&output.stdout, MAX_CHANGES);
+        Ok(Changes {
+            root: root.to_owned(),
+            files,
+            truncated: truncated || output.truncated,
+        })
+    }
+
+    /// The diff of the file `relative` in the working tree `root` against
+    /// the last commit, staged and unstaged changes together.
+    #[must_use]
+    pub fn file_diff(&self, root: &Path, relative: &str, old_relative: Option<&str>) -> FileDiff {
+        match self.try_file_diff(root, relative, old_relative) {
+            Ok(diff) => diff,
+            Err(why) => FileDiff::unavailable(why),
+        }
+    }
+
+    fn try_file_diff(
+        &self,
+        root: &Path,
+        relative: &str,
+        old_relative: Option<&str>,
+    ) -> Result<FileDiff, Unavailable> {
+        let mut paths = vec![relative];
+        paths.extend(old_relative);
+        let changes = self.changes(root, &paths)?;
+        let status = changes
+            .files
+            .iter()
+            .find(|change| change.path == relative)
+            .or_else(|| changes.files.first());
+        let Some(change) = status else {
+            return Ok(FileDiff {
+                available: true,
+                reason: None,
+                reason_kind: None,
+                hunks: Vec::new(),
+                truncated: false,
+                binary: false,
+                status: None,
+            });
+        };
+        if change.status == ChangeStatus::Untracked {
+            let mut diff = untracked_diff(&root.join(relative));
+            diff.status = Some(ChangeStatus::Untracked);
+            return Ok(diff);
+        }
+        let status = change.status;
+        let old = change.old_path.clone().or(old_relative.map(str::to_owned));
+        let base = self.base(root)?;
+        let words = [
+            "diff",
+            "--no-color",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--find-renames",
+            "--src-prefix=a/",
+            "--dst-prefix=b/",
+            base.as_str(),
+            "--",
+            relative,
+        ];
+        let mut args: Vec<&OsStr> = words.iter().map(OsStr::new).collect();
+        if let Some(old) = &old {
+            args.push(OsStr::new(old.as_str()));
+        }
+        let output = self.run(root, &args, MAX_DIFF_BYTES)?;
+        if !output.success && !output.truncated {
+            return Err(Unavailable::Failed);
+        }
+        let mut diff = parse_diff(&output.stdout, MAX_DIFF_LINES);
+        diff.truncated |= output.truncated;
+        diff.status = Some(status);
+        Ok(diff)
+    }
+}
+
+/// The diff of a file Git does not track: all of it, added.
+fn untracked_diff(path: &Path) -> FileDiff {
+    let mut diff = FileDiff {
+        available: true,
+        reason: None,
+        reason_kind: None,
+        hunks: Vec::new(),
+        truncated: false,
+        binary: false,
+        status: None,
+    };
+    let Ok((file, metadata)) = read::open_regular(path) else {
+        return diff;
+    };
+    let mut bytes = Vec::new();
+    let _ = std::io::Read::read_to_end(
+        &mut std::io::Read::take(file, MAX_TEXT_BYTES + 1),
+        &mut bytes,
+    );
+    let cut = bytes.len() as u64 > MAX_TEXT_BYTES || metadata.len() > MAX_TEXT_BYTES;
+    bytes.truncate(usize::try_from(MAX_TEXT_BYTES).unwrap_or(usize::MAX));
+    let Some(decoded) = read::decode(&bytes, cut) else {
+        diff.binary = true;
+        return diff;
+    };
+    let mut lines = Vec::new();
+    for (index, text) in decoded.text.lines().enumerate() {
+        if lines.len() == MAX_DIFF_LINES {
+            diff.truncated = true;
+            break;
+        }
+        lines.push(DiffLine {
+            kind: LineKind::Add,
+            old_line: None,
+            new_line: u32::try_from(index + 1).ok(),
+            text: text.trim_end_matches('\r').to_owned(),
+        });
+    }
+    diff.truncated |= cut;
+    if !lines.is_empty() {
+        diff.hunks.push(Hunk {
+            header: format!("@@ -0,0 +1,{} @@", lines.len()),
+            lines,
+        });
+    }
+    diff
+}
+
+/// Reads the output of `git status --porcelain=v2 -z`. Returns at most
+/// `limit` files, and whether there were more.
+fn parse_status(output: &[u8], limit: usize) -> (Vec<Change>, bool) {
+    let mut files = Vec::new();
+    let mut fields = output.split(|&b| b == 0);
+    while let Some(field) = fields.next() {
+        let entry = String::from_utf8_lossy(field);
+        let mut parts = entry.splitn(2, ' ');
+        let (Some(kind), Some(rest)) = (parts.next(), parts.next()) else {
+            continue;
+        };
+        let change = match kind {
+            "1" => after_fields(rest, 7).map(|(xy, path)| Change {
+                status: status_of(xy),
+                path: path.to_owned(),
+                old_path: None,
+            }),
+            "2" => after_fields(rest, 8).map(|(_, path)| Change {
+                status: ChangeStatus::Renamed,
+                path: path.to_owned(),
+                old_path: fields
+                    .next()
+                    .map(|old| String::from_utf8_lossy(old).into_owned()),
+            }),
+            "u" => after_fields(rest, 9).map(|(_, path)| Change {
+                status: ChangeStatus::Modified,
+                path: path.to_owned(),
+                old_path: None,
+            }),
+            "?" => Some(Change {
+                status: ChangeStatus::Untracked,
+                path: rest.to_owned(),
+                old_path: None,
+            }),
+            _ => None,
+        };
+        if let Some(change) = change {
+            if files.len() == limit {
+                return (files, true);
+            }
+            files.push(change);
+        }
+    }
+    (files, false)
+}
+
+/// Skips `count` space-separated fields of an entry of `git status`, and
+/// returns the first (`XY`) and what follows them: the path, which may
+/// contain spaces.
+fn after_fields(rest: &str, count: usize) -> Option<(&str, &str)> {
+    let mut parts = rest.splitn(count + 1, ' ');
+    let xy = parts.next()?;
+    let path = parts.nth(count - 1)?;
+    (!path.is_empty()).then_some((xy, path))
+}
+
+/// How a file changed, from the `XY` of `git status` (index, then working
+/// tree).
+fn status_of(xy: &str) -> ChangeStatus {
+    let mut letters = xy.chars();
+    let (x, y) = (letters.next().unwrap_or('.'), letters.next().unwrap_or('.'));
+    if x == 'D' || y == 'D' {
+        ChangeStatus::Deleted
+    } else if x == 'A' || y == 'A' {
+        ChangeStatus::Added
+    } else {
+        ChangeStatus::Modified
+    }
+}
+
+/// Reads a unified diff as `git diff` prints it, keeping at most `limit`
+/// lines.
+fn parse_diff(output: &[u8], limit: usize) -> FileDiff {
+    let mut diff = FileDiff {
+        available: true,
+        reason: None,
+        reason_kind: None,
+        hunks: Vec::new(),
+        truncated: false,
+        binary: false,
+        status: None,
+    };
+    let mut old_line = 0u32;
+    let mut new_line = 0u32;
+    let mut count = 0usize;
+    let mut in_hunk = false;
+    for raw in output.split(|&b| b == b'\n') {
+        let raw = raw.strip_suffix(b"\r").unwrap_or(raw);
+        if raw.starts_with(b"diff --git ") {
+            in_hunk = false;
+            continue;
+        }
+        if !in_hunk {
+            if raw.starts_with(b"Binary files ") || raw.starts_with(b"GIT binary patch") {
+                diff.binary = true;
+            }
+            if !raw.starts_with(b"@@ ") {
+                continue;
+            }
+        }
+        if raw.starts_with(b"@@ ") {
+            let header = String::from_utf8_lossy(raw).into_owned();
+            let Some((old_start, new_start)) = hunk_starts(&header) else {
+                in_hunk = false;
+                continue;
+            };
+            old_line = old_start;
+            new_line = new_start;
+            in_hunk = true;
+            diff.hunks.push(Hunk {
+                header,
+                lines: Vec::new(),
+            });
+            continue;
+        }
+        let Some(hunk) = diff.hunks.last_mut() else {
+            continue;
+        };
+        let (kind, text) = match raw.first() {
+            Some(b' ') => (LineKind::Context, &raw[1..]),
+            Some(b'+') => (LineKind::Add, &raw[1..]),
+            Some(b'-') => (LineKind::Del, &raw[1..]),
+            // `\ No newline at end of file`.
+            Some(b'\\') => continue,
+            // The empty piece after the last line ending.
+            None => continue,
+            Some(_) => {
+                in_hunk = false;
+                continue;
+            }
+        };
+        if count == limit {
+            diff.truncated = true;
+            break;
+        }
+        count += 1;
+        let (old, new) = match kind {
+            LineKind::Context => (Some(old_line), Some(new_line)),
+            LineKind::Add => (None, Some(new_line)),
+            LineKind::Del => (Some(old_line), None),
+        };
+        if old.is_some() {
+            old_line = old_line.saturating_add(1);
+        }
+        if new.is_some() {
+            new_line = new_line.saturating_add(1);
+        }
+        hunk.lines.push(DiffLine {
+            kind,
+            old_line: old,
+            new_line: new,
+            text: String::from_utf8_lossy(text)
+                .trim_end_matches('\r')
+                .to_owned(),
+        });
+    }
+    diff
+}
+
+/// The first old and new line numbers of a hunk header
+/// (`@@ -12,3 +14,5 @@`).
+fn hunk_starts(header: &str) -> Option<(u32, u32)> {
+    let mut parts = header.split(' ');
+    parts.next()?;
+    let old = parts.next()?.strip_prefix('-')?;
+    let new = parts.next()?.strip_prefix('+')?;
+    let start = |range: &str| range.split(',').next()?.parse::<u32>().ok();
+    Some((start(old)?, start(new)?))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn unified_diffs_are_read_into_hunks() {
+        let output = b"diff --git a/x.txt b/x.txt\n\
+index 1..2 100644\n\
+--- a/x.txt\n\
++++ b/x.txt\n\
+@@ -1,3 +1,3 @@ fn main\n \
+one\n\
+-two\r\n\
++deux\r\n \
+three\n\
+\\ No newline at end of file\n\
+@@ -10 +10,2 @@\n\
++ten\n \
+eleven\n";
+        let diff = parse_diff(output, 100);
+        assert!(!diff.binary && !diff.truncated);
+        assert_eq!(diff.hunks.len(), 2);
+        assert_eq!(diff.hunks[0].header, "@@ -1,3 +1,3 @@ fn main");
+        let lines: Vec<_> = diff.hunks[0]
+            .lines
+            .iter()
+            .map(|l| (l.kind, l.old_line, l.new_line, l.text.as_str()))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                (LineKind::Context, Some(1), Some(1), "one"),
+                (LineKind::Del, Some(2), None, "two"),
+                (LineKind::Add, None, Some(2), "deux"),
+                (LineKind::Context, Some(3), Some(3), "three"),
+            ]
+        );
+        assert_eq!(diff.hunks[1].lines[0].new_line, Some(10));
+        assert_eq!(diff.hunks[1].lines[1].old_line, Some(10));
+        assert_eq!(diff.hunks[1].lines[1].new_line, Some(11));
+    }
+
+    #[test]
+    fn long_diffs_are_cut() {
+        let mut output = b"@@ -1,100 +1,100 @@\n".to_vec();
+        for i in 0..100 {
+            output.extend_from_slice(format!("+line {i}\n").as_bytes());
+        }
+        let diff = parse_diff(&output, 10);
+        assert!(diff.truncated);
+        assert_eq!(diff.hunks[0].lines.len(), 10);
+    }
+
+    #[test]
+    fn binary_diffs_have_no_lines() {
+        let diff = parse_diff(
+            b"diff --git a/x.png b/x.png\nindex 1..2\nBinary files a/x.png and b/x.png differ\n",
+            100,
+        );
+        assert!(diff.binary);
+        assert!(diff.hunks.is_empty());
+    }
+
+    #[test]
+    fn statuses_are_read_from_the_porcelain_format() {
+        let output = b"1 .M N... 100644 100644 100644 abc abc src/main.rs\0\
+1 A. N... 000000 100644 100644 000 abc new file.txt\0\
+1 .D N... 100644 100644 000000 abc abc gone.txt\0\
+2 R. N... 100644 100644 100644 abc abc R100 to.txt\0from.txt\0\
+u UU N... 100644 100644 100644 100644 a b c conflict.txt\0\
+? untracked dir/x.md\0\
+1 .M S.M. 160000 160000 160000 abc abc sub\0";
+        let (files, truncated) = parse_status(output, 100);
+        assert!(!truncated);
+        let got: Vec<_> = files
+            .iter()
+            .map(|c| (c.path.as_str(), c.status, c.old_path.as_deref()))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("src/main.rs", ChangeStatus::Modified, None),
+                ("new file.txt", ChangeStatus::Added, None),
+                ("gone.txt", ChangeStatus::Deleted, None),
+                ("to.txt", ChangeStatus::Renamed, Some("from.txt")),
+                ("conflict.txt", ChangeStatus::Modified, None),
+                ("untracked dir/x.md", ChangeStatus::Untracked, None),
+                ("sub", ChangeStatus::Modified, None),
+            ]
+        );
+        let (files, truncated) = parse_status(output, 2);
+        assert!(truncated);
+        assert_eq!(files.len(), 2);
+    }
+}
