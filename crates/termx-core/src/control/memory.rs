@@ -17,8 +17,8 @@ use termx_protocol::control::{
     Binding, ConfigPatch, DiffEntry, Keybindings, Problem, Severity, Theme,
 };
 
-use super::settings::{Applied, ConfigError, ConfigService};
 use crate::pty::lock;
+use termx_protocol::service::{Applied, ConfigError, ConfigService};
 
 /// A configuration in memory. See the [module documentation](self).
 #[derive(Debug)]

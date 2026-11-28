@@ -57,7 +57,7 @@ impl ClaudeState {
         let ui = Arc::new(WindowUi::default());
         let controller = Arc::new(Controller::new(
             workspace,
-            termx_core::control::direct_config(),
+            termx_core::control::user_config(),
             Arc::clone(&ui) as Arc<dyn Ui>,
         ));
         let server = match Server::start(

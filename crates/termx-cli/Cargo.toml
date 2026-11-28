@@ -22,8 +22,11 @@ termx-protocol = { workspace = true }
 clap = { version = "4.6.7", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions", "derive", "wrap_help"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
-# The configuration file outside termx (`termx_core::control::direct_config`).
-termx-core = { workspace = true }
+# Not termx-core: it links system frameworks (CoreFoundation, Foundation
+# and libobjc on macOS) whose loading would add more than a millisecond to
+# every start of `hook`.
 
 [dev-dependencies]
 tempfile = "3.27.0"
+# A real termx for the tests: the socket and the controller.
+termx-core = { workspace = true }
