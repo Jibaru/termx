@@ -32,9 +32,15 @@ pub enum ConfigError {
     /// The configuration cannot do this (no configuration system, or a
     /// read-only one).
     Unavailable(String),
-    /// These keys choose a program termx runs: only the user changes them,
-    /// in the window, never a program through the socket.
-    Restricted(Vec<String>),
+    /// Only the user may change these keys, in the settings of termx: the
+    /// configuration refuses them to tools (`Caller::Tool`). `message`
+    /// says why, for the user.
+    RequiresUser {
+        /// The keys refused.
+        keys: Vec<String>,
+        /// Why, for the user.
+        message: String,
+    },
 }
 
 impl std::fmt::Display for ConfigError {
@@ -44,11 +50,7 @@ impl std::fmt::Display for ConfigError {
             Self::NotFound(message) | Self::Io(message) | Self::Unavailable(message) => {
                 f.write_str(message)
             }
-            Self::Restricted(keys) => write!(
-                f,
-                "{} can only be changed by the user, in the settings of termx",
-                keys.join(", ")
-            ),
+            Self::RequiresUser { message, .. } => f.write_str(message),
         }
     }
 }
@@ -96,12 +98,14 @@ pub trait ConfigService: Send + Sync + 'static {
     fn schema(&self) -> Value;
 
     /// Applies `patches`, all or none, after checking that the file they
-    /// make is valid; with `dry_run`, only says what would change.
+    /// make is valid; with `dry_run`, only says what would change. Always
+    /// as a tool (`Caller::Tool`): the keys only the user may change are
+    /// refused.
     ///
     /// # Errors
     ///
     /// [`ConfigError::Invalid`] with every problem found, before anything
-    /// is written; [`ConfigError::Io`].
+    /// is written; [`ConfigError::RequiresUser`]; [`ConfigError::Io`].
     fn apply(&self, patches: &[ConfigPatch], dry_run: bool) -> Result<Applied, ConfigError>;
 
     /// The problems of `text`, as the text of a configuration file.

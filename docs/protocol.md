@@ -109,11 +109,12 @@ else "background command").
   theme and ends any preview.
 - **`keybindingSet`** refuses reserved keys (those the terminal needs, such
   as Ctrl+C or Escape) with `invalid`.
-- **Restricted keys**: `configSet` and `themePreview` refuse a patch of
-  `shell.program`, `shell.args` or `editor.command` (or of a table that holds
-  one) with `restricted` and `details: {"keys": [...]}`, before anything is
-  checked or written: they choose a program termx runs, and only the user
-  changes them, in the window or in the file.
+- **Settings only the user changes**: every change through the socket is
+  made as a tool (`Caller::Tool` of the configuration), which refuses
+  `shell.*`, `editor.*`, `version` and `log.*` (and any later key that runs
+  a command) with `requiresUser`, a message meant for the user and
+  `details: {"keys": [...]}`, before anything is written. A batch that holds
+  one is refused whole. Texts and lists have size caps (`invalid`).
 - **`open`** resolves a relative path in the folder of the caller and `~` in
   the home directory, and refuses a path that does not exist (`notFound`).
   The file is shown to the user; nothing of it is answered.
@@ -128,5 +129,5 @@ without a configuration file.
 
 `malformed`, `tooLarge`, `unsupportedVersion`, `unauthorized`, `unknownOp`,
 `unknownSession`, `internal`, and in version 2 `invalid`, `notFound`,
-`rateLimited`, `unavailable`, `restricted`. A kind a client does not know is to be
+`rateLimited`, `unavailable`, `requiresUser`. A kind a client does not know is to be
 treated as a failure.

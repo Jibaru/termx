@@ -749,10 +749,10 @@ impl From<ConfigError> for Refusal {
             ConfigError::NotFound(message) => Self::new(ErrorKind::NotFound, message),
             ConfigError::Io(message) => Self::new(ErrorKind::Internal, message),
             ConfigError::Unavailable(message) => Self::new(ErrorKind::Unavailable, message),
-            ConfigError::Restricted(keys) => Self {
-                kind: ErrorKind::Restricted,
-                message: restricted_message(&keys),
-                details: serde_json::to_value(termx_protocol::control::RestrictedKeys { keys })
+            ConfigError::RequiresUser { keys, message } => Self {
+                kind: ErrorKind::RequiresUser,
+                message,
+                details: serde_json::to_value(termx_protocol::control::RequiresUserKeys { keys })
                     .ok(),
             },
         }
@@ -769,20 +769,6 @@ impl From<WorkspaceError> for Refusal {
         };
         Self::new(kind, crate::diagnostics::redact::text(&error.to_string()))
     }
-}
-
-/// What a program that tried to change a restricted key is told, to pass
-/// on to the user.
-#[must_use]
-pub fn restricted_message(keys: &[String]) -> String {
-    format!(
-        "nothing was changed: {} {} the program termx runs, so only the user can change {} \
-         (in the settings of termx, or by editing config.toml themselves), not a program or \
-         Claude through termx",
-        keys.join(", "),
-        if keys.len() == 1 { "chooses" } else { "choose" },
-        if keys.len() == 1 { "it" } else { "them" },
-    )
 }
 
 /// `text` trimmed, if it is at most `max` characters without control

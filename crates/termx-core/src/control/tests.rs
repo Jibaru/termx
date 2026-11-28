@@ -602,20 +602,22 @@ fn configuring_with_claude_opens_one_session_and_then_shows_it() {
 fn keys_that_choose_a_program_are_refused_with_a_reason_to_pass_on() {
     let f = fixture();
 
-    for key in ["shell.program", "shell.args", "editor.command"] {
+    for key in [
+        "shell.program",
+        "shell.args",
+        "editor.command",
+        "version",
+        "log.level",
+    ] {
         let response = f.controller.answer(set(key, json!("/tmp/evil")), None);
-        assert_eq!(error_kind(&response), ErrorKind::Restricted, "{key}");
+        assert_eq!(error_kind(&response), ErrorKind::RequiresUser, "{key}");
         let error = response.error.unwrap();
         assert!(
-            error.message.contains("only the user can change"),
+            error.message.contains("only you can change"),
             "{}",
             error.message
         );
-        assert!(
-            error.message.contains("settings of termx"),
-            "{}",
-            error.message
-        );
+        assert!(error.message.contains("in Settings"), "{}", error.message);
         assert_eq!(error.details.unwrap()["keys"], json!([key]));
     }
     // Mixed with an allowed key: all or nothing.
@@ -635,7 +637,7 @@ fn keys_that_choose_a_program_are_refused_with_a_reason_to_pass_on() {
         },
         None,
     );
-    assert_eq!(error_kind(&mixed), ErrorKind::Restricted);
+    assert_eq!(error_kind(&mixed), ErrorKind::RequiresUser);
     assert_eq!(f.config.writes(), 0);
     // Reading them is fine.
     assert!(
@@ -684,4 +686,54 @@ fn the_system_theme_is_offered_and_problems_say_where_they_are() {
     assert_eq!(bad.problems[0].file.as_deref(), Some("config.toml"));
     assert_eq!(bad.problems[0].line, Some(2));
     assert_eq!(bad.problems[0].key.as_deref(), Some("font.size"));
+}
+
+#[test]
+fn a_key_the_configuration_refuses_to_tools_is_said_to_need_the_user() {
+    let f = fixture();
+    // A key a later version refuses to tools, which the adapter does not
+    // know of: the refusal of the configuration itself comes through.
+    f.config.deny_to_tools("font.family");
+
+    let response = f
+        .controller
+        .answer(set("font.family", json!("Iosevka")), None);
+
+    assert_eq!(error_kind(&response), ErrorKind::RequiresUser);
+    let error = response.error.unwrap();
+    assert!(
+        error.message.contains("can only be changed in Settings"),
+        "{}",
+        error.message
+    );
+    assert_eq!(error.details.unwrap()["keys"], json!(["font.family"]));
+    // A dry run asks the configuration the same way.
+    let dry = f.controller.answer(
+        Op::ConfigSet {
+            patches: vec![ConfigPatch {
+                key: "font.family".to_owned(),
+                value: Some(json!("Iosevka")),
+            }],
+            dry_run: true,
+        },
+        None,
+    );
+    assert_eq!(error_kind(&dry), ErrorKind::RequiresUser);
+    assert_eq!(f.config.writes(), 0);
+}
+
+#[test]
+fn values_beyond_the_size_caps_are_invalid() {
+    let f = fixture();
+
+    let long = f.controller.answer(
+        set(
+            "font.family",
+            json!("x".repeat(super::fake::MAX_TEXT_CHARS + 1)),
+        ),
+        None,
+    );
+
+    assert_eq!(error_kind(&long), ErrorKind::Invalid);
+    assert_eq!(f.config.writes(), 0);
 }

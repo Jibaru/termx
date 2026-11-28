@@ -17,8 +17,8 @@ use std::sync::Mutex;
 use serde_json::{Value as Json, json};
 
 use super::api::{
-    Action, Appearance, Applied, ConfigApi, Diagnostic, DiagnosticKind, PatchError, PatchOp,
-    Severity, Snapshot, ThemeListing,
+    Action, Appearance, Applied, Caller, ConfigApi, Diagnostic, DiagnosticKind, PatchError,
+    PatchOp, Severity, Snapshot, ThemeListing,
 };
 use crate::pty::lock;
 
@@ -45,9 +45,19 @@ fn defaults() -> Json {
         "shell": { "program": "", "args": [] },
         "editor": { "command": [] },
         "notifications": { "enabled": true, "on_done": false },
-        "keybindings": {}
+        "keybindings": {},
+        "log": { "level": "info" }
     })
 }
+
+/// What a tool may not change, as `termx-config` documents it for
+/// `Caller::Tool`.
+const TOOL_DENYLIST: &[&str] = &["shell", "editor", "version", "log"];
+
+/// The longest text, in characters, and list, in items, a value may be.
+pub const MAX_TEXT_CHARS: usize = 1024;
+/// See [`MAX_TEXT_CHARS`].
+pub const MAX_LIST_ITEMS: usize = 64;
 
 /// The configuration in memory. See the [module documentation](self).
 #[derive(Debug)]
@@ -58,6 +68,8 @@ pub struct FakeConfigApi {
 
 #[derive(Debug, Default)]
 struct State {
+    /// More keys refused to tools, as a later version may add.
+    denied: Vec<String>,
     file: BTreeMap<String, Json>,
     exists: bool,
     preview: Option<Vec<PatchOp>>,
@@ -72,6 +84,12 @@ impl FakeConfigApi {
             dir: dir.into(),
             state: Mutex::new(State::default()),
         }
+    }
+
+    /// Refuses `key` to tools too, as a key that runs a command added
+    /// later would be.
+    pub fn deny_to_tools(&self, key: &str) {
+        lock(&self.state).denied.push(key.to_owned());
     }
 
     /// How many times the file was written.
@@ -110,6 +128,16 @@ impl FakeConfigApi {
                 message.to_owned(),
             ))
         };
+        let too_long = match value {
+            Json::String(text) => text.chars().count() > MAX_TEXT_CHARS,
+            Json::Array(items) => items.len() > MAX_LIST_ITEMS,
+            _ => false,
+        };
+        if too_long {
+            return invalid(&format!(
+                "too long: at most {MAX_TEXT_CHARS} characters, or {MAX_LIST_ITEMS} items"
+            ));
+        }
         if let Some(action) = key.strip_prefix("keybindings.") {
             if !ACTIONS.iter().any(|(name, _, _)| *name == action) {
                 return Some(Self::problem(
@@ -248,7 +276,27 @@ impl FakeConfigApi {
         &self,
         text: &str,
         ops: &[PatchOp],
-    ) -> Result<BTreeMap<String, Json>, Vec<Diagnostic>> {
+        caller: Caller,
+    ) -> Result<BTreeMap<String, Json>, PatchError> {
+        if caller == Caller::Tool {
+            let denied = lock(&self.state).denied.clone();
+            let keys: Vec<String> = ops
+                .iter()
+                .map(|op| op.key().to_owned())
+                .filter(|key| {
+                    TOOL_DENYLIST
+                        .iter()
+                        .any(|table| key == table || key.starts_with(&format!("{table}.")))
+                        || denied.contains(key)
+                })
+                .collect();
+            if !keys.is_empty() {
+                return Err(PatchError::RequiresUser {
+                    message: format!("{} can only be changed in Settings", keys.join(", ")),
+                    keys,
+                });
+            }
+        }
         let (mut values, _) = self.parse(text);
         let mut problems = Vec::new();
         for op in ops {
@@ -267,7 +315,7 @@ impl FakeConfigApi {
         if problems.is_empty() {
             Ok(values)
         } else {
-            Err(problems)
+            Err(PatchError::Invalid(problems))
         }
     }
 }
@@ -306,9 +354,9 @@ impl ConfigApi for FakeConfigApi {
         }
     }
 
-    fn apply(&self, ops: &[PatchOp]) -> Result<(Applied, Snapshot), PatchError> {
+    fn apply(&self, ops: &[PatchOp], caller: Caller) -> Result<(Applied, Snapshot), PatchError> {
         let text = self.file_text();
-        let values = self.patched(&text, ops).map_err(PatchError::Invalid)?;
+        let values = self.patched(&text, ops, caller)?;
         let created = {
             let mut state = lock(&self.state);
             let created = !state.exists;
@@ -329,8 +377,8 @@ impl ConfigApi for FakeConfigApi {
         ))
     }
 
-    fn preview(&self, ops: &[PatchOp]) -> Result<Snapshot, Vec<Diagnostic>> {
-        self.patched(&self.file_text(), ops)?;
+    fn preview(&self, ops: &[PatchOp], caller: Caller) -> Result<Snapshot, PatchError> {
+        self.patched(&self.file_text(), ops, caller)?;
         lock(&self.state).preview = Some(ops.to_vec());
         Ok(self.snapshot())
     }
@@ -340,8 +388,14 @@ impl ConfigApi for FakeConfigApi {
         self.snapshot()
     }
 
-    fn checked_text(&self, text: &str, ops: &[PatchOp]) -> Result<String, Vec<Diagnostic>> {
-        self.patched(text, ops).map(|values| Self::text_of(&values))
+    fn checked_text(
+        &self,
+        text: &str,
+        ops: &[PatchOp],
+        caller: Caller,
+    ) -> Result<String, PatchError> {
+        self.patched(text, ops, caller)
+            .map(|values| Self::text_of(&values))
     }
 
     fn load_text(&self, text: &str) -> (Option<Json>, Vec<Diagnostic>) {

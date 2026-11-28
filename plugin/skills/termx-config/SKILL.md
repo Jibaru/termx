@@ -33,11 +33,13 @@ errors is not used; its last good version stays in effect.
    and nothing was written.
 3. **Do not edit `config.toml` by hand** unless the user asks you to. If you
    must, keep to keys of the schema and run `termx config validate` after.
-4. **Settings that choose a program termx runs** (`shell.program`,
-   `shell.args`, `editor.command`) are refused through the tools and the
-   command (`restricted`, exit status 6). Tell the user they can change it
-   themselves in the termx settings or in `config.toml`; never work around
-   it.
+4. **Settings you cannot change**: `shell.*` and `editor.*` (they choose
+   the programs termx runs, so changing them could run anything in every new
+   session), `version` (the format of the file, which termx manages) and
+   `log.*` (what termx records). termx refuses them to tools
+   (`requiresUser`, exit status 6). Ask the user to change them in termx
+   Settings, and say why; never work around it (no hand edit, no other
+   tool). You can still read them.
 5. **Tell the user** what changed: each key, before and after (the tools
    return it). **Offer to put it back**: set the previous value again, or
    `null` (`termx config unset <key>`) for the default.

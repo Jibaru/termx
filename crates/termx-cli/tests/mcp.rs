@@ -206,7 +206,10 @@ fn a_setting_that_chooses_a_program_is_refused_with_what_to_tell_the_user() {
     assert_eq!(refused["isError"], true);
     let message = text(&refused);
     assert!(message.contains("shell.program"), "{message}");
-    assert!(message.contains("Tell the user"), "{message}");
+    assert!(
+        message.contains("Ask the user to change it themselves in termx Settings"),
+        "{message}"
+    );
     assert!(message.contains("Do not edit config.toml"), "{message}");
     assert_eq!(termx.config.writes(), 0, "all or nothing");
     client.finish();

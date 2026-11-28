@@ -2,7 +2,8 @@
 //! (`termx-config`, `termx_core::config`), as a trait.
 //!
 //! The types mirror those of `termx-config` field for field, and the
-//! methods its functions: [`ConfigApi::snapshot`], [`apply`](ConfigApi::apply),
+//! methods its functions, with the [`Caller`] argument its review adds to
+//! changes: [`ConfigApi::snapshot`], [`apply`](ConfigApi::apply),
 //! [`preview`](ConfigApi::preview) and [`end_preview`](ConfigApi::end_preview)
 //! are those of `termx_config::ConfigService`; [`checked_text`](ConfigApi::checked_text)
 //! is `termx_config::checked_text`, [`load_text`](ConfigApi::load_text)
@@ -44,6 +45,17 @@ impl PatchOp {
     }
 }
 
+/// `termx_config::Caller`: who asks for a change. A tool (the `termx`
+/// command, the MCP server, the socket) may not change the keys only the
+/// user may (`shell.*`, `editor.*`, `version`, `log.*`...).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Caller {
+    /// The settings screen, an edit by hand.
+    User,
+    /// The command line, the MCP server, the socket.
+    Tool,
+}
+
 /// `termx_config::Severity`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -74,6 +86,9 @@ pub enum DiagnosticKind {
     Contrast,
     /// The version of the file.
     Version,
+    /// A key only the user may change, asked by a tool. Its message is
+    /// meant to be passed on to the user.
+    RequiresUser,
 }
 
 /// `termx_config::Diagnostic`: a problem in a file.
@@ -111,6 +126,14 @@ pub enum PatchError {
     Invalid(Vec<Diagnostic>),
     /// The file cannot be read or written.
     Io(std::io::Error),
+    /// Keys only the user may change, asked by a tool, with a message for
+    /// the user.
+    RequiresUser {
+        /// The keys.
+        keys: Vec<String>,
+        /// For the user.
+        message: String,
+    },
 }
 
 /// `termx_config::theme::Appearance`.
@@ -176,21 +199,27 @@ pub trait ConfigApi: Send + Sync + 'static {
     /// # Errors
     ///
     /// [`PatchError`].
-    fn apply(&self, ops: &[PatchOp]) -> Result<(Applied, Snapshot), PatchError>;
+    fn apply(&self, ops: &[PatchOp], caller: Caller) -> Result<(Applied, Snapshot), PatchError>;
     /// `ConfigService::preview`.
     ///
     /// # Errors
     ///
     /// The errors the result would have.
-    fn preview(&self, ops: &[PatchOp]) -> Result<Snapshot, Vec<Diagnostic>>;
+    fn preview(&self, ops: &[PatchOp], caller: Caller) -> Result<Snapshot, PatchError>;
     /// `ConfigService::end_preview`.
     fn end_preview(&self) -> Snapshot;
-    /// `checked_text(paths, text, ops, platform)`.
+    /// `checked_text(paths, text, ops, platform, caller)`.
     ///
     /// # Errors
     ///
-    /// The errors the result would have.
-    fn checked_text(&self, text: &str, ops: &[PatchOp]) -> Result<String, Vec<Diagnostic>>;
+    /// [`PatchError::Invalid`] with the errors the result would have,
+    /// [`PatchError::RequiresUser`].
+    fn checked_text(
+        &self,
+        text: &str,
+        ops: &[PatchOp],
+        caller: Caller,
+    ) -> Result<String, PatchError>;
     /// `load_text(paths, Some(text), platform)`: its diagnostics, and the
     /// options in effect (as JSON) when it has no error.
     fn load_text(&self, text: &str) -> (Option<Json>, Vec<Diagnostic>);
@@ -223,17 +252,22 @@ impl<A: ConfigApi> ConfigApi for std::sync::Arc<A> {
     fn snapshot(&self) -> Snapshot {
         (**self).snapshot()
     }
-    fn apply(&self, ops: &[PatchOp]) -> Result<(Applied, Snapshot), PatchError> {
-        (**self).apply(ops)
+    fn apply(&self, ops: &[PatchOp], caller: Caller) -> Result<(Applied, Snapshot), PatchError> {
+        (**self).apply(ops, caller)
     }
-    fn preview(&self, ops: &[PatchOp]) -> Result<Snapshot, Vec<Diagnostic>> {
-        (**self).preview(ops)
+    fn preview(&self, ops: &[PatchOp], caller: Caller) -> Result<Snapshot, PatchError> {
+        (**self).preview(ops, caller)
     }
     fn end_preview(&self) -> Snapshot {
         (**self).end_preview()
     }
-    fn checked_text(&self, text: &str, ops: &[PatchOp]) -> Result<String, Vec<Diagnostic>> {
-        (**self).checked_text(text, ops)
+    fn checked_text(
+        &self,
+        text: &str,
+        ops: &[PatchOp],
+        caller: Caller,
+    ) -> Result<String, PatchError> {
+        (**self).checked_text(text, ops, caller)
     }
     fn load_text(&self, text: &str) -> (Option<Json>, Vec<Diagnostic>) {
         (**self).load_text(text)

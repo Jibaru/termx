@@ -242,7 +242,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "set_config",
             "Change the termx configuration",
-            "Changes keys of termx's config.toml. All changes are validated against the schema first and applied together or not at all; on success termx reloads at once (no restart) and the result lists each key's value before and after, plus warnings. The file keeps its comments and order. Only use keys from get_config or get_config_schema; never invent keys. Settings that choose a program termx runs (shell.program, shell.args, editor.command) are refused: only the user changes them, in the termx settings; say so instead of trying another way. Use dry_run to check first when unsure. Tell the user what changed, and offer to restore the previous values (set them back, or set null to return to the default). Example: changes=[{\"key\":\"font.size\",\"value\":16}]. For themes prefer set_theme, for keys set_keybinding.",
+            "Changes keys of termx's config.toml. All changes are validated against the schema first and applied together or not at all; on success termx reloads at once (no restart) and the result lists each key's value before and after, plus warnings. The file keeps its comments and order. Only use keys from get_config or get_config_schema; never invent keys. Settings only the user may change are refused with requiresUser: shell.*, editor.* (programs termx runs), version and log.*; when refused, ask the user to change it in termx Settings instead of trying another way. Use dry_run to check first when unsure. Tell the user what changed, and offer to restore the previous values (set them back, or set null to return to the default). Example: changes=[{\"key\":\"font.size\",\"value\":16}]. For themes prefer set_theme, for keys set_keybinding.",
             json!({
                 "changes": {
                     "type": "array",
@@ -444,10 +444,12 @@ fn ask<T: serde::de::DeserializeOwned>(
 fn describe_failure(failure: &Failure) -> String {
     let mut message = match failure {
         Failure::OutsideTermx => format!("termx tools are unavailable: {}", connect::OUTSIDE_TERMX),
-        Failure::Refused(error) if error.kind == termx_protocol::ErrorKind::Restricted => format!(
-            "{} (restricted). Tell the user that termx does not let Claude change this setting, and that they can change it themselves in the termx settings or in config.toml. Do not edit config.toml or use another tool to change it.",
-            error.message
-        ),
+        Failure::Refused(error) if error.kind == termx_protocol::ErrorKind::RequiresUser => {
+            format!(
+                "termx refused this change (requiresUser): {}. Only the user may change this setting. Ask the user to change it themselves in termx Settings (or in config.toml), and tell them why. Do not edit config.toml, run termx, or use any other tool to change it.",
+                error.message
+            )
+        }
         other => format!("{} ({})", other.message(), other.kind()),
     };
     if let Failure::Refused(error) = failure
