@@ -447,6 +447,7 @@
     "fileExists": true,
     "generation": 3,
     "path": "~/.config/termx/config.toml",
+    "previewing": false,
     "setKeys": [
       "version",
       "font.size"
@@ -765,6 +766,7 @@
       "fileExists": true,
       "generation": 3,
       "path": "~/.config/termx/config.toml",
+      "previewing": false,
       "setKeys": [
         "version",
         "font.size"

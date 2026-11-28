@@ -274,6 +274,32 @@ fn unset_in_document(text: &str, path: &[&str], key: &str) -> Result<String, Vec
     Ok(same_line_endings(text, doc.to_string()))
 }
 
+/// `ops` applied to `text`, checked with the themes of `paths` too (a
+/// theme that does not exist is refused).
+///
+/// # Errors
+///
+/// The errors the result would have.
+pub fn checked_text(
+    paths: &ConfigPaths,
+    text: &str,
+    ops: &[PatchOp],
+    platform: Platform,
+) -> Result<String, Vec<Diagnostic>> {
+    let new = apply_to_text(text, ops, platform)?;
+    let outcome = super::load::load_text(paths, Some(&new), platform);
+    let errors: Vec<Diagnostic> = outcome
+        .diagnostics
+        .into_iter()
+        .filter(Diagnostic::is_error)
+        .collect();
+    if errors.is_empty() {
+        Ok(new)
+    } else {
+        Err(errors)
+    }
+}
+
 /// What applying a change did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Applied {
@@ -303,7 +329,7 @@ pub fn apply_patch(
         }
         Err(error) => return Err(PatchError::Io(error)),
     };
-    let new = apply_to_text(&text, ops, platform).map_err(PatchError::Invalid)?;
+    let new = checked_text(paths, &text, ops, platform).map_err(PatchError::Invalid)?;
     if new != text || created {
         write_atomic(&path, &new).map_err(PatchError::Io)?;
     }

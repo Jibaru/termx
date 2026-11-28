@@ -958,7 +958,7 @@ fn check_generated(path: &Path, actual: &str, what: &str) {
         .replace("\r\n", "\n");
     assert!(
         expected == actual,
-        "{what} is out of date: run `TERMX_UPDATE_SCHEMA=1 cargo test -p termx-core config` and commit {}",
+        "{what} is out of date: run `TERMX_UPDATE_SCHEMA=1 cargo test -p termx-config` and commit {}",
         path.display()
     );
 }
@@ -979,7 +979,7 @@ fn the_json_schemas_in_docs_are_up_to_date() {
     );
 }
 
-const BEGIN: &str = "<!-- BEGIN GENERATED REFERENCE: do not edit, see crates/termx-core/src/config/generate.rs -->\n<!-- prettier-ignore-start -->\n";
+const BEGIN: &str = "<!-- BEGIN GENERATED REFERENCE: do not edit, see crates/termx-config/src/generate.rs -->\n<!-- prettier-ignore-start -->\n";
 const END: &str = "<!-- prettier-ignore-end -->\n<!-- END GENERATED REFERENCE -->";
 
 #[test]
@@ -1004,4 +1004,92 @@ fn the_built_in_theme_files_are_valid_themes() {
         assert_eq!(diagnostics, vec![], "{name}");
         assert_eq!(theme.unwrap().ui, theme::builtin(name).unwrap().ui);
     }
+}
+
+#[test]
+fn a_preview_is_shown_and_never_written() {
+    let (_dir, paths) = folder();
+    write(&paths.file(), "# mine\n[font]\nsize = 15\n");
+    let service = ConfigService::open(paths.clone(), MAC);
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&seen);
+    service.subscribe(move |snapshot| {
+        recorder.lock().unwrap().push((
+            snapshot.previewing,
+            snapshot.effective.themes.dark.id.clone(),
+        ));
+    });
+
+    let shown = service
+        .preview(&[PatchOp::Set {
+            key: "theme".into(),
+            value: json!("termx-light"),
+        }])
+        .unwrap();
+    assert!(shown.previewing);
+    assert_eq!(shown.effective.themes.dark.id, "termx-light");
+    assert!((shown.effective.config.font.size - 15.0).abs() < f64::EPSILON);
+    assert_eq!(
+        std::fs::read_to_string(paths.file()).unwrap(),
+        "# mine\n[font]\nsize = 15\n"
+    );
+    // The file still says what it sets.
+    assert_eq!(shown.set_keys, ["font.size"]);
+
+    // A preview the file cannot take is refused, and the shown one stays.
+    let refused = service.preview(&[PatchOp::Set {
+        key: "theme".into(),
+        value: json!("nope"),
+    }]);
+    assert!(refused.is_err());
+    assert!(service.snapshot().previewing);
+
+    let ended = service.end_preview();
+    assert!(!ended.previewing);
+    assert_eq!(ended.effective.themes.dark.id, "termx-dark");
+    assert_eq!(
+        *seen.lock().unwrap(),
+        [
+            (true, "termx-light".to_owned()),
+            (false, "termx-dark".to_owned())
+        ]
+    );
+
+    // Keeping it is writing it.
+    service
+        .preview(&[PatchOp::Set {
+            key: "theme".into(),
+            value: json!("termx-light"),
+        }])
+        .unwrap();
+    let (_, kept) = service
+        .apply(&[PatchOp::Set {
+            key: "theme".into(),
+            value: json!("termx-light"),
+        }])
+        .unwrap();
+    assert!(!kept.previewing);
+    assert_eq!(kept.effective.themes.dark.id, "termx-light");
+    assert!(
+        std::fs::read_to_string(paths.file())
+            .unwrap()
+            .contains("theme = \"termx-light\"")
+    );
+}
+
+#[test]
+fn an_edit_of_the_file_that_breaks_a_preview_ends_it() {
+    let (_dir, paths) = folder();
+    let service = ConfigService::open(paths.clone(), MAC);
+    service
+        .preview(&[PatchOp::Set {
+            key: "keybindings.new_session".into(),
+            value: json!("cmd+y"),
+        }])
+        .unwrap();
+    // The file now binds cmd+y elsewhere: the preview would be a duplicate.
+    write(&paths.file(), "[keybindings]\nsplit_right = \"cmd+y\"\n");
+    let snapshot = service.reload();
+    assert!(!snapshot.previewing);
+    assert!(snapshot.errors.is_empty());
 }

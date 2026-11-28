@@ -53,6 +53,9 @@ crates/
   termx-core/              Core library. Must not depend on Tauri or any UI code
   termx-protocol/          Wire protocol of the local socket; kept small
   termx-cli/               `termx-cli hook`, the hook sender of the plugin
+  termx-config/            config.toml: its schema and themes, checks with line and
+                           column, format-preserving changes, hot reload. Small on
+                           purpose, so that the CLI can use it alone
     src/lib.rs             Public API and module declarations
     src/pty.rs             Pseudo-terminal handling
     src/session.rs         Terminal sessions: registry, output batching, flow control
@@ -60,8 +63,6 @@ crates/
                            launching, layout, state file, change notifications
     src/preview.rs         Links to files printed by sessions: resolving, tokens,
                            reading, Git diffs, the external editor, watching
-    src/config.rs          User configuration: config.toml, its schema and themes,
-                           checking, format-preserving changes, hot reload
     src/diagnostics/       Logging, panic capture, redaction, diagnostics bundle
 apps/
   desktop/                 The desktop application
@@ -115,9 +116,9 @@ plugin/                    The Claude Code plugin, as termx writes it (templates
   `lib/ipc.ts` and `ipc.contract.test.ts`, then write the examples again
   with `TERMX_UPDATE_CONTRACT=1 cargo test -p termx-desktop contract`.
 - **A new option of `config.toml`** is a field of the types in
-  `crates/termx-core/src/config/schema.rs`, with its default and its
+  `crates/termx-config/src/schema.rs`, with its default and its
   documentation (the first paragraph is its label). Write the generated files
-  again with `TERMX_UPDATE_SCHEMA=1 cargo test -p termx-core config`: the JSON
+  again with `TERMX_UPDATE_SCHEMA=1 cargo test -p termx-config`: the JSON
   Schema in `docs/` and the reference of `docs/configuration.md`, which the
   settings screen and the commented default file are drawn from. Then apply it
   where it is used (`apps/desktop/src/config/apply.ts` for the window,

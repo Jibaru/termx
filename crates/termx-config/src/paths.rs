@@ -128,9 +128,11 @@ mod tests {
             config_dir_for("macos", Some(&home()), None, None).unwrap(),
             home().join(".config").join("termx")
         );
+        // Absolute on the platform the test runs on.
+        let xdg = std::env::temp_dir().join("xdg");
         assert_eq!(
-            config_dir_for("linux", Some(&home()), None, Some(Path::new("/xdg"))).unwrap(),
-            Path::new("/xdg").join("termx")
+            config_dir_for("linux", Some(&home()), None, Some(&xdg)).unwrap(),
+            xdg.join("termx")
         );
         assert_eq!(
             config_dir_for("linux", Some(&home()), None, Some(Path::new("relative"))).unwrap(),

@@ -76,6 +76,21 @@ impl LogLevel {
     }
 }
 
+impl From<crate::config::schema::LogLevelSetting> for LogLevel {
+    /// The level `log.level` of the configuration names.
+    fn from(setting: crate::config::schema::LogLevelSetting) -> Self {
+        use crate::config::schema::LogLevelSetting;
+        match setting {
+            LogLevelSetting::Off => Self::Off,
+            LogLevelSetting::Error => Self::Error,
+            LogLevelSetting::Warn => Self::Warn,
+            LogLevelSetting::Info => Self::Info,
+            LogLevelSetting::Debug => Self::Debug,
+            LogLevelSetting::Trace => Self::Trace,
+        }
+    }
+}
+
 impl fmt::Display for LogLevel {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
@@ -117,6 +132,25 @@ impl FromStr for LogLevel {
 #[cfg(test)]
 mod tests {
     use super::LogLevel;
+
+    #[test]
+    fn every_level_of_the_configuration_is_a_level_of_the_log() {
+        use crate::config::schema::LogLevelSetting;
+        for (setting, level) in [
+            (LogLevelSetting::Off, LogLevel::Off),
+            (LogLevelSetting::Error, LogLevel::Error),
+            (LogLevelSetting::Warn, LogLevel::Warn),
+            (LogLevelSetting::Info, LogLevel::Info),
+            (LogLevelSetting::Debug, LogLevel::Debug),
+            (LogLevelSetting::Trace, LogLevel::Trace),
+        ] {
+            assert_eq!(LogLevel::from(setting), level);
+        }
+        assert_eq!(
+            LogLevel::from(LogLevelSetting::default()),
+            LogLevel::default()
+        );
+    }
 
     #[test]
     fn the_default_level_is_info() {

@@ -1239,6 +1239,8 @@ export interface ConfigView {
   fileExists: boolean;
   /** Counts the changes. */
   generation: number;
+  /** A preview is shown: changes that are not written (a theme tried out). */
+  previewing: boolean;
   /** The file, to show (`~/.config/termx/config.toml`). */
   path: string;
   /** Whether there is a configuration folder at all. */
