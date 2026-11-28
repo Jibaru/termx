@@ -1,5 +1,6 @@
 import type { ClaudeBackend } from "../claude/backend";
 import { NO_SESSION, type AttentionNotification, type NotificationPermission } from "../lib/ipc";
+import type { FocusSource } from "../lib/windowFocus";
 
 /**
  * Whether the system shows the notifications of termx, as the window
@@ -7,17 +8,24 @@ import { NO_SESSION, type AttentionNotification, type NotificationPermission } f
  * the Claude Code integration, or before the first notification), open
  * the settings of the system, send a test notification.
  *
- * The Rust side checks again before each notification and logs one it
- * holds back; this store is what the sidebar footer shows.
+ * The Rust side checks the system before each notification, and is the
+ * only one that decides whether it is shown: what this store remembers
+ * only feeds the sidebar footer, and is read again whenever the window
+ * gets the focus back, whether the sidebar is shown or not.
  */
 
+/** How long after a test notification the next one can be sent. */
+export const TEST_COOLDOWN_MS = 5_000;
+
 /** Where the test notification stands. */
-export type TestNotificationState = "idle" | "sending" | "sent" | "failed";
+export type TestNotificationState = "idle" | "sending" | "requested" | "failed";
 
 export interface PermissionSnapshot {
   /** `null` until the system answered, and when it cannot be asked. */
   permission: NotificationPermission | null;
   test: TestNotificationState;
+  /** A test notification was just sent: the next one waits. */
+  cooling: boolean;
 }
 
 /** What the test notification says. */
@@ -28,7 +36,8 @@ export const TEST_NOTIFICATION: AttentionNotification = {
 };
 
 export class NotificationPermissionStore {
-  private snapshot: PermissionSnapshot = { permission: null, test: "idle" };
+  private snapshot: PermissionSnapshot = { permission: null, test: "idle", cooling: false };
+  private cooldown: ReturnType<typeof setTimeout> | null = null;
   private readonly listeners = new Set<() => void>();
   private asking: Promise<NotificationPermission | null> | null = null;
 
@@ -47,6 +56,23 @@ export class NotificationPermissionStore {
     this.snapshot = { ...this.snapshot, ...change };
     for (const listener of this.listeners) listener();
   }
+
+  /**
+   * Reads what the system says now, and again whenever the window gets the
+   * focus back (the user may have changed the settings of the system
+   * meanwhile). Returns how to stop.
+   */
+  start = (focus: FocusSource): (() => void) => {
+    void this.refresh();
+    const stop = focus.subscribe(() => {
+      if (focus.focused()) void this.refresh();
+    });
+    return () => {
+      stop();
+      if (this.cooldown !== null) clearTimeout(this.cooldown);
+      this.cooldown = null;
+    };
+  };
 
   /** Reads what the system says now; never asks. */
   refresh = async (): Promise<NotificationPermission | null> => {
@@ -80,16 +106,6 @@ export class NotificationPermissionStore {
     return this.asking;
   };
 
-  /**
-   * Before an OS notification: asks the first time. Resolves with whether
-   * to send it: not when the user turned notifications off.
-   */
-  ensure = async (): Promise<boolean> => {
-    let permission = this.snapshot.permission ?? (await this.refresh());
-    if (permission === "prompt") permission = await this.request();
-    return permission !== "denied";
-  };
-
   /** Opens the settings of the system where notifications are turned on. */
   openSettings = async (): Promise<void> => {
     try {
@@ -99,21 +115,29 @@ export class NotificationPermissionStore {
     }
   };
 
-  /** Sends a notification about nothing, so the user sees whether they work. */
+  /**
+   * Sends a notification about nothing, so the user sees whether they
+   * work: asks the system first if the user was never asked. Not again
+   * for `TEST_COOLDOWN_MS`.
+   */
   sendTest = async (): Promise<void> => {
-    if (this.snapshot.test === "sending") return;
-    this.set({ test: "sending" });
-    if (!(await this.ensure())) {
+    if (this.snapshot.test === "sending" || this.snapshot.cooling) return;
+    this.set({ test: "sending", cooling: true });
+    this.cooldown = setTimeout(() => {
+      this.cooldown = null;
+      this.set({ cooling: false });
+    }, TEST_COOLDOWN_MS);
+    // What the system says now, not what was last heard.
+    const permission = await this.request();
+    if (permission === "denied") {
       this.set({ test: "failed" });
       return;
     }
     try {
       await this.backend.notify(TEST_NOTIFICATION);
-      this.set({ test: "sent" });
+      this.set({ test: "requested" });
     } catch {
       this.set({ test: "failed" });
     }
-    // Asking may have changed it.
-    await this.refresh();
   };
 }

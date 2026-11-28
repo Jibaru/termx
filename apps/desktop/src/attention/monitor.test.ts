@@ -8,7 +8,6 @@ import { session, singlePane, workspace } from "../test/workspaceFixtures";
 import { manualFocusSource } from "../lib/windowFocus";
 import { WorkspaceStore } from "../workspace/workspaceStore";
 import { AttentionMonitor, COOLDOWN_MS, SETTLE_MS } from "./monitor";
-import { NotificationPermissionStore } from "./notificationPermission";
 import { NotificationPrefs } from "./notificationPrefs";
 
 const NOW = Date.parse("2026-11-27T12:00:00Z");
@@ -65,8 +64,6 @@ async function setup(
     sessions?: Session[];
     claude?: ReturnType<typeof fakeClaude>;
     layout?: Layout;
-    /** Ask the system before each notification, as the window does. */
-    askPermission?: boolean;
   } = {},
 ) {
   const sessions = options.sessions ?? [
@@ -87,9 +84,6 @@ async function setup(
     prefs,
     focus,
     announce: (text) => announced.push(text),
-    ...(options.askPermission
-      ? { permission: new NotificationPermissionStore(claude.backend) }
-      : {}),
   });
   monitor.start();
   await store.start();
@@ -205,33 +199,6 @@ describe("notifications", () => {
     expect(view.notifications()).toEqual([
       { title: "Task s-1", body: "Waiting for permission · app", sessionId: "s-1" },
     ]);
-  });
-
-  it("ask the system the first time, and send once the user allowed it", async () => {
-    const claude = fakeClaude(INSTALLED, {}, { permission: "prompt", answer: "granted" });
-    const view = await setup({ claude, askPermission: true, focused: false });
-
-    view.update(waitingFor("s-2"));
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
-
-    const asked = claude.calls.map((call) => call.command);
-    expect(asked.indexOf("requestNotificationPermission")).toBeGreaterThan(-1);
-    expect(asked.indexOf("requestNotificationPermission")).toBeLessThan(asked.indexOf("notify"));
-    expect(view.notifications()).toHaveLength(1);
-  });
-
-  it("send nothing when the user turned notifications off", async () => {
-    const claude = fakeClaude(INSTALLED, {}, { permission: "prompt", answer: "denied" });
-    const view = await setup({ claude, askPermission: true, focused: false });
-
-    view.update(waitingFor("s-2"));
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
-    expect(view.notifications()).toEqual([]);
-    // Asked once; not again for the next wait.
-    view.update(waitingFor("s-3"));
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
-    expect(claude.callsOf("requestNotificationPermission")).toHaveLength(1);
-    expect(view.notifications()).toEqual([]);
   });
 
   it("notify a session on screen while the window is unfocused", async () => {

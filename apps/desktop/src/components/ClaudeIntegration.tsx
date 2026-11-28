@@ -1,5 +1,3 @@
-import { useEffect } from "react";
-
 import { describeIntegrationError } from "../claude/integration";
 import type { ClaudeChange } from "../lib/ipc";
 import {
@@ -419,17 +417,8 @@ export function ClaudeStatus() {
 function NotificationToggles() {
   const workbench = useWorkbench();
   const settings = useNotificationSettings();
-  const { permission, test } = useNotificationPermission();
+  const { permission, test, cooling } = useNotificationPermission();
   const store = workbench.notificationPermission;
-
-  // The user can change the settings of the system at any time: read them
-  // again whenever they come back to the window.
-  useEffect(() => {
-    void store.refresh();
-    return workbench.focus.subscribe(() => {
-      if (workbench.focus.focused()) void store.refresh();
-    });
-  }, [store, workbench.focus]);
 
   return (
     <div className="notification-toggles">
@@ -449,7 +438,7 @@ function NotificationToggles() {
           type="button"
           className="link-button"
           data-testid="notify-test"
-          disabled={test === "sending"}
+          disabled={test === "sending" || cooling}
           onClick={() => void store.sendTest()}
         >
           Send test notification
@@ -486,8 +475,8 @@ function NotificationToggles() {
         </p>
       )}
       <p className="claude-status-text" role="status" data-testid="notify-test-status">
-        {test === "sent" && permission !== "denied"
-          ? "Test notification sent. Nothing showed? Check Focus and the notification settings of the system."
+        {test === "requested" && permission !== "denied"
+          ? "Test notification requested — if nothing appears, check System Settings."
           : test === "failed" && permission !== "denied"
             ? "The test notification could not be sent."
             : ""}

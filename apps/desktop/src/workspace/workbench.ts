@@ -137,7 +137,6 @@ export class Workbench {
       prefs: this.notificationPrefs,
       focus: this.focus,
       announce: this.announce,
-      permission: this.notificationPermission,
     });
   }
 
@@ -268,6 +267,7 @@ export class Workbench {
 
   private async bootstrapOnce(): Promise<void> {
     this.attention.start();
+    this.notificationPermission.start(this.focus);
     this.claude.start(this.focus);
     const workspace = await this.workspace.start();
     if (!workspace) {

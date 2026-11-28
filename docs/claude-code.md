@@ -97,7 +97,7 @@ On macOS termx asks the system for permission when you install the
 integration (or before its first notification). If you said no, or turned
 termx off in System Settings › Notifications, the bottom of the sidebar
 says so, with a link to those settings. **Send test notification** there
-shows one at once, to check.
+asks for one at once, to check.
 
 ## When termx does not know
 
