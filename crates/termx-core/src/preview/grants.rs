@@ -46,6 +46,10 @@ pub struct Grant {
     /// Set when the path came from the changes of a repository: it may be
     /// a file that was deleted.
     pub git: Option<GitChange>,
+    /// What the path was when the token was given (device and inode, or
+    /// volume and file index). The file opened later must be the same.
+    /// `None` for a path that did not exist then.
+    pub identity: Option<super::guard::FileId>,
 }
 
 #[derive(Debug)]
@@ -82,6 +86,7 @@ impl Grants {
         if let Some(token) = self.by_path.get(&key)
             && let Some(entry) = self.entries.get_mut(token)
             && entry.grant.git == grant.git
+            && entry.grant.identity == grant.identity
         {
             entry.last_used = now;
             entry.grant.display_path = grant.display_path;
@@ -186,6 +191,11 @@ impl Grants {
     }
 
     #[cfg(test)]
+    pub(crate) fn is_watched(&self, token: &str) -> bool {
+        self.entries.get(token).is_some_and(|entry| entry.watched)
+    }
+
+    #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.entries.len()
     }
@@ -252,6 +262,7 @@ mod tests {
             path: PathBuf::from(path),
             display_path: path.to_owned(),
             git: None,
+            identity: None,
         }
     }
 

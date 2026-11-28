@@ -29,7 +29,12 @@ pub const PROTOCOL: &str = "termx-preview";
 /// The event that says the file of a watched preview changed.
 pub const CHANGED_EVENT: &str = "preview-changed";
 
-/// What the frontend receives with [`CHANGED_EVENT`].
+/// The event that says a preview is no longer watched although the
+/// frontend did not ask: one more was watched past the bound, or its
+/// session closed. Its file is no longer followed.
+pub const UNWATCHED_EVENT: &str = "preview-unwatched";
+
+/// What the frontend receives with [`CHANGED_EVENT`] and [`UNWATCHED_EVENT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewChanged {
@@ -47,7 +52,7 @@ pub fn image_url_base() -> String {
     }
 }
 
-type Emit = Box<dyn Fn(&str) + Send + Sync>;
+type Emit = Box<dyn Fn(&'static str, &str) + Send + Sync>;
 
 /// Application state for the previews, managed by Tauri.
 pub struct PreviewState {
@@ -76,6 +81,7 @@ impl PreviewState {
     pub fn with_workspace(workspace: &Arc<Workspace>) -> (Self, Arc<OnceLock<Emit>>) {
         let emit: Arc<OnceLock<Emit>> = Arc::new(OnceLock::new());
         let on_change = Arc::clone(&emit);
+        let on_unwatched = Arc::clone(&emit);
         let sessions = Arc::downgrade(workspace);
         let previews = Previews::new(PreviewConfig {
             grant_ttl: GRANT_TTL,
@@ -87,7 +93,12 @@ impl PreviewState {
             }),
             on_change: Box::new(move |token| {
                 if let Some(emit) = on_change.get() {
-                    emit(token);
+                    emit(CHANGED_EVENT, token);
+                }
+            }),
+            on_unwatched: Box::new(move |token| {
+                if let Some(emit) = on_unwatched.get() {
+                    emit(UNWATCHED_EVENT, token);
                 }
             }),
         });
@@ -129,14 +140,14 @@ pub fn places(workspace: &Workspace, session: &SessionKey) -> Option<Places> {
     })
 }
 
-/// Sends [`CHANGED_EVENT`] to the webview of `app` from now on.
+/// Sends [`CHANGED_EVENT`] and [`UNWATCHED_EVENT`] to the webview of `app` from now on.
 pub fn attach<R: Runtime>(app: &AppHandle<R>, emit: &OnceLock<Emit>) {
     let app = app.clone();
-    let _ = emit.set(Box::new(move |token| {
+    let _ = emit.set(Box::new(move |event, token| {
         let payload = PreviewChanged {
             token: token.to_owned(),
         };
-        if let Err(error) = app.emit(CHANGED_EVENT, payload) {
+        if let Err(error) = app.emit(event, payload) {
             debug!(error = %error, "the change of a preview could not be sent");
         }
     }));

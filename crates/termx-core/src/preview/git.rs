@@ -433,7 +433,7 @@ fn untracked_diff(path: &Path) -> FileDiff {
         binary: false,
         status: None,
     };
-    let Ok((file, metadata)) = read::open_regular(path) else {
+    let Ok((file, metadata)) = read::open_regular(path, None) else {
         return diff;
     };
     let mut bytes = Vec::new();
