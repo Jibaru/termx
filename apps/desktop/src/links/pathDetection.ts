@@ -19,7 +19,8 @@
  * - Followed, optionally, by `:line`, `:line:column`, `(line)`,
  *   `(line,column)` or `#Lline`; Python's `File "x", line N` too.
  * - Without what surrounds it: quotes, backticks, brackets, a leading `@`,
- *   and punctuation at the end of a sentence.
+ *   the tool call Claude Code prints around it (`Edit(src/a.ts)`), a
+ *   pytest test after `::`, and punctuation at the end of a sentence.
  *
  * What does not, so that it is never sent:
  *
@@ -98,6 +99,9 @@ const SUFFIXES: readonly RegExp[] = [
   /\((\d+)(?:,\s?(\d+))?\)$/,
   /#L(\d+)(?:C(\d+))?$/,
 ];
+
+/** The name of a tool call, up to its opening parenthesis: `Edit(`. */
+const TOOL_CALL = /^[A-Z][A-Za-z]{1,30}\(/;
 
 const OPENERS = "([{<";
 const CLOSERS = ")]}>";
@@ -198,6 +202,17 @@ function parseToken(token: string, offset: number): PathCandidate | null {
   }
   if (end - start < 2) return null;
 
+  // A tool call of Claude Code: `Edit(src/a.ts)`, `Read(src/a.ts)`. The
+  // name and its parentheses are left out when they wrap the whole token.
+  const call = TOOL_CALL.exec(token.slice(start, end));
+  if (call && token[end - 1] === ")") {
+    const inner = parseToken(
+      token.slice(start + call[0].length, end - 1),
+      offset + start + call[0].length,
+    );
+    if (inner) return inner;
+  }
+
   let body = token.slice(start, end);
   let line: number | undefined;
   let column: number | undefined;
@@ -217,6 +232,9 @@ function parseToken(token: string, offset: number): PathCandidate | null {
   }
 
   let path = body;
+  // pytest's node ids: `tests/test_a.py::TestA::test_b[1]` is the file.
+  const node = path.indexOf("::");
+  if (node > 0) path = path.slice(0, node);
   for (const suffix of SUFFIXES) {
     const match = suffix.exec(path);
     if (!match) continue;
