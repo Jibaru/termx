@@ -1322,6 +1322,12 @@ body {
   font-size: 12px;
 }
 
+.claude-change-descriptions {
+  margin: 0;
+  padding-left: 16px;
+  list-style: disc;
+}
+
 .claude-note,
 .claude-later {
   font-size: 12px;

@@ -1,5 +1,5 @@
 import { act, fireEvent, screen, within } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { NO_CLAUDE } from "../claude/backend";
 import type { ClaudeIntegration, CommandError } from "../lib/ipc";
@@ -172,6 +172,42 @@ describe("the first launch with Claude Code", () => {
     expect(within(dialog).getByTestId("claude-note")).toHaveTextContent(
       "Your 2 hooks in settings.json stay as they are.",
     );
+  });
+
+  it("lists two changes to the same file under one path, without a duplicate key", async () => {
+    const errors = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    try {
+      const fake = fakeClaude(FIRST_LAUNCH, {
+        previewClaudeIntegration: () => ({
+          changes: [
+            { path: "~/.claude/plugins/termx", description: "The plugin of termx." },
+            { path: "~/.claude/settings.json", description: "Adds the marketplace of termx." },
+            { path: "~/.claude/settings.json", description: "Enables the plugin." },
+          ],
+        }),
+      });
+      await renderApp(shell(), { claude: fake });
+
+      const dialog = await openSetupFromBanner();
+
+      const changes = within(dialog).getByTestId("claude-changes");
+      const files = changes.querySelectorAll(":scope > li");
+      expect([...files].map((file) => file.querySelector("code")?.textContent)).toEqual([
+        "~/.claude/plugins/termx",
+        "~/.claude/settings.json",
+      ]);
+      const settings = within(files[1] as HTMLElement).getAllByRole("listitem");
+      expect(settings.map((item) => item.textContent)).toEqual([
+        "Adds the marketplace of termx.",
+        "Enables the plugin.",
+      ]);
+      const duplicateKey = errors.mock.calls.filter((call) =>
+        call.some((arg) => typeof arg === "string" && arg.includes("same key")),
+      );
+      expect(duplicateKey).toEqual([]);
+    } finally {
+      errors.mockRestore();
+    }
   });
 
   it("does not install before it showed what changes", async () => {
