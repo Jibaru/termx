@@ -1427,7 +1427,7 @@ export function openExternal(request: {
 /**
  * Sends `preview-changed` with `token` when its file changes (debounced,
  * 150 ms). Up to 32 previews are watched; one more stops watching the
- * oldest.
+ * oldest, which `preview-unwatched` tells.
  */
 export function watchPreview(request: {
   token: PreviewToken;
@@ -1439,6 +1439,19 @@ export function watchPreview(request: {
 /** Stops watching `token`. Not an error when it was not watched. */
 export function unwatchPreview(request: { token: PreviewToken }): Promise<void> {
   return call("preview_unwatch", { token: request.token });
+}
+
+/**
+ * Calls `handler` with the token of a preview that is no longer watched
+ * although it was not unwatched: a 33rd preview was watched (the oldest
+ * stops), or its session closed. Its file is no longer followed: say so, or
+ * `watchPreview` it again. The payload is a `PreviewChanged`. Resolves with
+ * how to stop listening.
+ */
+export function onPreviewUnwatched(handler: (token: PreviewToken) => void): Promise<() => void> {
+  return listen<PreviewChanged>("preview-unwatched", (event) => {
+    handler(event.payload.token);
+  });
 }
 
 /**

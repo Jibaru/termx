@@ -613,6 +613,7 @@ describe("the contract with the Rust side", () => {
     for (const opened of contract.openedExternal) expectKeys(opened, OPENED_KEYS);
     expect(contract.openedExternal.map((opened) => opened.opened)).toEqual(EXTERNAL_OPENERS);
     expectKeys(contract.previewChanged, PREVIEW_CHANGED_KEYS);
+    expectKeys(contract.previewUnwatched, PREVIEW_CHANGED_KEYS);
   });
 
   it("describes a started session and the exit of one", () => {
