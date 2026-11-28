@@ -52,6 +52,13 @@ pub fn is_in_app_bundle(exe: &Path) -> bool {
             .is_some_and(|extension| extension.eq_ignore_ascii_case("app"))
 }
 
+/// Whether the program at `exe` runs from an app bundle, once links are
+/// followed: a link to `termx.app/Contents/MacOS/termx-desktop` does.
+pub fn runs_from_app_bundle(exe: &Path) -> bool {
+    let real = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_owned());
+    is_in_app_bundle(&real)
+}
+
 /// What the system says now. Never asks the user.
 pub fn state() -> NotificationPermission {
     imp::state()
@@ -111,8 +118,9 @@ mod imp {
     /// outside a bundle: it is only used when this is true.
     fn bundled() -> bool {
         static BUNDLED: OnceLock<bool> = OnceLock::new();
-        *BUNDLED
-            .get_or_init(|| std::env::current_exe().is_ok_and(|exe| super::is_in_app_bundle(&exe)))
+        *BUNDLED.get_or_init(|| {
+            std::env::current_exe().is_ok_and(|exe| super::runs_from_app_bundle(&exe))
+        })
     }
 
     pub fn state() -> NotificationPermission {
@@ -214,6 +222,28 @@ mod tests {
             "/work/termx.app/Contents/Resources/termx-desktop"
         )));
         assert!(!is_in_app_bundle(&PathBuf::from("termx-desktop")));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_the_program_of_a_bundle_runs_from_the_bundle() {
+        let dir = tempfile::tempdir().unwrap();
+        let macos = dir.path().join("termx.app/Contents/MacOS");
+        std::fs::create_dir_all(&macos).unwrap();
+        let program = macos.join("termx-desktop");
+        std::fs::write(&program, "").unwrap();
+        let link = dir.path().join("termx");
+        std::os::unix::fs::symlink(&program, &link).unwrap();
+
+        assert!(!is_in_app_bundle(&link));
+        assert!(runs_from_app_bundle(&link));
+        // And the other way round: a link inside a bundle to a bare program.
+        let bare = dir.path().join("bare");
+        std::fs::write(&bare, "").unwrap();
+        let inside = macos.join("other");
+        std::os::unix::fs::symlink(&bare, &inside).unwrap();
+        assert!(is_in_app_bundle(&inside));
+        assert!(!runs_from_app_bundle(&inside));
     }
 
     #[test]
