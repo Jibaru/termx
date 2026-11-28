@@ -9,6 +9,7 @@ import {
   type ResolvedPath,
   type SessionId,
 } from "../lib/ipc";
+import { isNetworkPath, isSuspiciousLink } from "../links/networkPaths";
 import type { PreviewBackend } from "./backend";
 import { isLocalImageUrl } from "./urls";
 
@@ -200,6 +201,8 @@ export class PreviewStore {
     } catch {
       // As written.
     }
+    // Never looked up on another machine, however the file spelled it.
+    if (isSuspiciousLink(path) || isSuspiciousLink(decoded)) return null;
     const absolute = decoded.startsWith("/")
       ? decoded
       : joinPath(parentOf(current.file.path), decoded);
@@ -242,6 +245,11 @@ export class PreviewStore {
       path = rawPath;
     }
     if (path === "") return;
+    // What the file wrote, before it is joined: `\\host\x` is no relative path.
+    if (isSuspiciousLink(rawPath) || isSuspiciousLink(path)) {
+      this.hint("termx does not open paths on other machines.");
+      return;
+    }
     const line = /^L(\d+)/.exec(fragment)?.[1];
     const base = path.startsWith("/") ? path : joinPath(parentOf(current.file.path), path);
     await this.openPath(
@@ -257,6 +265,12 @@ export class PreviewStore {
   };
 
   private async openPath(sessionId: SessionId, path: string, line?: number): Promise<void> {
+    // Checked here as well as by the resolver: what a file links to is
+    // never looked up on another machine.
+    if (isNetworkPath(path)) {
+      this.hint("termx does not open paths on other machines.");
+      return;
+    }
     const resolved = await this.resolver.first(sessionId, [path]);
     if (!resolved) {
       this.hint(`Nothing to preview at ${path}.`);
@@ -477,20 +491,26 @@ export function parentOf(path: string): string {
   return index <= 0 ? path.slice(0, index + 1) || "/" : path.slice(0, index);
 }
 
-/** `a/./b/../c` as `a/c`. */
+/**
+ * `a/./b/../c` as `a/c`. Never climbs above the root, and drops empty
+ * parts after the first, so the result never holds `//`: joining cannot
+ * turn a local path into one on another machine.
+ */
 export function normalise(path: string): string {
   const separator = separatorOf(path);
-  const parts = path.split(/[/\\]/);
-  const out: string[] = [];
-  for (const part of parts) {
-    if (part === ".") continue;
-    if (part === ".." && out.length > 1) {
-      out.pop();
+  const [head = "", ...rest] = path.split(/[/\\]/);
+  const out: string[] = [head];
+  for (const part of rest) {
+    if (part === "." || part === "") continue;
+    if (part === "..") {
+      if (out.length > 1) out.pop();
+      // Above a relative start, `..` is kept; above the root it is nothing.
+      else if (head !== "" && !/^[A-Za-z]:$/.test(head)) out.push(part);
       continue;
     }
     out.push(part);
   }
-  return out.join(separator);
+  return out.length === 1 && head === "" ? separator : out.join(separator);
 }
 
 function ignore(): void {

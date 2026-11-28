@@ -219,6 +219,25 @@ describe("the preview store", () => {
   });
 });
 
+describe("a Markdown file that points at another machine", () => {
+  it.each([
+    "/\\attacker\\share\\x.png",
+    "/%5Cattacker%5Cshare%5Cx.png",
+    "\\\\attacker\\share\\x.png",
+    "//attacker/share/x.png",
+    "../../\\attacker\\share\\x.png",
+  ])("has no image or link of %s looked up", async (src) => {
+    const { store, preview } = setup({ contents: { "t:README.md": content("README.md") } });
+    store.open("s1", resolved("README.md"));
+    await idle();
+
+    expect(await store.imageUrlFor(src)).toBeNull();
+    await store.openRelative(src);
+
+    expect(preview.callsOf("resolvePaths")).toEqual([]);
+  });
+});
+
 describe("paths", () => {
   it("are joined and walked with the separator they use", () => {
     expect(joinPath("/repo/src", "a.ts")).toBe("/repo/src/a.ts");
@@ -227,5 +246,9 @@ describe("paths", () => {
     expect(parentOf("/a.md")).toBe("/");
     expect(normalise("/repo/docs/../src/./a.ts")).toBe("/repo/src/a.ts");
     expect(normalise("C:\\repo\\docs\\..\\a.ts")).toBe("C:\\repo\\a.ts");
+    // Never above the root, never a `//` that would name another machine.
+    expect(normalise("/repo/../../a.png")).toBe("/a.png");
+    expect(normalise("/repo/..//attacker/share")).toBe("/attacker/share");
+    expect(normalise("/")).toBe("/");
   });
 });

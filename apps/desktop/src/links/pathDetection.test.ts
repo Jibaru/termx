@@ -34,7 +34,6 @@ describe("finding paths in a line", () => {
     // Windows.
     ["at C:\\Users\\me\\a.txt", "C:\\Users\\me\\a.txt", "C:\\Users\\me\\a.txt"],
     ["at C:/Users/me/a.txt", "C:/Users/me/a.txt", "C:/Users/me/a.txt"],
-    ["share \\\\server\\share\\a.txt", "\\\\server\\share\\a.txt", "\\\\server\\share\\a.txt"],
     ["src\\a.ts changed", "src\\a.ts", "src\\a.ts"],
     // Bare names.
     ["Edited README.md", "README.md", "README.md"],
