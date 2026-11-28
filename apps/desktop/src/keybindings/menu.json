@@ -82,5 +82,23 @@
     "label": "Next Session That Needs You",
     "menu": "View",
     "section": 3
+  },
+  {
+    "command": "togglePreview",
+    "label": "Show or Hide the Preview",
+    "menu": "View",
+    "section": 4
+  },
+  {
+    "command": "openChanges",
+    "label": "Show Changes",
+    "menu": "View",
+    "section": 4
+  },
+  {
+    "command": "previewLastPath",
+    "label": "Preview the Last File Path",
+    "menu": "View",
+    "section": 4
   }
 ]

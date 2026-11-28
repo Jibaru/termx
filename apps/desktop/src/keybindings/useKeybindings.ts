@@ -16,6 +16,11 @@ export function isInTerminal(target: EventTarget | null): boolean {
   return target instanceof Element && target.closest(".xterm") !== null;
 }
 
+/** Whether the key event happens in the preview pane. */
+export function isInPreview(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".preview-pane") !== null;
+}
+
 /** Whether the key event happens in a field the user types in. */
 export function isInTextField(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
@@ -54,7 +59,7 @@ export function useKeybindings(
       const inTerminal = isInTerminal(event.target);
       // Typing in a field (a name, a command line) keeps every key.
       if (!inTerminal && isInTextField(event.target)) return;
-      const command = matchBinding(current, event, inTerminal);
+      const command = matchBinding(current, event, inTerminal, isInPreview(event.target));
       if (command === null) return;
       event.preventDefault();
       event.stopPropagation();

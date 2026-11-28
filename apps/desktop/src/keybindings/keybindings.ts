@@ -20,6 +20,9 @@ import MENU from "./menu.json";
  * Some bindings only apply while the focus is outside the terminal (scope
  * `outside-terminal`): F2 renames the session selected in the sidebar, but
  * in a terminal F2 belongs to the program (htop, Midnight Commander...).
+ * Others only while the preview pane has the focus (scope `preview`): Cmd+F
+ * or Ctrl+F searches the file shown there, and never takes the key from the
+ * terminal.
  */
 
 /** What a shortcut does. */
@@ -50,10 +53,14 @@ export type CommandId =
   | "renameSession"
   | "jumpToWaitingSession"
   | "nextWaitingSession"
-  | "openSettings";
+  | "openSettings"
+  | "togglePreview"
+  | "openChanges"
+  | "previewLastPath"
+  | "findInPreview";
 
 /** Where a binding applies. */
-export type BindingScope = "global" | "outside-terminal";
+export type BindingScope = "global" | "outside-terminal" | "preview";
 
 /**
  * A key with its modifiers. `code` is the physical key (`KeyT`, `Digit1`,
@@ -103,6 +110,10 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   jumpToWaitingSession: "Go to the session waiting longest",
   nextWaitingSession: "Next session that needs you",
   openSettings: "Settings",
+  togglePreview: "Show or hide the preview",
+  openChanges: "Show the changes of the repository",
+  previewLastPath: "Preview the last file path printed",
+  findInPreview: "Find in the preview",
 };
 
 const JUMPS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -155,6 +166,18 @@ export function defaultBindings(platform: Platform): Binding[] {
     // Cmd+, as in every Mac application; Ctrl+, elsewhere, which no
     // terminal program reads.
     global("openSettings", mac ? { code: "Comma", meta: true } : { code: "Comma", ctrl: true }),
+    // P for preview, G for Git, O for open. Ctrl+Shift+P, G and O are
+    // free in the terminals of Windows and Linux, and take nothing from a
+    // program: it never receives Ctrl with Shift as anything but Ctrl.
+    global("togglePreview", chord("KeyP", mac ? { shift: true } : {})),
+    global("openChanges", chord("KeyG", mac ? { shift: true } : {})),
+    global("previewLastPath", chord("KeyO", mac ? { shift: true } : {})),
+    // Only in the preview pane: in a terminal, Ctrl+F is the program's.
+    {
+      command: "findInPreview",
+      chord: mac ? { code: "KeyF", meta: true } : { code: "KeyF", ctrl: true },
+      scope: "preview",
+    },
   ];
 }
 
@@ -205,17 +228,20 @@ export function chordMatches(chord: KeyChord, event: KeyEventLike): boolean {
 
 /**
  * The command `event` triggers, if any. `inTerminal` says whether the focus
- * is in a terminal, where only `global` bindings apply. Nothing is matched
- * during a composition (input methods, dead keys).
+ * is in a terminal, where only `global` bindings apply; `inPreview` whether
+ * it is in the preview pane, the only place `preview` bindings apply.
+ * Nothing is matched during a composition (input methods, dead keys).
  */
 export function matchBinding(
   bindings: readonly Binding[],
   event: KeyEventLike,
   inTerminal: boolean,
+  inPreview = false,
 ): CommandId | null {
   if (event.isComposing || event.keyCode === 229) return null;
   for (const binding of bindings) {
     if (inTerminal && binding.scope !== "global") continue;
+    if (binding.scope === "preview" && !inPreview) continue;
     if (chordMatches(binding.chord, event)) return binding.command;
   }
   return null;
