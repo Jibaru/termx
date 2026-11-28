@@ -452,6 +452,30 @@ describe("the changes view", () => {
     expect(within(pane()).getByText("src/new.ts")).toBeInTheDocument();
   });
 
+  it.each(["copied", "toString"])(
+    "lists a file of a status it does not know (%s)",
+    async (status) => {
+      const preview = fakePreview({
+        changes: {
+          available: true,
+          root: "/work/app",
+          truncated: false,
+          files: [changedFile("x.ts", status as "modified")],
+        },
+      });
+      const app = await renderApp(workspace([running]), { preview });
+      act(() => {
+        app.workbench.openChanges();
+      });
+      await flush();
+
+      expect(within(screen.getByTestId("changes-view")).getByRole("button")).toHaveAttribute(
+        "aria-label",
+        "Changed: x.ts",
+      );
+    },
+  );
+
   it("says when the session is not in a repository, or nothing changed", async () => {
     const preview = fakePreview({
       changes: { available: false, reason: "Not a Git repository.", root: "", truncated: false, files: [] },

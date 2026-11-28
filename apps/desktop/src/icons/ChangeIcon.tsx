@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 
 import type { GitChangeStatus } from "../lib/ipc";
-import { CHANGE_TEXT } from "./changeText";
+import { changeText, isKnownChange } from "./changeText";
 import { Glyph, type IconSize } from "./Glyph";
 
 /**
@@ -15,6 +15,7 @@ import { Glyph, type IconSize } from "./Glyph";
  * | deleted | a minus |
  * | renamed | an arrow |
  * | untracked | a dashed square with a question mark |
+ * | a status this version does not know | an empty square, muted |
  */
 export function ChangeIcon({
   status,
@@ -25,9 +26,9 @@ export function ChangeIcon({
   size?: IconSize;
   decorative?: boolean;
 }) {
-  // A status this version does not know is shown as a modification.
-  const known = status in CHANGE_TEXT ? status : "modified";
-  const text = CHANGE_TEXT[known];
+  // A status this version does not know is a plain square, in a neutral colour.
+  const known = isKnownChange(status) ? status : "unknown";
+  const text = changeText(status);
   return (
     <Glyph
       shape={`change-${known}`}
@@ -43,7 +44,8 @@ export function ChangeIcon({
 
 const SQUARE = <rect x="2" y="2" width="12" height="12" rx="2.5" />;
 
-const SHAPES: Record<GitChangeStatus, ReactNode> = {
+const SHAPES: Record<GitChangeStatus | "unknown", ReactNode> = {
+  unknown: SQUARE,
   modified: (
     <>
       {SQUARE}

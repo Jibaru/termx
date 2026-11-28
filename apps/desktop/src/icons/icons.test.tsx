@@ -146,9 +146,14 @@ describe("the icons of changed files", () => {
     }
   });
 
-  it("draw a status this version does not know as a modification", () => {
-    const { container } = render(<ChangeIcon status={"copied" as GitChangeStatus} />);
+  it.each(["copied", "toString", "constructor", "__proto__"])(
+    "draw a status this version does not know (%s) as a neutral square",
+    (status) => {
+      render(<ChangeIcon status={status as GitChangeStatus} />);
 
-    expect(shapeOf(container.querySelector("svg") ?? document.body)).toBe("change-modified");
-  });
+      const icon = screen.getByRole("img", { name: "Changed" });
+      expect(shapeOf(icon)).toBe("change-unknown");
+      expect(icon.getAttribute("data-tone")).toBe("muted");
+    },
+  );
 });
