@@ -265,9 +265,9 @@ pub struct SessionInfo {
     pub caller: bool,
 }
 
-/// The details of `restricted`.
+/// The details of `requiresUser`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct RestrictedKeys {
+pub struct RequiresUserKeys {
     /// The keys only the user may change.
     pub keys: Vec<String>,
 }

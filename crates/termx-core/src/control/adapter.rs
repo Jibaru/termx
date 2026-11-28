@@ -6,14 +6,15 @@
 //!
 //! # Keys only the user changes
 //!
-//! A key that chooses a program termx runs ([`RESTRICTED_KEYS`]: the shell
-//! and its arguments, the editor command) is refused from the socket with
-//! [`ConfigError::Restricted`], whatever its value, before anything is
-//! checked or written. A program in a terminal of termx (Claude among
-//! them, perhaps steered by what it read) could otherwise make termx start
-//! a program of its choosing in every new session, outside the permissions
-//! of Claude Code. The user changes them in the settings screen, or in the
-//! file by hand.
+//! Every change is asked as [`Caller::Tool`]: the configuration refuses the
+//! keys only the user may change (`shell.*`, `editor.*`, `version`,
+//! `log.*`, and any key that runs a command), and the refusal comes back
+//! as [`ConfigError::RequiresUser`] with its message for the user. The
+//! adapter also refuses [`USER_ONLY`] itself, before asking: a program in a
+//! terminal of termx (Claude among them, perhaps steered by what it read)
+//! could otherwise make termx start a program of its choosing in every new
+//! session, outside the permissions of Claude Code. The user changes them
+//! in the settings screen, or in the file by hand.
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -24,11 +25,15 @@ use termx_protocol::control::{
 };
 use termx_protocol::service::{Applied, ConfigError, ConfigService};
 
-use super::api::{self, Appearance, ConfigApi, Diagnostic, PatchError, PatchOp};
+use super::api::{
+    self, Appearance, Caller, ConfigApi, Diagnostic, DiagnosticKind, PatchError, PatchOp,
+};
 
-/// The keys only the user changes: see the [module documentation](self).
-/// A key under one of these tables (`shell.args`) is one too.
-pub const RESTRICTED_KEYS: &[&str] = &["shell.program", "shell.args", "editor.command"];
+/// The keys and tables only the user changes, as the configuration
+/// documents them for [`Caller::Tool`]: see the
+/// [module documentation](self). A key under one of these tables
+/// (`shell.args`) is one too.
+pub const USER_ONLY: &[&str] = &["shell", "editor", "version", "log"];
 
 /// The keys a binding cannot take, as `keys::reserved_reason` decides them.
 const RESERVED_RULES: &[&str] = &[
@@ -60,16 +65,73 @@ impl<A: ConfigApi> TermxConfig<A> {
     }
 }
 
-/// Whether `key` is, or is under, one of [`RESTRICTED_KEYS`] (or a table
-/// that holds one: `shell`).
+/// Whether `key` is, or is under, one of [`USER_ONLY`].
 #[must_use]
-pub fn is_restricted(key: &str) -> bool {
+pub fn is_user_only(key: &str) -> bool {
     let key = key.trim();
-    RESTRICTED_KEYS.iter().any(|restricted| {
-        key == *restricted
-            || key.starts_with(&format!("{restricted}."))
-            || restricted.starts_with(&format!("{key}."))
-    })
+    USER_ONLY
+        .iter()
+        .any(|table| key == *table || key.starts_with(&format!("{table}.")))
+}
+
+/// What a tool that asked to change `keys` is told, to pass on to the user.
+#[must_use]
+pub fn user_only_message(keys: &[String]) -> String {
+    format!(
+        "nothing was changed: only you can change {} in termx, in Settings (or by editing config.toml yourself): \
+         {} what termx runs or how it records, so a program or Claude may not change {} through termx",
+        keys.join(", "),
+        if keys.len() == 1 {
+            "it decides"
+        } else {
+            "they decide"
+        },
+        if keys.len() == 1 { "it" } else { "them" },
+    )
+}
+
+/// Refuses `patches` that hold a key only the user may change.
+fn refuse_user_only(patches: &[ConfigPatch]) -> Result<(), ConfigError> {
+    let keys: Vec<String> = patches
+        .iter()
+        .filter(|patch| is_user_only(&patch.key))
+        .map(|patch| patch.key.trim().to_owned())
+        .collect();
+    if keys.is_empty() {
+        Ok(())
+    } else {
+        Err(ConfigError::RequiresUser {
+            message: user_only_message(&keys),
+            keys,
+        })
+    }
+}
+
+/// What the configuration refused, as the protocol says it.
+fn refused(error: PatchError) -> ConfigError {
+    match error {
+        PatchError::RequiresUser { keys, message } => ConfigError::RequiresUser { keys, message },
+        PatchError::Invalid(diagnostics) => {
+            let user_only: Vec<&Diagnostic> = diagnostics
+                .iter()
+                .filter(|d| d.kind == DiagnosticKind::RequiresUser)
+                .collect();
+            if user_only.is_empty() {
+                return invalid(&diagnostics);
+            }
+            ConfigError::RequiresUser {
+                keys: user_only.iter().filter_map(|d| d.key.clone()).collect(),
+                message: user_only
+                    .iter()
+                    .map(|d| d.message.as_str())
+                    .collect::<Vec<_>>()
+                    .join("; "),
+            }
+        }
+        PatchError::Io(error) => {
+            ConfigError::Io(format!("the configuration file cannot be written: {error}"))
+        }
+    }
 }
 
 fn problem(diagnostic: &Diagnostic) -> Problem {
@@ -193,21 +255,14 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
     }
 
     fn apply(&self, patches: &[ConfigPatch], dry_run: bool) -> Result<Applied, ConfigError> {
-        let restricted: Vec<String> = patches
-            .iter()
-            .filter(|patch| is_restricted(&patch.key))
-            .map(|patch| patch.key.trim().to_owned())
-            .collect();
-        if !restricted.is_empty() {
-            return Err(ConfigError::Restricted(restricted));
-        }
+        refuse_user_only(patches)?;
         let ops = ops(patches);
         let before = self.api.snapshot();
         if dry_run {
             let text = self
                 .api
-                .checked_text(&self.api.file_text(), &ops)
-                .map_err(|diagnostics| invalid(&diagnostics))?;
+                .checked_text(&self.api.file_text(), &ops, Caller::Tool)
+                .map_err(refused)?;
             let (after, diagnostics) = self.api.load_text(&text);
             let after = after.ok_or_else(|| invalid(&diagnostics))?;
             return Ok(Applied {
@@ -219,12 +274,7 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
                     .collect(),
             });
         }
-        let (_, after) = self.api.apply(&ops).map_err(|error| match error {
-            PatchError::Invalid(diagnostics) => invalid(&diagnostics),
-            PatchError::Io(error) => {
-                ConfigError::Io(format!("the configuration file cannot be written: {error}"))
-            }
-        })?;
+        let (_, after) = self.api.apply(&ops, Caller::Tool).map_err(refused)?;
         Ok(Applied {
             diff: diff(&before.config, &after.config),
             warnings: after.warnings.iter().map(|d| d.message.clone()).collect(),
@@ -293,15 +343,11 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
     }
 
     fn preview(&self, patches: &[ConfigPatch]) -> Result<(), ConfigError> {
-        if patches.iter().any(|patch| is_restricted(&patch.key)) {
-            return Err(ConfigError::Restricted(
-                patches.iter().map(|patch| patch.key.clone()).collect(),
-            ));
-        }
+        refuse_user_only(patches)?;
         self.api
-            .preview(&ops(patches))
+            .preview(&ops(patches), Caller::Tool)
             .map(|_| ())
-            .map_err(|diagnostics| invalid(&diagnostics))
+            .map_err(refused)
     }
 
     fn end_preview(&self) {
@@ -385,26 +431,31 @@ mod tests {
     use super::*;
 
     #[test]
-    fn restricted_keys_cover_their_tables_and_what_is_under_them() {
+    fn user_only_keys_cover_their_tables() {
         for key in [
             "shell.program",
             " shell.args ",
             "editor.command",
             "shell",
             "editor",
-            "shell.args.0",
+            "version",
+            "log.level",
+            "log",
         ] {
-            assert!(is_restricted(key), "{key}");
+            assert!(is_user_only(key), "{key}");
         }
         for key in [
             "font.size",
             "theme",
             "shells",
-            "editor.commands",
+            "editors.x",
             "sessions.shell",
+            "versions",
+            "logo",
         ] {
-            assert!(!is_restricted(key), "{key}");
+            assert!(!is_user_only(key), "{key}");
         }
+        assert!(user_only_message(&["shell.program".to_owned()]).contains("in Settings"));
     }
 
     #[test]

@@ -81,7 +81,7 @@ fn a_setting_that_chooses_a_program_is_refused_with_exit_6() {
 
     assert_eq!(output.status.code(), Some(6));
     assert!(
-        stderr(&output).contains("only the user can change"),
+        stderr(&output).contains("only you can change"),
         "{}",
         stderr(&output)
     );
@@ -92,7 +92,7 @@ fn a_setting_that_chooses_a_program_is_refused_with_exit_6() {
         "editor.command",
     ])))
     .unwrap();
-    assert_eq!(json["error"]["kind"], "restricted");
+    assert_eq!(json["error"]["kind"], "requiresUser");
     assert_eq!(json["error"]["details"]["keys"], json!(["editor.command"]));
     assert_eq!(termx.config.writes(), 0);
 }

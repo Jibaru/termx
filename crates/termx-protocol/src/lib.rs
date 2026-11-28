@@ -505,9 +505,10 @@ pub enum ErrorKind {
     RateLimited,
     /// This termx cannot do it: no configuration, no window (version 2).
     Unavailable,
-    /// The user must do it in the window, not a program: a setting that
-    /// chooses a program termx runs (version 2). Nothing was changed.
-    Restricted,
+    /// Only the user may change this, in the settings of termx: a program
+    /// may not (version 2). Nothing was changed. The message is meant to be
+    /// passed on to the user.
+    RequiresUser,
     /// A kind this version of the protocol does not know.
     #[serde(other)]
     Other,

@@ -37,13 +37,14 @@ To turn the server off without removing the integration, toggle
 
 ## What Claude cannot change
 
-The settings that choose a program termx runs, `shell.program`,
-`shell.args` and `editor.command`, are refused when a program asks through
-termx (the MCP tools, the `termx` command), whatever the value: a program
-in a terminal, or Claude steered by something it read, could otherwise make
-termx start a program of its choosing in every new session. Claude is told
-to say so; change them yourself in the settings of termx or in
-`config.toml`.
+Some settings can only be changed by you, in Settings or in `config.toml`:
+`shell.*` and `editor.*` (they choose the programs termx runs: changed by a
+program in a terminal, or by Claude steered by something it read, they
+could make termx start anything in every new session), `version` (the
+format of the file) and `log.*` (what termx records). termx refuses them
+whenever a program asks (the MCP tools, the `termx` command, also when it
+writes the file directly while termx is not running), and tells Claude to
+ask you instead. Claude can still read them.
 
 ## The `termx` command
 
@@ -79,7 +80,7 @@ Inside a terminal of termx (and in Claude's Bash tool):
 | 3           | Not inside termx, or termx cannot be reached.                |
 | 4           | The configuration would not be valid: nothing was written.   |
 | 5           | Asked too often (notifications).                             |
-| 6           | A setting only you can change, in the settings of termx.     |
+| 6           | A setting only you can change, in Settings.                  |
 
 **Outside termx** there is no window to talk to, and nothing outside termx
 may drive it. The configuration commands then work on `config.toml`

@@ -15,7 +15,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     propagate_version = true,
     after_help = "Exit status: 0 done, 1 refused or failed, 2 wrong arguments, 3 not inside termx \
 (or termx unreachable), 4 the configuration would not be valid, 5 asked too often, 6 a setting only \
-you can change, in the settings of termx (the shell, the editor command)."
+you can change, in Settings (shell.*, editor.*, version, log.*)."
 )]
 pub struct Cli {
     /// Print JSON instead of text, for programs.
