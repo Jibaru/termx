@@ -38,6 +38,7 @@ async function setup(
     focused?: boolean;
     sessions?: Session[];
     claude?: ReturnType<typeof fakeClaude>;
+    layout?: Layout;
   } = {},
 ) {
   const sessions = options.sessions ?? [
@@ -45,7 +46,7 @@ async function setup(
     claudeSession("s-2"),
     claudeSession("s-3"),
   ];
-  const fake = fakeWorkspace(workspace(sessions, { layout: shown }));
+  const fake = fakeWorkspace(workspace(sessions, { layout: options.layout ?? shown }));
   const store = new WorkspaceStore(fake.backend);
   const claude = options.claude ?? fakeClaude();
   const integration = new ClaudeIntegrationStore(claude.backend);
@@ -127,6 +128,32 @@ describe("notifications", () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(view.notifications()).toEqual([
       { title: "Task s-3", body: "Waiting for input · app", sessionId: "s-3" },
+    ]);
+  });
+
+  it("notify a session in another pane of a split: the user works in the focused one", async () => {
+    const split: Layout = {
+      root: {
+        type: "split",
+        id: 3,
+        direction: "row",
+        ratio: 0.5,
+        first: { type: "pane", id: 1, session: "s-1" },
+        second: { type: "pane", id: 2, session: "s-2" },
+      },
+      focused: 1,
+      nextId: 4,
+    };
+    const view = await setup({ layout: split });
+
+    view.update(waitingFor("s-1"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(view.notifications()).toEqual([]);
+
+    view.update(waitingFor("s-2"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(view.notifications()).toEqual([
+      { title: "Task s-2", body: "Waiting for permission · app", sessionId: "s-2" },
     ]);
   });
 
