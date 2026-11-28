@@ -46,6 +46,9 @@ same folder.
 | Settings                               | Cmd+,             | Ctrl+,             |
 | Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0       |
 | Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A       |
+| Show or hide the preview               | Shift+Cmd+P       | Ctrl+Shift+P       |
+| Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G       |
+| Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O       |
 | Rename the session (in the sidebar)    | F2                | F2                 |
 
 On macOS the same actions are in the menu bar. Cmd+W closes the focused
@@ -98,15 +101,42 @@ termx says so there and installs nothing.
 - A session whose state termx can no longer vouch for is shown dimmed,
   with when it last reported, and never as waiting.
 
+## Files and changes
+
+File paths a terminal prints are links once termx has checked that the
+file exists: relative paths (`src/app.ts`, `./run.sh`, `../x.md`), `~/`
+and absolute paths, Windows paths (`C:\x\y.txt`, `\\server\share\y`),
+bare file names with an extension (`README.md`), `file://` links, and the
+line and column that compilers and tracebacks add (`src/app.ts:12:5`,
+`app.ts(12,5)`, `File "x.py", line 3`). Quotes, brackets and the
+punctuation that ends a sentence are left out. Version numbers, times,
+ratios and URLs are never taken for paths. Only the rows on screen are
+looked at, and nothing is while a program floods the terminal.
+
+Cmd+click a path (Ctrl+click on Windows and Linux) to open it in the
+preview, on the right of the window; add Shift to open it in your editor
+at its line (VS Code when it is installed). The preview shows code and
+text with colours, line numbers and the line the path pointed at,
+Markdown rendered (its HTML is never run, and no image is loaded from
+the web), images and folders. Cmd+F (Ctrl+F) searches the file while the
+preview has the focus. It follows the file as it changes on disk.
+
+**Changes**, in the header of a pane, in the menu of a session or with
+Shift+Cmd+G (Ctrl+Shift+G), lists the changed files of the session's Git
+repository: what Claude changed. Pick one to see its diff; the diff
+button of the preview shows the same for the file shown.
+
 ## Using the terminal
 
-| Action                         | macOS       | Windows and Linux            |
-| ------------------------------ | ----------- | ---------------------------- |
-| Copy the selection             | Cmd+C       | Ctrl+Shift+C or Ctrl+Insert  |
-| Paste                          | Cmd+V       | Ctrl+Shift+V or Shift+Insert |
-| Open a link in the browser     | Cmd+click   | Ctrl+click                   |
-| New line in Claude Code        | Shift+Enter | Shift+Enter                  |
-| Restart after the shell exited | Enter       | Enter                        |
+| Action                         | macOS           | Windows and Linux            |
+| ------------------------------ | --------------- | ---------------------------- |
+| Copy the selection             | Cmd+C           | Ctrl+Shift+C or Ctrl+Insert  |
+| Paste                          | Cmd+V           | Ctrl+Shift+V or Shift+Insert |
+| Open a link in the browser     | Cmd+click       | Ctrl+click                   |
+| Preview a file path            | Cmd+click       | Ctrl+click                   |
+| Open a file path in the editor | Shift+Cmd+click | Ctrl+Shift+click             |
+| New line in Claude Code        | Shift+Enter     | Shift+Enter                  |
+| Restart after the shell exited | Enter           | Enter                        |
 
 - **Shift+Enter** sends the same sequence as Option+Enter (`ESC` followed by
   Enter), which Claude Code reads as "new line" without any setup. Do not run
