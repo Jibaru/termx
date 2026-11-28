@@ -71,7 +71,8 @@ describe("the preview pane", () => {
     const target = pane().querySelector('[data-line="30"]');
     expect(target).toHaveAttribute("data-target");
     expect(target?.textContent).toContain("const line30 = 29;");
-    expect(scrolled).toContain(target);
+    // Line 30 of 18-pixel rows, in the middle of a view of 720.
+    expect(screen.getByTestId("code-view").scrollTop).toBe(29.5 * 18 - 360);
     expect(pane().querySelectorAll("[data-target]")).toHaveLength(1);
   });
 
