@@ -19,8 +19,8 @@
 
 pub mod permission;
 
-use std::sync::Once;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, Once};
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
@@ -39,7 +39,61 @@ const MAX_TEXT_CHARS: usize = 256;
 /// reacting to a click.
 const MAX_WATCHED: usize = 16;
 
-static WATCHED: AtomicUsize = AtomicUsize::new(0);
+/// How long a notification holds its place among the [`MAX_WATCHED`]. One
+/// left unclicked in the notification centre can be waited for forever;
+/// after this its place goes to a new one (a click on it still works while
+/// its thread waits).
+const WATCH_TIMEOUT: Duration = Duration::from_secs(10 * 60);
+
+static WATCHED: Watched = Watched::new(MAX_WATCHED, WATCH_TIMEOUT);
+
+/// The places of the notifications watched for a click. A place is freed
+/// when the watch ends, or when it is older than `timeout`.
+struct Watched {
+    max: usize,
+    timeout: Duration,
+    /// When each place was taken, by number.
+    taken: Mutex<Vec<(u64, Instant)>>,
+    next: Mutex<u64>,
+}
+
+impl Watched {
+    const fn new(max: usize, timeout: Duration) -> Self {
+        Self {
+            max,
+            timeout,
+            taken: Mutex::new(Vec::new()),
+            next: Mutex::new(0),
+        }
+    }
+
+    /// A place, if one is free at `now`.
+    fn take(&self, now: Instant) -> Option<u64> {
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        taken.retain(|(_, since)| now.saturating_duration_since(*since) < self.timeout);
+        if taken.len() >= self.max {
+            return None;
+        }
+        let mut next = self
+            .next
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *next += 1;
+        taken.push((*next, now));
+        Some(*next)
+    }
+
+    /// Gives the place back; nothing if it timed out meanwhile.
+    fn free(&self, place: u64) {
+        self.taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .retain(|(number, _)| *number != place);
+    }
+}
 
 /// The payload of [`CLICKED_EVENT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -56,21 +110,25 @@ pub fn show<R: Runtime>(app: &AppHandle<R>, title: &str, body: &str, session_id:
     let body = shorten(body);
     let app = app.clone();
     let identifier = app.config().identifier.clone();
-    let watch = WATCHED.fetch_add(1, Ordering::AcqRel) < MAX_WATCHED;
-    if !watch {
-        WATCHED.fetch_sub(1, Ordering::AcqRel);
-    }
+    let place = WATCHED.take(Instant::now());
     let spawned = std::thread::Builder::new()
         .name("termx-notification".to_owned())
         .spawn(move || {
-            deliver(&app, &identifier, &title, &body, &session_id, watch);
-            if watch {
-                WATCHED.fetch_sub(1, Ordering::AcqRel);
+            deliver(
+                &app,
+                &identifier,
+                &title,
+                &body,
+                &session_id,
+                place.is_some(),
+            );
+            if let Some(place) = place {
+                WATCHED.free(place);
             }
         });
     if let Err(error) = spawned {
-        if watch {
-            WATCHED.fetch_sub(1, Ordering::AcqRel);
+        if let Some(place) = place {
+            WATCHED.free(place);
         }
         warn!(error = %error, "could not start the thread of a notification");
     }
@@ -209,6 +267,26 @@ mod tests {
         assert!(allowed(NotificationPermission::Unbundled));
         assert!(!allowed(NotificationPermission::Denied));
         assert!(!allowed(NotificationPermission::Prompt));
+    }
+
+    #[test]
+    fn a_place_to_watch_a_click_is_freed_after_its_time() {
+        let watched = Watched::new(2, Duration::from_secs(60));
+        let start = Instant::now();
+        let first = watched.take(start).unwrap();
+        let _second = watched.take(start + Duration::from_secs(30)).unwrap();
+        assert_eq!(watched.take(start + Duration::from_secs(45)), None);
+
+        // Never clicked, never closed: its place comes back anyway.
+        let third = watched.take(start + Duration::from_secs(61));
+        assert!(third.is_some());
+        assert_eq!(watched.take(start + Duration::from_secs(61)), None);
+
+        // Freeing a place that timed out frees no other.
+        watched.free(first);
+        assert_eq!(watched.take(start + Duration::from_secs(62)), None);
+        watched.free(third.unwrap());
+        assert!(watched.take(start + Duration::from_secs(62)).is_some());
     }
 
     #[test]
