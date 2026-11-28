@@ -42,12 +42,16 @@ impl Harness {
         config.launcher = Launcher::new(shell);
         let state = WorkspaceState::with_workspace(Workspace::open(config), Some(home.to_owned()));
         let workspace = Arc::clone(state.workspace());
+        let (previews, _events) = crate::preview::PreviewState::with_workspace(&workspace);
+        // Never the editor of whoever runs the tests.
+        previews.previews().set_editor(None);
 
         let app = mock_builder()
             .manage(DiagnosticsState::new())
             .manage(TerminalState::start())
             .manage(crate::quit::QuitState::default())
             .manage(state)
+            .manage(previews)
             .manage(crate::claude::ClaudeState::with_integration(
                 termx_core::claude::Integration::new(claude_paths(home)),
             ))
@@ -639,4 +643,82 @@ fn the_attention_badge_takes_a_count() {
         app.invoke("set_attention_badge", json!({ "count": -1 }))
             .is_err()
     );
+}
+
+#[test]
+fn links_to_files_are_resolved_and_previewed_by_token() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    std::fs::create_dir_all(project.join("src")).unwrap();
+    std::fs::write(project.join("src").join("main.rs"), "fn main() {}\n").unwrap();
+    std::fs::write(project.join("README.md"), "# Project\n").unwrap();
+    let app = Harness::new(home.path());
+    let session = app.ok(
+        "session_create",
+        json!({ "request": { "kind": "shell", "cwd": text(&project), "show": false } }),
+    );
+    let id = session["id"].as_str().unwrap().to_owned();
+
+    let answers = app.ok(
+        "preview_resolve_paths",
+        json!({ "sessionId": id, "candidates": ["src/main.rs:42:7", "nowhere.rs", "README.md"] }),
+    );
+    assert_eq!(answers[0]["candidate"], "src/main.rs:42:7");
+    assert_eq!(answers[0]["resolved"]["kind"], "file");
+    assert_eq!(answers[0]["resolved"]["line"], 42);
+    assert_eq!(answers[0]["resolved"]["column"], 7);
+    assert_eq!(
+        answers[0]["resolved"]["displayPath"],
+        Path::new("src").join("main.rs").to_string_lossy().as_ref()
+    );
+    assert_eq!(answers[1]["resolved"], Value::Null);
+    let main = answers[0]["resolved"]["token"].as_str().unwrap().to_owned();
+    let readme = answers[2]["resolved"]["token"].as_str().unwrap().to_owned();
+
+    let preview = app.ok("preview_read", json!({ "token": main }));
+    assert_eq!(preview["kind"], "code");
+    assert_eq!(preview["language"], "rust");
+    assert_eq!(preview["text"], "fn main() {}\n");
+    let preview = app.ok("preview_read", json!({ "token": readme, "sessionId": id }));
+    assert_eq!(preview["kind"], "markdown");
+
+    let diff = app.ok("git_file_diff", json!({ "token": main }));
+    assert!(diff["available"].is_boolean());
+    let changes = app.ok("git_repo_changes", json!({ "sessionId": id }));
+    assert!(changes["available"].is_boolean());
+
+    app.ok("preview_watch", json!({ "token": main }));
+    app.ok("preview_unwatch", json!({ "token": main }));
+    app.ok("preview_unwatch", json!({ "token": "never-watched" }));
+
+    let refused = app
+        .invoke(
+            "preview_read",
+            json!({ "token": text(&project.join("README.md")) }),
+        )
+        .unwrap_err();
+    assert_eq!(refused["kind"], "notPermitted");
+    assert_eq!(refused["command"], "preview_read");
+    let unknown = app
+        .invoke("preview_read", json!({ "token": "0".repeat(32) }))
+        .unwrap_err();
+    assert_eq!(unknown["kind"], "tokenExpired");
+    let elsewhere = app
+        .invoke("preview_open_external", json!({ "token": "x", "line": 3 }))
+        .unwrap_err();
+    assert_eq!(elsewhere["kind"], "notPermitted");
+    let no_session = app
+        .invoke(
+            "preview_resolve_paths",
+            json!({ "sessionId": "s-gone", "candidates": ["README.md"] }),
+        )
+        .unwrap_err();
+    assert_eq!(no_session["kind"], "notFound");
+
+    // The tokens die with their session.
+    app.ok("session_close", json!({ "id": id }));
+    let closed = app
+        .invoke("preview_read", json!({ "token": readme }))
+        .unwrap_err();
+    assert_eq!(closed["kind"], "tokenExpired");
 }

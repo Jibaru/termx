@@ -73,6 +73,13 @@ macro_rules! command_handlers {
             crate::commands::layout::layout_resize_split,
             crate::commands::layout::layout_focus_pane,
             crate::commands::layout::layout_show_session,
+            crate::commands::preview::preview_resolve_paths,
+            crate::commands::preview::preview_read,
+            crate::commands::preview::git_file_diff,
+            crate::commands::preview::git_repo_changes,
+            crate::commands::preview::preview_open_external,
+            crate::commands::preview::preview_watch,
+            crate::commands::preview::preview_unwatch,
         ]
     };
 }
@@ -87,6 +94,7 @@ mod e2e;
 mod ipc_tests;
 pub mod logging;
 pub mod notify;
+pub mod preview;
 pub mod quit;
 pub mod terminal;
 #[cfg(test)]
@@ -107,6 +115,7 @@ pub fn run() {
     raise_open_file_limit();
 
     let workspace_state = workspace::WorkspaceState::start();
+    let (preview_state, preview_events) = preview::PreviewState::start(workspace_state.workspace());
     let claude_state = claude::ClaudeState::start(
         workspace_state.workspace(),
         workspace::state_dir().as_deref(),
@@ -123,8 +132,12 @@ pub fn run() {
         .manage(quit::QuitState::default())
         .manage(workspace_state)
         .manage(claude_state)
+        .manage(preview_state)
+        // The images of previews, behind their tokens: see `preview`.
+        .register_asynchronous_uri_scheme_protocol(preview::PROTOCOL, preview::serve)
         .invoke_handler(command_handlers!())
-        .setup(|app| {
+        .setup(move |app| {
+            preview::attach(app.handle(), &preview_events);
             // Before the window shows anything, so that it does not jump.
             if let (Some(window), Some(state)) = (
                 app.get_webview_window(MAIN_WINDOW),

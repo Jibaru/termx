@@ -19,7 +19,14 @@ import {
   forgetRecentFolder,
   getCoreVersion,
   getWorkspaceSnapshot,
+  gitFileDiff,
+  gitRepoChanges,
   isCommandError,
+  openExternal,
+  readPreview,
+  resolvePaths,
+  unwatchPreview,
+  watchPreview,
   logFrontendEvent,
   movePane,
   openExternalUrl,
@@ -241,6 +248,39 @@ describe("session commands", () => {
       expect(ipc.logged()).toHaveLength(1);
     });
     expect(JSON.stringify(ipc.logged())).not.toContain("my-secret-password");
+  });
+});
+
+describe("preview commands", () => {
+  it("name tokens, and the session only where it is needed", async () => {
+    const ipc = recordIPC();
+    const token = "6f1c0d2e9a4b47c8b3e5f60718293a4b";
+
+    await resolvePaths({ sessionId: "s-abc", candidates: ["src/main.rs:42:7", "README.md"] });
+    await readPreview({ token });
+    await readPreview({ token, sessionId: "s-abc" });
+    await gitFileDiff({ token });
+    await gitRepoChanges({ sessionId: "s-abc" });
+    await openExternal({ token, line: 42, column: 7 });
+    await watchPreview({ token });
+    await unwatchPreview({ token });
+
+    expect(ipc.calls).toEqual([
+      {
+        command: "preview_resolve_paths",
+        args: { sessionId: "s-abc", candidates: ["src/main.rs:42:7", "README.md"] },
+      },
+      { command: "preview_read", args: { token, sessionId: undefined } },
+      { command: "preview_read", args: { token, sessionId: "s-abc" } },
+      { command: "git_file_diff", args: { token, sessionId: undefined } },
+      { command: "git_repo_changes", args: { sessionId: "s-abc" } },
+      {
+        command: "preview_open_external",
+        args: { token, line: 42, column: 7, sessionId: undefined },
+      },
+      { command: "preview_watch", args: { token, sessionId: undefined } },
+      { command: "preview_unwatch", args: { token } },
+    ]);
   });
 });
 

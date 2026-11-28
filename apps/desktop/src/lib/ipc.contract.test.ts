@@ -43,6 +43,33 @@ import {
   type StartSessionOptions,
   type WorkspaceDelta,
   type WorkspaceSnapshot,
+  DIFF_LINE_KINDS,
+  DIR_ENTRY_KINDS,
+  type DiffHunk,
+  type DiffLine,
+  type DiffLineKind,
+  type DirEntry,
+  type DirEntryKind,
+  EXTERNAL_OPENERS,
+  type ExternalOpener,
+  FOUND_KINDS,
+  type FilePreview,
+  type FoundKind,
+  GIT_CHANGE_STATUSES,
+  GIT_UNAVAILABLE,
+  type GitChangeStatus,
+  type GitChangedFile,
+  type GitFileDiff,
+  type GitRepoChanges,
+  type GitUnavailable,
+  type OpenedExternal,
+  type PathResolution,
+  PREVIEW_KINDS,
+  type PreviewChanged,
+  type PreviewKind,
+  type ResolvedPath,
+  TEXT_ENCODINGS,
+  type TextEncoding,
 } from "./ipc";
 
 /**
@@ -178,6 +205,77 @@ const COMMAND_ERROR_KEYS = {
   message: true,
 } satisfies Record<keyof CommandError, true>;
 
+const RESOLUTION_KEYS = {
+  candidate: true,
+  resolved: true,
+} satisfies Record<keyof PathResolution, true>;
+
+const RESOLVED_KEYS = {
+  path: true,
+  displayPath: true,
+  kind: true,
+  outside: true,
+  line: true,
+  column: true,
+  token: true,
+} satisfies Record<keyof ResolvedPath, true>;
+
+const PREVIEW_KEYS = {
+  path: true,
+  displayPath: true,
+  kind: true,
+  language: true,
+  text: true,
+  encoding: true,
+  lossy: true,
+  truncated: true,
+  sizeBytes: true,
+  imageUrl: true,
+  entries: true,
+  modifiedAt: true,
+} satisfies Record<keyof FilePreview, true>;
+
+const DIR_ENTRY_KEYS = { name: true, kind: true } satisfies Record<keyof DirEntry, true>;
+
+const FILE_DIFF_KEYS = {
+  available: true,
+  reason: true,
+  reasonKind: true,
+  hunks: true,
+  truncated: true,
+  binary: true,
+  status: true,
+} satisfies Record<keyof GitFileDiff, true>;
+
+const HUNK_KEYS = { header: true, lines: true } satisfies Record<keyof DiffHunk, true>;
+
+const DIFF_LINE_KEYS = {
+  kind: true,
+  oldLine: true,
+  newLine: true,
+  text: true,
+} satisfies Record<keyof DiffLine, true>;
+
+const REPO_CHANGES_KEYS = {
+  available: true,
+  reason: true,
+  reasonKind: true,
+  root: true,
+  files: true,
+  truncated: true,
+} satisfies Record<keyof GitRepoChanges, true>;
+
+const CHANGED_FILE_KEYS = {
+  path: true,
+  status: true,
+  oldPath: true,
+  token: true,
+} satisfies Record<keyof GitChangedFile, true>;
+
+const OPENED_KEYS = { opened: true } satisfies Record<keyof OpenedExternal, true>;
+
+const PREVIEW_CHANGED_KEYS = { token: true } satisfies Record<keyof PreviewChanged, true>;
+
 const CLAUDE_INTEGRATION_KEYS = {
   claudeInstalled: true,
   plugin: true,
@@ -242,7 +340,39 @@ export const EXHAUSTIVE: [
   Exhaustive<ClaudeConsent, typeof CLAUDE_CONSENTS>,
   Exhaustive<ClaudeIntegrationErrorKind, typeof CLAUDE_INTEGRATION_ERROR_KINDS>,
   Exhaustive<NotificationPermission, typeof NOTIFICATION_PERMISSIONS>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+  Exhaustive<FoundKind, typeof FOUND_KINDS>,
+  Exhaustive<PreviewKind, typeof PREVIEW_KINDS>,
+  Exhaustive<TextEncoding, typeof TEXT_ENCODINGS>,
+  Exhaustive<DirEntryKind, typeof DIR_ENTRY_KINDS>,
+  Exhaustive<DiffLineKind, typeof DIFF_LINE_KINDS>,
+  Exhaustive<GitChangeStatus, typeof GIT_CHANGE_STATUSES>,
+  Exhaustive<GitUnavailable, typeof GIT_UNAVAILABLE>,
+  Exhaustive<ExternalOpener, typeof EXTERNAL_OPENERS>,
+] = [
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+  true,
+];
 
 type Json = Record<string, unknown>;
 
@@ -252,6 +382,17 @@ function keysOf(value: unknown): string[] {
 
 function expectKeys(value: unknown, keys: Record<string, true>): void {
   expect(keysOf(value)).toEqual(Object.keys(keys).sort());
+}
+
+/**
+ * `value` has only keys of `keys`, and every one of them but `optional`:
+ * optional fields are left out when there is nothing in them.
+ */
+function expectSomeKeys(value: unknown, keys: Record<string, true>, optional: string[]): void {
+  for (const key of keysOf(value)) expect(Object.keys(keys)).toContain(key);
+  for (const key of Object.keys(keys)) {
+    if (!optional.includes(key)) expect(keysOf(value)).toContain(key);
+  }
 }
 
 function expectSession(value: unknown): void {
@@ -293,6 +434,7 @@ function expectLayout(value: unknown): void {
       visit(node.second as Json);
     }
   };
+
   visit((value as Json).root as Json);
 }
 
@@ -370,6 +512,14 @@ describe("the contract with the Rust side", () => {
       pluginStatus: CLAUDE_PLUGIN_STATUSES,
       consent: CLAUDE_CONSENTS,
       integrationErrorKind: CLAUDE_INTEGRATION_ERROR_KINDS,
+      foundKind: FOUND_KINDS,
+      previewKind: PREVIEW_KINDS,
+      textEncoding: TEXT_ENCODINGS,
+      entryKind: DIR_ENTRY_KINDS,
+      diffLineKind: DIFF_LINE_KINDS,
+      changeStatus: GIT_CHANGE_STATUSES,
+      gitUnavailable: GIT_UNAVAILABLE,
+      opened: EXTERNAL_OPENERS,
     });
     expect(contract.persistence.map((persistence) => persistence.mode)).toEqual(PERSISTENCE_MODES);
     expect(contract.persistence.map(keysOf)).toEqual([
@@ -413,6 +563,56 @@ describe("the contract with the Rust side", () => {
     for (const change of preview.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
+  });
+
+  it("describes links to files and their preview", () => {
+    const resolutions = contract.previewResolutions as Json[];
+    for (const resolution of resolutions) {
+      expectKeys(resolution, RESOLUTION_KEYS);
+      if (resolution.resolved !== null) {
+        expectSomeKeys(resolution.resolved, RESOLVED_KEYS, ["line", "column"]);
+        expect(FOUND_KINDS).toContain((resolution.resolved as Json).kind);
+      }
+    }
+    expect(resolutions.some((resolution) => resolution.resolved === null)).toBe(true);
+
+    const previews = contract.previews as Json[];
+    expect(previews.map((preview) => preview.kind)).toEqual(PREVIEW_KINDS);
+    for (const preview of previews) {
+      expectSomeKeys(preview, PREVIEW_KEYS, [
+        "language",
+        "text",
+        "encoding",
+        "imageUrl",
+        "entries",
+      ]);
+      if (preview.encoding !== undefined) expect(TEXT_ENCODINGS).toContain(preview.encoding);
+      for (const entry of (preview.entries as Json[] | undefined) ?? []) {
+        expectKeys(entry, DIR_ENTRY_KEYS);
+        expect(DIR_ENTRY_KINDS).toContain(entry.kind);
+      }
+    }
+
+    for (const diff of contract.fileDiffs as Json[]) {
+      expectSomeKeys(diff, FILE_DIFF_KEYS, ["reason", "reasonKind", "status"]);
+      for (const hunk of diff.hunks as Json[]) {
+        expectKeys(hunk, HUNK_KEYS);
+        for (const line of hunk.lines as Json[]) {
+          expectSomeKeys(line, DIFF_LINE_KEYS, ["oldLine", "newLine"]);
+          expect(DIFF_LINE_KINDS).toContain(line.kind);
+        }
+      }
+    }
+    for (const changes of contract.repoChanges as Json[]) {
+      expectSomeKeys(changes, REPO_CHANGES_KEYS, ["reason", "reasonKind"]);
+      for (const file of changes.files as Json[]) {
+        expectSomeKeys(file, CHANGED_FILE_KEYS, ["oldPath"]);
+        expect(GIT_CHANGE_STATUSES).toContain(file.status);
+      }
+    }
+    for (const opened of contract.openedExternal) expectKeys(opened, OPENED_KEYS);
+    expect(contract.openedExternal.map((opened) => opened.opened)).toEqual(EXTERNAL_OPENERS);
+    expectKeys(contract.previewChanged, PREVIEW_CHANGED_KEYS);
   });
 
   it("describes a started session and the exit of one", () => {
