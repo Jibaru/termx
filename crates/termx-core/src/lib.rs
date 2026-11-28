@@ -11,6 +11,8 @@
 //! - [`session`]: running terminal sessions and the path of their output.
 //! - [`workspace`]: the sessions as the user sees them, their projects,
 //!   their layout and what is remembered of them between two runs.
+//! - [`preview`]: links to files in the output of a session, and their
+//!   read-only preview: reading, Git diffs, the external editor, watching.
 //! - [`claude`]: the termx plugin of Claude Code: installing and removing it.
 //! - [`socket`]: the local socket that the hooks of Claude Code talk to.
 //! - [`config`]: user configuration.
@@ -21,6 +23,7 @@
 pub mod claude;
 pub mod config;
 pub mod diagnostics;
+pub mod preview;
 pub mod pty;
 pub mod session;
 pub mod socket;
