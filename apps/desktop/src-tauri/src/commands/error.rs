@@ -72,6 +72,13 @@ pub enum ErrorKind {
     /// The hook sender of termx (`termx-cli`) is not next to the
     /// application.
     SenderMissing,
+    /// The link to a file has expired, or its session was closed: find
+    /// it again from the terminal.
+    TokenExpired,
+    /// The link was not given for this: another session's, or not a link.
+    NotPermitted,
+    /// The file is too large for what was asked.
+    TooLarge,
     /// Anything else, including a command that panicked.
     Internal,
 }

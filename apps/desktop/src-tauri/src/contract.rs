@@ -30,11 +30,19 @@ use termx_core::claude::{
     Change, Consent, IntegrationError, IntegrationErrorKind, IntegrationStatus, PluginStatus,
 };
 
+use termx_core::preview::git::{ChangeStatus, DiffLine, FileDiff, Hunk, LineKind, Unavailable};
+use termx_core::preview::{
+    ChangedFile, DirEntry, EntryKind, FoundKind, Opened, Preview, PreviewKind, RepoChanges,
+    Resolution, Resolved, TextEncoding,
+};
+
 use crate::commands::claude::ClaudePreview;
 use crate::commands::error::{CommandError, ErrorKind};
+use crate::commands::preview::OpenedExternal;
 use crate::commands::session::{CreateSessionRequest, StartSessionRequest, StartedSession};
 use crate::notify::NotificationClicked;
 use crate::notify::permission::NotificationPermission;
+use crate::preview::PreviewChanged;
 use crate::terminal::SessionEvent;
 
 /// Where the contract is kept, next to the types it guards.
@@ -260,6 +268,207 @@ fn snapshot() -> Snapshot {
     }
 }
 
+/// A token as the Rust side gives them.
+const TOKEN: &str = "6f1c0d2e9a4b47c8b3e5f60718293a4b";
+
+/// What `preview_resolve_paths` answers: a file at a line, a folder, and a
+/// text that names nothing.
+fn resolutions() -> Vec<Resolution> {
+    vec![
+        Resolution {
+            candidate: "src/main.rs:42:7".to_owned(),
+            resolved: Some(Resolved {
+                path: "/work/app/src/main.rs".to_owned(),
+                display_path: "src/main.rs".to_owned(),
+                kind: FoundKind::File,
+                outside: false,
+                line: Some(42),
+                column: Some(7),
+                token: TOKEN.to_owned(),
+            }),
+        },
+        Resolution {
+            candidate: "/etc/nginx".to_owned(),
+            resolved: Some(Resolved {
+                path: "/etc/nginx".to_owned(),
+                display_path: "/etc/nginx".to_owned(),
+                kind: FoundKind::Directory,
+                outside: true,
+                line: None,
+                column: None,
+                token: "0a1b2c3d4e5f60718293a4b5c6d7e8f9".to_owned(),
+            }),
+        },
+        Resolution {
+            candidate: "missing.rs".to_owned(),
+            resolved: None,
+        },
+    ]
+}
+
+fn preview(kind: PreviewKind) -> Preview {
+    Preview {
+        path: "/work/app/README.md".to_owned(),
+        display_path: "README.md".to_owned(),
+        kind,
+        language: None,
+        text: None,
+        encoding: None,
+        lossy: false,
+        truncated: false,
+        size_bytes: 1834,
+        image_url: None,
+        entries: None,
+        modified_at: 1_795_716_005_000,
+    }
+}
+
+/// What `preview_read` answers, for each kind.
+fn previews() -> Vec<Preview> {
+    vec![
+        Preview {
+            language: Some("markdown"),
+            text: Some("# termx\n".to_owned()),
+            encoding: Some(TextEncoding::Utf8),
+            ..preview(PreviewKind::Markdown)
+        },
+        Preview {
+            path: "/work/app/src/main.rs".to_owned(),
+            display_path: "src/main.rs".to_owned(),
+            language: Some("rust"),
+            text: Some("fn main() {}\n".to_owned()),
+            encoding: Some(TextEncoding::Utf8),
+            truncated: true,
+            size_bytes: 3_145_728,
+            ..preview(PreviewKind::Code)
+        },
+        Preview {
+            path: "/work/app/docs/logo.png".to_owned(),
+            display_path: "docs/logo.png".to_owned(),
+            image_url: Some(format!("termx-preview://localhost/{TOKEN}?v=1795716005000")),
+            ..preview(PreviewKind::Image)
+        },
+        Preview {
+            path: "/work/app/notes.txt".to_owned(),
+            display_path: "notes.txt".to_owned(),
+            text: Some("caf\u{fffd}\n".to_owned()),
+            encoding: Some(TextEncoding::Utf16le),
+            lossy: true,
+            ..preview(PreviewKind::Text)
+        },
+        Preview {
+            path: "/work/app/app.db".to_owned(),
+            display_path: "app.db".to_owned(),
+            ..preview(PreviewKind::Binary)
+        },
+        Preview {
+            path: "/work/app/src".to_owned(),
+            display_path: "src".to_owned(),
+            size_bytes: 0,
+            entries: Some(vec![
+                DirEntry {
+                    name: "bin".to_owned(),
+                    kind: EntryKind::Directory,
+                },
+                DirEntry {
+                    name: "main.rs".to_owned(),
+                    kind: EntryKind::File,
+                },
+                DirEntry {
+                    name: "current".to_owned(),
+                    kind: EntryKind::Symlink,
+                },
+                DirEntry {
+                    name: "socket".to_owned(),
+                    kind: EntryKind::Other,
+                },
+            ]),
+            ..preview(PreviewKind::Directory)
+        },
+    ]
+}
+
+/// What `git_file_diff` answers: a diff, and none.
+fn file_diffs() -> Vec<FileDiff> {
+    vec![
+        FileDiff {
+            available: true,
+            reason: None,
+            reason_kind: None,
+            hunks: vec![Hunk {
+                header: "@@ -1,3 +1,3 @@ fn main".to_owned(),
+                lines: vec![
+                    DiffLine {
+                        kind: LineKind::Context,
+                        old_line: Some(1),
+                        new_line: Some(1),
+                        text: "one".to_owned(),
+                    },
+                    DiffLine {
+                        kind: LineKind::Del,
+                        old_line: Some(2),
+                        new_line: None,
+                        text: "two".to_owned(),
+                    },
+                    DiffLine {
+                        kind: LineKind::Add,
+                        old_line: None,
+                        new_line: Some(2),
+                        text: "deux".to_owned(),
+                    },
+                ],
+            }],
+            truncated: false,
+            binary: false,
+            status: Some(ChangeStatus::Modified),
+        },
+        FileDiff {
+            available: false,
+            reason: Some(Unavailable::NotARepository.message().to_owned()),
+            reason_kind: Some(Unavailable::NotARepository),
+            hunks: vec![],
+            truncated: false,
+            binary: false,
+            status: None,
+        },
+    ]
+}
+
+/// What `git_repo_changes` answers: the changes, and none.
+fn repo_changes() -> Vec<RepoChanges> {
+    vec![
+        RepoChanges {
+            available: true,
+            reason: None,
+            reason_kind: None,
+            root: "/work/app-review".to_owned(),
+            files: vec![
+                ChangedFile {
+                    path: "src/main.rs".to_owned(),
+                    status: ChangeStatus::Modified,
+                    old_path: None,
+                    token: TOKEN.to_owned(),
+                },
+                ChangedFile {
+                    path: "docs/new name.md".to_owned(),
+                    status: ChangeStatus::Renamed,
+                    old_path: Some("docs/old name.md".to_owned()),
+                    token: "0a1b2c3d4e5f60718293a4b5c6d7e8f9".to_owned(),
+                },
+            ],
+            truncated: false,
+        },
+        RepoChanges {
+            available: false,
+            reason: Some(Unavailable::GitMissing.message().to_owned()),
+            reason_kind: Some(Unavailable::GitMissing),
+            root: String::new(),
+            files: vec![],
+            truncated: false,
+        },
+    ]
+}
+
 /// Everything that crosses the boundary, as the frontend receives or
 /// sends it.
 fn contract() -> Value {
@@ -304,6 +513,9 @@ fn contract() -> Value {
         ErrorKind::Conflict,
         ErrorKind::PermissionDenied,
         ErrorKind::SenderMissing,
+        ErrorKind::TokenExpired,
+        ErrorKind::NotPermitted,
+        ErrorKind::TooLarge,
         ErrorKind::Internal,
     ]
     .into_iter()
@@ -314,7 +526,7 @@ fn contract() -> Value {
     })
     .collect();
 
-    json!({
+    let mut contract = json!({
         "comment": "Examples of what the frontend and the Rust side exchange. Written by \
                     `TERMX_UPDATE_CONTRACT=1 cargo test -p termx-desktop contract`; do not \
                     edit by hand. See src-tauri/src/contract.rs.",
@@ -425,6 +637,64 @@ fn contract() -> Value {
                 { "mode": "resume", "cols": 80, "rows": 24 },
             ],
         },
+    });
+    // In parts: one `json!` with all of it is past the recursion limit of
+    // the macro.
+    if let (Value::Object(all), Value::Object(previews)) = (&mut contract, preview_examples()) {
+        all.extend(previews);
+    }
+    if let (Value::Object(enums), Value::Object(more)) = (&mut contract["enums"], preview_enums()) {
+        enums.extend(more);
+    }
+    contract
+}
+
+/// The links and previews, as the frontend receives them.
+fn preview_examples() -> Value {
+    json!({
+        "previewResolutions": resolutions(),
+        "previews": previews(),
+        "fileDiffs": file_diffs(),
+        "repoChanges": repo_changes(),
+        "openedExternal": [
+            OpenedExternal { opened: Opened::Vscode },
+            OpenedExternal { opened: Opened::Default },
+            OpenedExternal { opened: Opened::Revealed },
+        ],
+        "previewChanged": PreviewChanged { token: TOKEN.to_owned() },
+    })
+}
+
+/// The enumerations of the links and previews.
+fn preview_enums() -> Value {
+    json!({
+        "foundKind": [FoundKind::File, FoundKind::Directory],
+        "previewKind": [
+            PreviewKind::Markdown,
+            PreviewKind::Code,
+            PreviewKind::Image,
+            PreviewKind::Text,
+            PreviewKind::Binary,
+            PreviewKind::Directory,
+        ],
+        "textEncoding": [TextEncoding::Utf8, TextEncoding::Utf16le, TextEncoding::Utf16be],
+        "entryKind": [EntryKind::File, EntryKind::Directory, EntryKind::Symlink, EntryKind::Other],
+        "diffLineKind": [LineKind::Context, LineKind::Add, LineKind::Del],
+        "changeStatus": [
+            ChangeStatus::Modified,
+            ChangeStatus::Added,
+            ChangeStatus::Deleted,
+            ChangeStatus::Renamed,
+            ChangeStatus::Untracked,
+        ],
+        "gitUnavailable": [
+            Unavailable::GitMissing,
+            Unavailable::NotARepository,
+            Unavailable::Directory,
+            Unavailable::TimedOut,
+            Unavailable::Failed,
+        ],
+        "opened": [Opened::Vscode, Opened::Default, Opened::Revealed],
     })
 }
 

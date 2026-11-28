@@ -46,6 +46,10 @@ export interface FrontendEvent {
  * - `notFound`: the session, project, pane or split does not exist.
  * - `invalidArgument`: an argument is not acceptable.
  * - `sessionRunning`: the session runs, and the operation needs it stopped.
+ * - `tokenExpired`: the link to a file expired, or its session was closed:
+ *   resolve it again from the terminal.
+ * - `notPermitted`: the link belongs to another session, or is no link.
+ * - `tooLarge`: the file is too large for what was asked.
  * - `internal`: anything else, including a command that panicked.
  */
 export type CommandErrorKind =
@@ -62,6 +66,9 @@ export type CommandErrorKind =
   | "conflict"
   | "permissionDenied"
   | "senderMissing"
+  | "tokenExpired"
+  | "notPermitted"
+  | "tooLarge"
   | "internal";
 
 export const COMMAND_ERROR_KINDS = [
@@ -78,6 +85,9 @@ export const COMMAND_ERROR_KINDS = [
   "conflict",
   "permissionDenied",
   "senderMissing",
+  "tokenExpired",
+  "notPermitted",
+  "tooLarge",
   "internal",
 ] as const satisfies readonly CommandErrorKind[];
 
@@ -1136,6 +1146,309 @@ export function readClipboardText(): Promise<string> {
 /** Puts `text` on the system clipboard. */
 export function writeClipboardText(text: string): Promise<void> {
   return writeText(text);
+}
+
+// --- Links to files and their preview ---------------------------------------
+//
+// The webview never names a file: `resolvePaths` turns text found in the
+// output of a session into paths that exist, each with a token, and every
+// other call names the token. A token belongs to its session, dies with it,
+// and expires 15 minutes after its last use (never while it is watched).
+
+/** Stands for one path found in the output of one session. */
+export type PreviewToken = string;
+
+/** What a resolved path is. */
+export type FoundKind = "file" | "directory";
+
+export const FOUND_KINDS = ["file", "directory"] as const satisfies readonly FoundKind[];
+
+/** A path that exists, as found from a text of the terminal. */
+export interface ResolvedPath {
+  /** Absolute, symbolic links resolved. */
+  path: string;
+  /** Relative to the project (or the worktree), else with `~`, else absolute. */
+  displayPath: string;
+  kind: FoundKind;
+  /**
+   * Outside the folders of the session, its project and the home directory
+   * (`/etc/hosts`, `C:\\Windows\\...`, or a symbolic link out of the
+   * project). Preview it only on an explicit click, with a warning; never
+   * on hover.
+   */
+  outside: boolean;
+  /** The line the text pointed at (`path:42`), counted from 1. */
+  line?: number;
+  /** The column the text pointed at (`path:42:7`), counted from 1. */
+  column?: number;
+  token: PreviewToken;
+}
+
+/** The answer of `resolvePaths` for one text. */
+export interface PathResolution {
+  /** The text, as it was sent. */
+  candidate: string;
+  /** `null` when it names nothing that exists. */
+  resolved: ResolvedPath | null;
+}
+
+/** What a preview shows. */
+export type PreviewKind = "markdown" | "code" | "image" | "text" | "binary" | "directory";
+
+export const PREVIEW_KINDS = [
+  "markdown",
+  "code",
+  "image",
+  "text",
+  "binary",
+  "directory",
+] as const satisfies readonly PreviewKind[];
+
+/** How the text of a preview was decoded. */
+export type TextEncoding = "utf8" | "utf16le" | "utf16be";
+
+export const TEXT_ENCODINGS = [
+  "utf8",
+  "utf16le",
+  "utf16be",
+] as const satisfies readonly TextEncoding[];
+
+/** What an entry of a folder is. Symbolic links are not followed. */
+export type DirEntryKind = "file" | "directory" | "symlink" | "other";
+
+export const DIR_ENTRY_KINDS = [
+  "file",
+  "directory",
+  "symlink",
+  "other",
+] as const satisfies readonly DirEntryKind[];
+
+export interface DirEntry {
+  name: string;
+  kind: DirEntryKind;
+}
+
+/** The read-only preview of a file or folder. */
+export interface FilePreview {
+  path: string;
+  displayPath: string;
+  kind: PreviewKind;
+  /**
+   * For `code`, the language to highlight, with the names both Shiki and
+   * highlight.js know (`rust`, `typescript`, `tsx`, `python`, `bash`...);
+   * `markdown` for Markdown.
+   */
+  language?: string;
+  /** The text, for `markdown`, `code` and `text`. */
+  text?: string;
+  encoding?: TextEncoding;
+  /** Bytes that were not valid text were shown as U+FFFD. */
+  lossy: boolean;
+  /**
+   * Only the first 2 MiB of the text, or 2000 entries of the folder, are
+   * shown; for an image, it is larger than 20 MiB and has no `imageUrl`.
+   */
+  truncated: boolean;
+  /** The size of the file, in bytes; 0 for a folder. */
+  sizeBytes: number;
+  /** For `image`: the address to load it from, in an `<img>`. */
+  imageUrl?: string;
+  /** For `directory`: folders first, then by name. */
+  entries?: DirEntry[];
+  /** When it last changed, in milliseconds since 1970. */
+  modifiedAt: number;
+}
+
+export type DiffLineKind = "context" | "add" | "del";
+
+export const DIFF_LINE_KINDS = ["context", "add", "del"] as const satisfies readonly DiffLineKind[];
+
+export interface DiffLine {
+  kind: DiffLineKind;
+  /** For `context` and `del`. */
+  oldLine?: number;
+  /** For `context` and `add`. */
+  newLine?: number;
+  /** Without its line ending (`\r\n` included). */
+  text: string;
+}
+
+export interface DiffHunk {
+  /** `@@ -1,3 +1,4 @@ fn main` */
+  header: string;
+  lines: DiffLine[];
+}
+
+export type GitChangeStatus = "modified" | "added" | "deleted" | "renamed" | "untracked";
+
+export const GIT_CHANGE_STATUSES = [
+  "modified",
+  "added",
+  "deleted",
+  "renamed",
+  "untracked",
+] as const satisfies readonly GitChangeStatus[];
+
+/** Why Git gave no answer. */
+export type GitUnavailable = "gitMissing" | "notARepository" | "directory" | "timedOut" | "failed";
+
+export const GIT_UNAVAILABLE = [
+  "gitMissing",
+  "notARepository",
+  "directory",
+  "timedOut",
+  "failed",
+] as const satisfies readonly GitUnavailable[];
+
+/** What changed in a file since the last commit, staged and unstaged together. */
+export interface GitFileDiff {
+  available: boolean;
+  /** Why not, to show as it is. */
+  reason?: string;
+  reasonKind?: GitUnavailable;
+  /** Empty when nothing changed. */
+  hunks: DiffHunk[];
+  /** Longer than 20,000 lines or 2 MiB: cut there. */
+  truncated: boolean;
+  /** Git shows no lines for a binary file. */
+  binary: boolean;
+  /** How the file changed; absent when it did not. */
+  status?: GitChangeStatus;
+}
+
+export interface GitChangedFile {
+  /** Relative to `root`, with `/`. */
+  path: string;
+  status: GitChangeStatus;
+  /** Where it was renamed from. */
+  oldPath?: string;
+  /** For `gitFileDiff` and `readPreview` (which fails with `notFound` for a deleted file). */
+  token: PreviewToken;
+}
+
+/** The changed files of the working tree of a session. */
+export interface GitRepoChanges {
+  available: boolean;
+  reason?: string;
+  reasonKind?: GitUnavailable;
+  /** The root of the working tree (the worktree or submodule, not the main repository). */
+  root: string;
+  files: GitChangedFile[];
+  /** More than 5000 files changed. */
+  truncated: boolean;
+}
+
+/**
+ * How `openExternal` opened a path: in VS Code at the line, with the
+ * application of the system, or shown in the file manager because opening
+ * it would have run it (a program, a script, an installer).
+ */
+export type ExternalOpener = "vscode" | "default" | "revealed";
+
+export const EXTERNAL_OPENERS = [
+  "vscode",
+  "default",
+  "revealed",
+] as const satisfies readonly ExternalOpener[];
+
+export interface OpenedExternal {
+  opened: ExternalOpener;
+}
+
+/**
+ * The payload of the `preview-changed` event, sent (debounced, 150 ms) when
+ * the file or folder of a watched preview changed: call `readPreview` (or
+ * `gitFileDiff`) with `token` again. Nothing else is in it.
+ */
+export interface PreviewChanged {
+  token: PreviewToken;
+}
+
+/**
+ * Which of `candidates`, texts found in the output of the session, name a
+ * file or folder that exists. One answer per text, in order. Cheap: at most
+ * 64 texts are looked at, for at most 250 ms, without opening any file, and
+ * answers are remembered for 3 seconds. Fails with `notFound` for an
+ * unknown session.
+ */
+export function resolvePaths(request: {
+  sessionId: SessionId;
+  candidates: string[];
+}): Promise<PathResolution[]> {
+  return call("preview_resolve_paths", {
+    sessionId: request.sessionId,
+    candidates: request.candidates,
+  });
+}
+
+/**
+ * The preview of the path behind `token`. With `sessionId`, fails with
+ * `notPermitted` for a token of another session. Fails with
+ * `tokenExpired`, `notPermitted`, `notFound`, `permissionDenied`.
+ */
+export function readPreview(request: {
+  token: PreviewToken;
+  sessionId?: SessionId;
+}): Promise<FilePreview> {
+  return call("preview_read", { token: request.token, sessionId: request.sessionId });
+}
+
+/** What changed in the file behind `token` since the last commit. */
+export function gitFileDiff(request: {
+  token: PreviewToken;
+  sessionId?: SessionId;
+}): Promise<GitFileDiff> {
+  return call("git_file_diff", { token: request.token, sessionId: request.sessionId });
+}
+
+/** The changed files of the working tree the session is in. */
+export function gitRepoChanges(request: { sessionId: SessionId }): Promise<GitRepoChanges> {
+  return call("git_repo_changes", { sessionId: request.sessionId });
+}
+
+/**
+ * Opens the path behind `token` in VS Code at the line and column, else
+ * with the application of the system.
+ */
+export function openExternal(request: {
+  token: PreviewToken;
+  line?: number;
+  column?: number;
+  sessionId?: SessionId;
+}): Promise<OpenedExternal> {
+  return call("preview_open_external", {
+    token: request.token,
+    line: request.line,
+    column: request.column,
+    sessionId: request.sessionId,
+  });
+}
+
+/**
+ * Sends `preview-changed` with `token` when its file changes (debounced,
+ * 150 ms). Up to 32 previews are watched; one more stops watching the
+ * oldest.
+ */
+export function watchPreview(request: {
+  token: PreviewToken;
+  sessionId?: SessionId;
+}): Promise<void> {
+  return call("preview_watch", { token: request.token, sessionId: request.sessionId });
+}
+
+/** Stops watching `token`. Not an error when it was not watched. */
+export function unwatchPreview(request: { token: PreviewToken }): Promise<void> {
+  return call("preview_unwatch", { token: request.token });
+}
+
+/**
+ * Calls `handler` with the token of a watched preview whose file changed:
+ * read it again. Resolves with how to stop listening.
+ */
+export function onPreviewChanged(handler: (token: PreviewToken) => void): Promise<() => void> {
+  return listen<PreviewChanged>("preview-changed", (event) => {
+    handler(event.payload.token);
+  });
 }
 
 /** Whether a rejected call carries the `CommandError` of a Rust command. */
