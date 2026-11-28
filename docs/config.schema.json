@@ -1,0 +1,803 @@
+{
+  "$defs": {
+    "CursorStyle": {
+      "description": "The shape of the cursor.",
+      "oneOf": [
+        {
+          "const": "block",
+          "description": "A block over the character.",
+          "type": "string"
+        },
+        {
+          "const": "underline",
+          "description": "A line under the character.",
+          "type": "string"
+        },
+        {
+          "const": "bar",
+          "description": "A thin line before the character.",
+          "type": "string"
+        }
+      ]
+    },
+    "Editor": {
+      "description": "The editor files are opened in.",
+      "properties": {
+        "command": {
+          "default": [],
+          "description": "The program, then its arguments, that opens a file of a link (Cmd+Shift+click, Ctrl+Shift+click elsewhere). `{file}`, `{line}` and `{column}` are replaced: `[\"zed\", \"{file}:{line}:{column}\"]`. Empty: Visual Studio Code when it is installed, else the application of the system.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Editor command",
+          "type": "array"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "command"
+      ]
+    },
+    "Font": {
+      "description": "The font of the terminal.",
+      "properties": {
+        "family": {
+          "default": "MesloLGS NF",
+          "description": "The font of the terminal. When it is not installed, termx falls back to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace font. A CSS font list (`\"Iosevka\", monospace`) is used as it is.",
+          "title": "Font family",
+          "type": "string"
+        },
+        "line_height": {
+          "default": 1.0,
+          "description": "The height of a line, as a multiple of the height of the font.",
+          "format": "double",
+          "maximum": 3,
+          "minimum": 0.8,
+          "title": "Line height",
+          "type": "number"
+        },
+        "size": {
+          "default": 14.0,
+          "description": "In points (CSS pixels).",
+          "format": "double",
+          "maximum": 72,
+          "minimum": 6,
+          "title": "Font size",
+          "type": "number"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "family",
+        "size",
+        "line_height"
+      ]
+    },
+    "KeyBinding": {
+      "anyOf": [
+        {
+          "description": "A key chord for every platform, or \"none\".",
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "description": "A key chord per platform.",
+          "properties": {
+            "linux": {
+              "type": "string"
+            },
+            "macos": {
+              "type": "string"
+            },
+            "windows": {
+              "type": "string"
+            }
+          },
+          "type": "object"
+        }
+      ]
+    },
+    "Keybindings": {
+      "properties": {
+        "close_pane": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Close pane. Default: cmd+w on macOS, ctrl+shift+alt+w on Windows and Linux.",
+          "title": "Close pane",
+          "x-termx-command": "closePane",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+alt+w",
+            "macos": "cmd+w",
+            "windows": "ctrl+shift+alt+w"
+          },
+          "x-termx-scope": "global"
+        },
+        "close_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Close session. Default: cmd+shift+w on macOS, ctrl+shift+w on Windows and Linux.",
+          "title": "Close session",
+          "x-termx-command": "closeSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+w",
+            "macos": "cmd+shift+w",
+            "windows": "ctrl+shift+w"
+          },
+          "x-termx-scope": "global"
+        },
+        "focus_pane_down": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Focus the pane below. Default: alt+cmd+down on macOS, ctrl+shift+down on Windows and Linux.",
+          "title": "Focus the pane below",
+          "x-termx-command": "focusPaneDown",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+down",
+            "macos": "alt+cmd+down",
+            "windows": "ctrl+shift+down"
+          },
+          "x-termx-scope": "global"
+        },
+        "focus_pane_left": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Focus the pane on the left. Default: alt+cmd+left on macOS, ctrl+shift+left on Windows and Linux.",
+          "title": "Focus the pane on the left",
+          "x-termx-command": "focusPaneLeft",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+left",
+            "macos": "alt+cmd+left",
+            "windows": "ctrl+shift+left"
+          },
+          "x-termx-scope": "global"
+        },
+        "focus_pane_right": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Focus the pane on the right. Default: alt+cmd+right on macOS, ctrl+shift+right on Windows and Linux.",
+          "title": "Focus the pane on the right",
+          "x-termx-command": "focusPaneRight",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+right",
+            "macos": "alt+cmd+right",
+            "windows": "ctrl+shift+right"
+          },
+          "x-termx-scope": "global"
+        },
+        "focus_pane_up": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Focus the pane above. Default: alt+cmd+up on macOS, ctrl+shift+up on Windows and Linux.",
+          "title": "Focus the pane above",
+          "x-termx-command": "focusPaneUp",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+up",
+            "macos": "alt+cmd+up",
+            "windows": "ctrl+shift+up"
+          },
+          "x-termx-scope": "global"
+        },
+        "focus_sidebar": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to the sidebar. Default: cmd+0 on macOS, ctrl+shift+0 on Windows and Linux.",
+          "title": "Go to the sidebar",
+          "x-termx-command": "focusSidebar",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+0",
+            "macos": "cmd+0",
+            "windows": "ctrl+shift+0"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_1": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 1. Default: cmd+1 on macOS, ctrl+shift+1 on Windows and Linux.",
+          "title": "Go to session 1",
+          "x-termx-command": "jumpToSession1",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+1",
+            "macos": "cmd+1",
+            "windows": "ctrl+shift+1"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_2": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 2. Default: cmd+2 on macOS, ctrl+shift+2 on Windows and Linux.",
+          "title": "Go to session 2",
+          "x-termx-command": "jumpToSession2",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+2",
+            "macos": "cmd+2",
+            "windows": "ctrl+shift+2"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_3": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 3. Default: cmd+3 on macOS, ctrl+shift+3 on Windows and Linux.",
+          "title": "Go to session 3",
+          "x-termx-command": "jumpToSession3",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+3",
+            "macos": "cmd+3",
+            "windows": "ctrl+shift+3"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_4": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 4. Default: cmd+4 on macOS, ctrl+shift+4 on Windows and Linux.",
+          "title": "Go to session 4",
+          "x-termx-command": "jumpToSession4",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+4",
+            "macos": "cmd+4",
+            "windows": "ctrl+shift+4"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_5": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 5. Default: cmd+5 on macOS, ctrl+shift+5 on Windows and Linux.",
+          "title": "Go to session 5",
+          "x-termx-command": "jumpToSession5",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+5",
+            "macos": "cmd+5",
+            "windows": "ctrl+shift+5"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_6": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 6. Default: cmd+6 on macOS, ctrl+shift+6 on Windows and Linux.",
+          "title": "Go to session 6",
+          "x-termx-command": "jumpToSession6",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+6",
+            "macos": "cmd+6",
+            "windows": "ctrl+shift+6"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_7": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 7. Default: cmd+7 on macOS, ctrl+shift+7 on Windows and Linux.",
+          "title": "Go to session 7",
+          "x-termx-command": "jumpToSession7",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+7",
+            "macos": "cmd+7",
+            "windows": "ctrl+shift+7"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_8": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 8. Default: cmd+8 on macOS, ctrl+shift+8 on Windows and Linux.",
+          "title": "Go to session 8",
+          "x-termx-command": "jumpToSession8",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+8",
+            "macos": "cmd+8",
+            "windows": "ctrl+shift+8"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_session_9": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to session 9. Default: cmd+9 on macOS, ctrl+shift+9 on Windows and Linux.",
+          "title": "Go to session 9",
+          "x-termx-command": "jumpToSession9",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+9",
+            "macos": "cmd+9",
+            "windows": "ctrl+shift+9"
+          },
+          "x-termx-scope": "global"
+        },
+        "jump_to_waiting_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Go to the session waiting longest. Default: cmd+shift+a on macOS, ctrl+shift+a on Windows and Linux.",
+          "title": "Go to the session waiting longest",
+          "x-termx-command": "jumpToWaitingSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+a",
+            "macos": "cmd+shift+a",
+            "windows": "ctrl+shift+a"
+          },
+          "x-termx-scope": "global"
+        },
+        "new_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "New session. Default: cmd+shift+t on macOS, ctrl+shift+t on Windows and Linux.",
+          "title": "New session",
+          "x-termx-command": "newSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+t",
+            "macos": "cmd+shift+t",
+            "windows": "ctrl+shift+t"
+          },
+          "x-termx-scope": "global"
+        },
+        "new_sibling_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "New Claude session in the same project. Default: cmd+shift+n on macOS, ctrl+shift+n on Windows and Linux.",
+          "title": "New Claude session in the same project",
+          "x-termx-command": "newSiblingSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+n",
+            "macos": "cmd+shift+n",
+            "windows": "ctrl+shift+n"
+          },
+          "x-termx-scope": "global"
+        },
+        "next_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Next session. Default: cmd+shift+] on macOS, ctrl+shift+] on Windows and Linux.",
+          "title": "Next session",
+          "x-termx-command": "nextSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+]",
+            "macos": "cmd+shift+]",
+            "windows": "ctrl+shift+]"
+          },
+          "x-termx-scope": "global"
+        },
+        "next_waiting_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Next session that needs you. Default: none on macOS, none on Windows and Linux.",
+          "title": "Next session that needs you",
+          "x-termx-command": "nextWaitingSession",
+          "x-termx-defaults": {
+            "linux": null,
+            "macos": null,
+            "windows": null
+          },
+          "x-termx-scope": "global"
+        },
+        "open_settings": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Open the settings. Default: cmd+comma on macOS, ctrl+comma on Windows and Linux.",
+          "title": "Open the settings",
+          "x-termx-command": "openSettings",
+          "x-termx-defaults": {
+            "linux": "ctrl+comma",
+            "macos": "cmd+comma",
+            "windows": "ctrl+comma"
+          },
+          "x-termx-scope": "global"
+        },
+        "previous_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Previous session. Default: cmd+shift+[ on macOS, ctrl+shift+[ on Windows and Linux.",
+          "title": "Previous session",
+          "x-termx-command": "previousSession",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+[",
+            "macos": "cmd+shift+[",
+            "windows": "ctrl+shift+["
+          },
+          "x-termx-scope": "global"
+        },
+        "rename_session": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Rename session (in the sidebar). Default: f2 on macOS, f2 on Windows and Linux.",
+          "title": "Rename session (in the sidebar)",
+          "x-termx-command": "renameSession",
+          "x-termx-defaults": {
+            "linux": "f2",
+            "macos": "f2",
+            "windows": "f2"
+          },
+          "x-termx-scope": "outside-terminal"
+        },
+        "split_down": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Split down. Default: cmd+shift+d on macOS, ctrl+shift+e on Windows and Linux.",
+          "title": "Split down",
+          "x-termx-command": "splitDown",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+e",
+            "macos": "cmd+shift+d",
+            "windows": "ctrl+shift+e"
+          },
+          "x-termx-scope": "global"
+        },
+        "split_right": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Split right. Default: cmd+d on macOS, ctrl+shift+d on Windows and Linux.",
+          "title": "Split right",
+          "x-termx-command": "splitRight",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+d",
+            "macos": "cmd+d",
+            "windows": "ctrl+shift+d"
+          },
+          "x-termx-scope": "global"
+        },
+        "toggle_sidebar": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Show or hide the sidebar. Default: cmd+b on macOS, ctrl+shift+b on Windows and Linux.",
+          "title": "Show or hide the sidebar",
+          "x-termx-command": "toggleSidebar",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+b",
+            "macos": "cmd+b",
+            "windows": "ctrl+shift+b"
+          },
+          "x-termx-scope": "global"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "new_session",
+        "new_sibling_session",
+        "close_session",
+        "split_right",
+        "split_down",
+        "close_pane",
+        "focus_pane_left",
+        "focus_pane_right",
+        "focus_pane_up",
+        "focus_pane_down",
+        "next_session",
+        "previous_session",
+        "jump_to_session_1",
+        "jump_to_session_2",
+        "jump_to_session_3",
+        "jump_to_session_4",
+        "jump_to_session_5",
+        "jump_to_session_6",
+        "jump_to_session_7",
+        "jump_to_session_8",
+        "jump_to_session_9",
+        "toggle_sidebar",
+        "focus_sidebar",
+        "rename_session",
+        "jump_to_waiting_session",
+        "next_waiting_session",
+        "open_settings"
+      ]
+    },
+    "Log": {
+      "description": "The log file.",
+      "properties": {
+        "level": {
+          "$ref": "#/$defs/LogLevelSetting",
+          "default": "info",
+          "description": "How much termx writes to its log file. The `TERMX_LOG` environment variable, when set, wins.",
+          "title": "Log level"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "level"
+      ]
+    },
+    "LogLevelSetting": {
+      "description": "The levels of the log.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "Nothing but panics.",
+          "type": "string"
+        },
+        {
+          "const": "error",
+          "description": "Failures only.",
+          "type": "string"
+        },
+        {
+          "const": "warn",
+          "description": "Failures and what termx recovered from.",
+          "type": "string"
+        },
+        {
+          "const": "info",
+          "description": "Lifecycle events as well.",
+          "type": "string"
+        },
+        {
+          "const": "debug",
+          "description": "Details for investigating a problem.",
+          "type": "string"
+        },
+        {
+          "const": "trace",
+          "description": "Everything.",
+          "type": "string"
+        }
+      ]
+    },
+    "Notifications": {
+      "description": "When termx sends a notification.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "description": "A notification when a Claude Code session waits for your permission or your answer and you are not looking at it.",
+          "title": "Notify when a session needs me",
+          "type": "boolean"
+        },
+        "on_done": {
+          "default": false,
+          "description": "A notification when a Claude Code session finishes and you are not looking at it.",
+          "title": "Also when a session is done",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "enabled",
+        "on_done"
+      ]
+    },
+    "OptionAsMeta": {
+      "description": "Which Option keys are Meta, on macOS.",
+      "oneOf": [
+        {
+          "const": "left",
+          "description": "The left Option key is Meta, the right one types characters.",
+          "type": "string"
+        },
+        {
+          "const": "both",
+          "description": "Both are Meta: Option cannot type characters.",
+          "type": "string"
+        },
+        {
+          "const": "none",
+          "description": "Both type characters: Meta shortcuts need Escape.",
+          "type": "string"
+        }
+      ]
+    },
+    "Renderer": {
+      "description": "What draws the terminal.",
+      "oneOf": [
+        {
+          "const": "auto",
+          "description": "WebGL, and the DOM renderer when WebGL is unavailable or its context is lost.",
+          "type": "string"
+        },
+        {
+          "const": "webgl",
+          "description": "WebGL, started again when its context is lost.",
+          "type": "string"
+        },
+        {
+          "const": "dom",
+          "description": "Never WebGL: slower, but right where WebGL draws garbled text.",
+          "type": "string"
+        }
+      ]
+    },
+    "Sessions": {
+      "description": "Sessions.",
+      "properties": {
+        "kill_grace_ms": {
+          "default": 3000,
+          "description": "In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards.",
+          "format": "uint32",
+          "maximum": 60000,
+          "minimum": 0,
+          "title": "Kill grace period",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "kill_grace_ms"
+      ]
+    },
+    "Shell": {
+      "description": "The shell of the sessions.",
+      "properties": {
+        "args": {
+          "default": [],
+          "description": "The arguments of the shell of shell sessions. Empty: started as a login shell.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Shell arguments",
+          "type": "array"
+        },
+        "program": {
+          "default": "",
+          "description": "The absolute path of the shell of shell sessions, which also starts Claude Code and background commands. Empty: your login shell (`$SHELL`, or PowerShell on Windows). Applies to sessions started afterwards.",
+          "title": "Shell program",
+          "type": "string"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "program",
+        "args"
+      ]
+    },
+    "Sidebar": {
+      "description": "The sidebar.",
+      "properties": {
+        "visible": {
+          "default": true,
+          "description": "Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B) shows or hides it until termx quits.",
+          "title": "Shown at start",
+          "type": "boolean"
+        },
+        "width": {
+          "default": 280,
+          "description": "In pixels. Dragging the edge of the sidebar changes it.",
+          "format": "uint32",
+          "maximum": 520,
+          "minimum": 200,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "width",
+        "visible"
+      ]
+    },
+    "Terminal": {
+      "description": "How the terminal behaves.",
+      "properties": {
+        "copy_on_select": {
+          "default": false,
+          "description": "Copy text to the clipboard as soon as it is selected.",
+          "title": "Copy on select",
+          "type": "boolean"
+        },
+        "cursor_blink": {
+          "default": false,
+          "title": "Blinking cursor",
+          "type": "boolean"
+        },
+        "cursor_style": {
+          "$ref": "#/$defs/CursorStyle",
+          "default": "block",
+          "title": "Cursor style"
+        },
+        "option_as_meta": {
+          "$ref": "#/$defs/OptionAsMeta",
+          "default": "left",
+          "description": "Which Option keys send Meta (Escape and the key), as Claude Code and shells expect for shortcuts such as Option+B, instead of typing the characters of the keyboard layout. Option+Enter is a new line in Claude Code with every setting. Only macOS has it.",
+          "title": "Option as Meta (macOS)"
+        },
+        "osc52_write": {
+          "default": true,
+          "description": "Whether programs may put text on the clipboard with the OSC 52 escape sequence, as Claude Code's `/copy` and tmux do. They can never read it.",
+          "title": "Programs may copy (OSC 52)",
+          "type": "boolean"
+        },
+        "renderer": {
+          "$ref": "#/$defs/Renderer",
+          "default": "auto",
+          "description": "What draws the terminal. Choose `dom` if WebGL draws garbled text on a machine.",
+          "title": "Renderer"
+        },
+        "scrollback": {
+          "default": 10000,
+          "description": "How many lines each terminal keeps above the screen.",
+          "format": "uint32",
+          "maximum": 1000000,
+          "minimum": 0,
+          "title": "Scrollback",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "scrollback",
+        "renderer",
+        "option_as_meta",
+        "cursor_style",
+        "cursor_blink",
+        "copy_on_select",
+        "osc52_write"
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "The configuration of termx.",
+  "properties": {
+    "editor": {
+      "$ref": "#/$defs/Editor",
+      "default": {
+        "command": []
+      },
+      "title": "Editor"
+    },
+    "font": {
+      "$ref": "#/$defs/Font",
+      "default": {
+        "family": "MesloLGS NF",
+        "line_height": 1.0,
+        "size": 14.0
+      },
+      "title": "Font"
+    },
+    "keybindings": {
+      "$ref": "#/$defs/Keybindings",
+      "default": {},
+      "description": "A key chord for any action of the window, which replaces its default. Write the chord as modifiers and a key joined by `+` (`cmd+shift+t`, `ctrl+shift+d`, `alt+cmd+left`, `f2`), `\"none\"` to remove the default, or a table with a chord per platform (`{ macos = \"cmd+t\", windows = \"ctrl+shift+t\", linux = \"ctrl+shift+t\" }`; a platform left out keeps its default). Keys that programs in the terminal need (Ctrl+C, Ctrl+R, Alt+B, Escape, plain letters...) are refused.",
+      "title": "Key bindings"
+    },
+    "log": {
+      "$ref": "#/$defs/Log",
+      "default": {
+        "level": "info"
+      },
+      "title": "Log"
+    },
+    "notifications": {
+      "$ref": "#/$defs/Notifications",
+      "default": {
+        "enabled": true,
+        "on_done": false
+      },
+      "title": "Notifications"
+    },
+    "sessions": {
+      "$ref": "#/$defs/Sessions",
+      "default": {
+        "kill_grace_ms": 3000
+      },
+      "title": "Sessions"
+    },
+    "shell": {
+      "$ref": "#/$defs/Shell",
+      "default": {
+        "args": [],
+        "program": ""
+      },
+      "title": "Shell"
+    },
+    "sidebar": {
+      "$ref": "#/$defs/Sidebar",
+      "default": {
+        "visible": true,
+        "width": 280
+      },
+      "title": "Sidebar"
+    },
+    "terminal": {
+      "$ref": "#/$defs/Terminal",
+      "default": {
+        "copy_on_select": false,
+        "cursor_blink": false,
+        "cursor_style": "block",
+        "option_as_meta": "left",
+        "osc52_write": true,
+        "renderer": "auto",
+        "scrollback": 10000
+      },
+      "title": "Terminal"
+    },
+    "theme": {
+      "default": "termx-dark",
+      "description": "The colours of the window and of the terminal: `\"system\"` follows the appearance of the system (termx-dark or termx-light), any other value names a theme: a built-in one (`termx-dark`, `termx-light`) or a file in the `themes` folder next to this file, without `.toml`.",
+      "title": "Theme",
+      "type": "string"
+    },
+    "version": {
+      "default": 1,
+      "description": "The version of the format of this file. termx writes it and updates files of an older version; leave it as it is.",
+      "format": "uint32",
+      "minimum": 1,
+      "title": "Format version",
+      "type": "integer"
+    }
+  },
+  "title": "termx configuration",
+  "type": "object",
+  "x-termx-order": [
+    "version",
+    "theme",
+    "font",
+    "terminal",
+    "shell",
+    "editor",
+    "notifications",
+    "sidebar",
+    "keybindings",
+    "log",
+    "sessions"
+  ]
+}

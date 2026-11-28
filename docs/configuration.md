@@ -1,0 +1,234 @@
+# Configuration
+
+termx works without any configuration. Everything it can change is in one
+file, `config.toml`, which you can edit by hand, with the settings of termx
+(**Settings…** in the termx menu, or Cmd+, on macOS and Ctrl+, on Windows and
+Linux), or both. Changes apply as soon as the file is saved: no restart.
+
+## Where the file is
+
+| Platform     | File                                                                 |
+| ------------ | -------------------------------------------------------------------- |
+| macOS, Linux | `~/.config/termx/config.toml` (`$XDG_CONFIG_HOME/termx/config.toml`) |
+| Windows      | `%APPDATA%\termx\config.toml`                                        |
+
+The environment variable `TERMX_CONFIG_DIR` names another folder. Themes are
+TOML files in the `themes` folder next to `config.toml`.
+
+There is no file until you change a setting from termx or click **Open config
+file** in the settings: termx then writes it with every option listed,
+commented out, with its documentation and its default. Remove the `#` in front
+of an option to change it. Options you never set keep their default, so a
+better default in a later version of termx reaches you.
+
+The settings screen and the file are the same thing. A change made in the
+settings is written to the file, and only the key it changes: your comments,
+the order of your keys and their layout stay as they are. A key you reset to
+its default is removed, with its line, and nothing else.
+
+## When the file has an error
+
+termx never stops for a bad file. When the file (or the theme it names) cannot
+be used, termx **keeps the settings it had**, the last ones that were valid,
+and shows a banner at the top of the window with the first problem, where it
+is (line and column) and what was expected:
+
+```text
+config.toml:12:8: font.size: expected a number from 6 to 72, found the string "big"
+```
+
+**Open config** opens the file; the banner goes away by itself once the file
+is fixed and saved. The log has a `WARN` record with the line and the column,
+never what the file says.
+
+A key termx does not know is not an error: it is ignored, and termx says which
+key you probably meant (`termx has no option "font.szie": it is ignored. Did
+you mean "font.size"?`). The settings screen lists those warnings.
+
+## Examples
+
+A larger font, a light theme that follows the system, and the cursor as a bar:
+
+```toml
+theme = "system"
+
+[font]
+family = "JetBrains Mono"
+size = 15
+
+[terminal]
+cursor_style = "bar"
+```
+
+Key bindings replace the default of an action. The same chord on every
+platform, `"none"` to free a key, or a chord per platform:
+
+```toml
+[keybindings]
+split_right = "none"
+new_session = "cmd+d"
+close_pane = { macos = "cmd+alt+w", windows = "ctrl+shift+q", linux = "ctrl+shift+q" }
+```
+
+A chord is modifiers and a key joined by `+`, in any order: `cmd` (Cmd on
+macOS, the Windows key elsewhere; also `super`), `ctrl`, `alt` (Option on
+macOS), `shift`, then a letter, a digit, `f1` to `f24`, an arrow (`left`,
+`right`, `up`, `down`), `enter`, `tab`, `space`, `escape`, `backspace`,
+`delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, or punctuation (`[`
+`]` `\` `/` `-` `=` `,` `.` `;` `'` `` ` ``, also by name: `comma`,
+`bracketleft`...). termx refuses a chord that a program in the terminal needs:
+a key that types a character (alone, with Shift or with Alt), Ctrl with a
+letter, a digit or `[ ] \ / -` (Ctrl+C, Ctrl+R, Ctrl+B...), and Escape, Tab,
+Enter, the arrows and F1 to F12 alone or with one modifier. It also refuses a
+chord another action already has.
+
+## Themes
+
+`theme` names a built-in theme, `termx-dark` (the default) or `termx-light`, a
+file of the `themes` folder without `.toml`, or `"system"`, which uses
+termx-dark while the system is dark and termx-light while it is light. Click
+**Reveal themes folder** in the settings to open the folder.
+
+A theme names its `appearance` and any colour it changes; every colour it
+leaves out is the one of the built-in theme of the same appearance. Colours are
+opaque, `#rrggbb` or `#rgb`. `themes/dim.toml`:
+
+```toml
+name = "Dim"
+appearance = "dark"
+
+[ui]
+accent = "#5f87ff"
+attention = "#ff87d7"
+
+[terminal]
+background = "#101014"
+foreground = "#dcdcdc"
+```
+
+The roles are those of the built-in themes:
+[termx-dark](../crates/termx-core/src/config/themes/termx-dark.toml) and
+[termx-light](../crates/termx-core/src/config/themes/termx-light.toml) list them
+all, and [theme.schema.json](theme.schema.json) describes each. A theme whose
+text is below 4.5:1 against its background, or a mark below 3:1, is used with a
+warning that names the roles.
+
+## For tools
+
+[config.schema.json](config.schema.json) is the JSON Schema of `config.toml`,
+generated from the code of termx; editors with a TOML language server use it
+for completion with `#:schema
+https://raw.githubusercontent.com/Jibaru/termx/main/docs/config.schema.json` as
+the first line of the file. Programs change the file through
+`termx_core::config` (`load`, `schema_json`, `apply_patch`), which checks a
+change and keeps the rest of the file as it is; a running termx picks the
+change up within half a second.
+
+## Every option
+
+`TERMX_LOG`, when set, wins over `log.level`. Changes to `shell` and
+`sessions.kill_grace_ms` apply to the sessions started afterwards; every other
+option applies at once.
+
+<!-- BEGIN GENERATED REFERENCE: do not edit, see crates/termx-core/src/config/generate.rs -->
+<!-- prettier-ignore-start -->
+### Top level
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `version` | `1` | **Format version.** The version of the format of this file. termx writes it and updates files of an older version; leave it as it is. |
+| `theme` | `"termx-dark"` | **Theme.** The colours of the window and of the terminal: `"system"` follows the appearance of the system (termx-dark or termx-light), any other value names a theme: a built-in one (`termx-dark`, `termx-light`) or a file in the `themes` folder next to this file, without `.toml`. |
+
+### Font: `[font]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `font.family` | `"MesloLGS NF"` | **Font family.** The font of the terminal. When it is not installed, termx falls back to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace font. A CSS font list (`"Iosevka", monospace`) is used as it is. |
+| `font.size` | `14.0` | **Font size.** In points (CSS pixels). From 6 to 72. |
+| `font.line_height` | `1.0` | **Line height.** The height of a line, as a multiple of the height of the font. From 0.8 to 3. |
+
+### Terminal: `[terminal]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `terminal.scrollback` | `10000` | **Scrollback.** How many lines each terminal keeps above the screen. From 0 to 1000000. |
+| `terminal.renderer` | `"auto"` | **Renderer.** What draws the terminal. Choose `dom` if WebGL draws garbled text on a machine. One of `"auto"`: WebGL, and the DOM renderer when WebGL is unavailable or its context is lost; `"webgl"`: WebGL, started again when its context is lost; `"dom"`: Never WebGL: slower, but right where WebGL draws garbled text. |
+| `terminal.option_as_meta` | `"left"` | **Option as Meta (macOS).** Which Option keys send Meta (Escape and the key), as Claude Code and shells expect for shortcuts such as Option+B, instead of typing the characters of the keyboard layout. Option+Enter is a new line in Claude Code with every setting. Only macOS has it. One of `"left"`: The left Option key is Meta, the right one types characters; `"both"`: Both are Meta: Option cannot type characters; `"none"`: Both type characters: Meta shortcuts need Escape. |
+| `terminal.cursor_style` | `"block"` | **Cursor style.** One of `"block"`: A block over the character; `"underline"`: A line under the character; `"bar"`: A thin line before the character. |
+| `terminal.cursor_blink` | `false` | **Blinking cursor.** |
+| `terminal.copy_on_select` | `false` | **Copy on select.** Copy text to the clipboard as soon as it is selected. |
+| `terminal.osc52_write` | `true` | **Programs may copy (OSC 52).** Whether programs may put text on the clipboard with the OSC 52 escape sequence, as Claude Code's `/copy` and tmux do. They can never read it. |
+
+### Shell: `[shell]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `shell.program` | `""` | **Shell program.** The absolute path of the shell of shell sessions, which also starts Claude Code and background commands. Empty: your login shell (`$SHELL`, or PowerShell on Windows). Applies to sessions started afterwards. |
+| `shell.args` | `[]` | **Shell arguments.** The arguments of the shell of shell sessions. Empty: started as a login shell. |
+
+### Editor: `[editor]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `editor.command` | `[]` | **Editor command.** The program, then its arguments, that opens a file of a link (Cmd+Shift+click, Ctrl+Shift+click elsewhere). `{file}`, `{line}` and `{column}` are replaced: `["zed", "{file}:{line}:{column}"]`. Empty: Visual Studio Code when it is installed, else the application of the system. |
+
+### Notifications: `[notifications]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `notifications.enabled` | `true` | **Notify when a session needs me.** A notification when a Claude Code session waits for your permission or your answer and you are not looking at it. |
+| `notifications.on_done` | `false` | **Also when a session is done.** A notification when a Claude Code session finishes and you are not looking at it. |
+
+### Sidebar: `[sidebar]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `sidebar.width` | `280` | **Width.** In pixels. Dragging the edge of the sidebar changes it. From 200 to 520. |
+| `sidebar.visible` | `true` | **Shown at start.** Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B) shows or hides it until termx quits. |
+
+### Key bindings: `[keybindings]`
+
+| Key | Action | macOS | Windows and Linux |
+| --- | --- | --- | --- |
+| `new_session` | New session | `cmd+shift+t` | `ctrl+shift+t` |
+| `new_sibling_session` | New Claude session in the same project | `cmd+shift+n` | `ctrl+shift+n` |
+| `close_session` | Close session | `cmd+shift+w` | `ctrl+shift+w` |
+| `split_right` | Split right | `cmd+d` | `ctrl+shift+d` |
+| `split_down` | Split down | `cmd+shift+d` | `ctrl+shift+e` |
+| `close_pane` | Close pane | `cmd+w` | `ctrl+shift+alt+w` |
+| `focus_pane_left` | Focus the pane on the left | `alt+cmd+left` | `ctrl+shift+left` |
+| `focus_pane_right` | Focus the pane on the right | `alt+cmd+right` | `ctrl+shift+right` |
+| `focus_pane_up` | Focus the pane above | `alt+cmd+up` | `ctrl+shift+up` |
+| `focus_pane_down` | Focus the pane below | `alt+cmd+down` | `ctrl+shift+down` |
+| `next_session` | Next session | `cmd+shift+]` | `ctrl+shift+]` |
+| `previous_session` | Previous session | `cmd+shift+[` | `ctrl+shift+[` |
+| `jump_to_session_1` | Go to session 1 | `cmd+1` | `ctrl+shift+1` |
+| `jump_to_session_2` | Go to session 2 | `cmd+2` | `ctrl+shift+2` |
+| `jump_to_session_3` | Go to session 3 | `cmd+3` | `ctrl+shift+3` |
+| `jump_to_session_4` | Go to session 4 | `cmd+4` | `ctrl+shift+4` |
+| `jump_to_session_5` | Go to session 5 | `cmd+5` | `ctrl+shift+5` |
+| `jump_to_session_6` | Go to session 6 | `cmd+6` | `ctrl+shift+6` |
+| `jump_to_session_7` | Go to session 7 | `cmd+7` | `ctrl+shift+7` |
+| `jump_to_session_8` | Go to session 8 | `cmd+8` | `ctrl+shift+8` |
+| `jump_to_session_9` | Go to session 9 | `cmd+9` | `ctrl+shift+9` |
+| `toggle_sidebar` | Show or hide the sidebar | `cmd+b` | `ctrl+shift+b` |
+| `focus_sidebar` | Go to the sidebar | `cmd+0` | `ctrl+shift+0` |
+| `rename_session` | Rename session (in the sidebar) (outside the terminal) | `f2` | `f2` |
+| `jump_to_waiting_session` | Go to the session waiting longest | `cmd+shift+a` | `ctrl+shift+a` |
+| `next_waiting_session` | Next session that needs you | none | none |
+| `open_settings` | Open the settings | `cmd+comma` | `ctrl+comma` |
+
+### Log: `[log]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `log.level` | `"info"` | **Log level.** How much termx writes to its log file. The `TERMX_LOG` environment variable, when set, wins. One of `"off"`: Nothing but panics; `"error"`: Failures only; `"warn"`: Failures and what termx recovered from; `"info"`: Lifecycle events as well; `"debug"`: Details for investigating a problem; `"trace"`: Everything. |
+
+### Sessions: `[sessions]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `sessions.kill_grace_ms` | `3000` | **Kill grace period.** In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards. From 0 to 60000. |
+
+<!-- prettier-ignore-end -->
+<!-- END GENERATED REFERENCE -->
