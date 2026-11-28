@@ -1,0 +1,13 @@
+{
+  "mcpServers": {
+    "termx": {
+      "command": "${CLAUDE_PLUGIN_ROOT}/bin/@TERMX_CLI_NAME@",
+      "args": ["mcp"],
+      "env": {
+        "TERMX_SESSION_ID": "${TERMX_SESSION_ID:-}",
+        "TERMX_SOCKET": "${TERMX_SOCKET:-}",
+        "TERMX_TICKET": "${TERMX_TICKET:-}"
+      }
+    }
+  }
+}

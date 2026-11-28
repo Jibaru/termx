@@ -1,0 +1,5 @@
+#!/bin/sh
+# The termx command, on the PATH of the Bash tool of Claude Code while the
+# termx plugin is enabled. Written by termx; it runs the copy of termx-cli
+# next to it.
+exec "$(dirname "$0")/@TERMX_CLI_NAME@" "$@"

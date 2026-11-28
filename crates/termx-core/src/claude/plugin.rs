@@ -8,9 +8,20 @@
 //!   termx/
 //!     .claude-plugin/plugin.json        the plugin "termx", with the version of termx
 //!     hooks/hooks.json                  the hooks, which run bin/termx-cli-<hash> hook
-//!     bin/termx-cli-<hash>[.exe]        a copy of the hook sender
+//!     .mcp.json                         the MCP server "termx": bin/termx-cli-<hash> mcp
+//!     skills/termx-config/SKILL.md      how to change the settings of termx
+//!     bin/termx-cli-<hash>[.exe]        a copy of termx-cli
+//!     bin/termx                         `termx`, on the PATH of the Bash tool
+//!     bin/termx.cmd                     the same, on Windows
 //!     README.md
 //! ```
+//!
+//! Claude Code puts the `bin/` of an enabled plugin on the `PATH` of its
+//! Bash tool, and starts the servers of its `.mcp.json` on its own, with
+//! `${CLAUDE_PLUGIN_ROOT}` for the plugin directory. The server is given the
+//! variables of termx explicitly (`${TERMX_SOCKET:-}`...), so that it finds
+//! termx whatever Claude Code passes on, and gets empty values (which mean
+//! "outside termx") where they are not set.
 //!
 //! Claude Code loads a plugin of a local directory marketplace in place,
 //! without copying it, so this directory is what runs. The hooks name the
@@ -42,6 +53,26 @@ const HOOKS_JSON: &str = include_str!("../../../../plugin/hooks/hooks.json");
 /// What the plugin says about itself.
 const README: &str = include_str!("../../../../plugin/README.md");
 
+/// The MCP server, with `@TERMX_CLI_NAME@` for the name of the copy of
+/// termx-cli.
+const MCP_JSON: &str = include_str!("../../../../plugin/.mcp.json");
+
+/// The skill that tells Claude how to configure termx.
+const CONFIG_SKILL: &str = include_str!("../../../../plugin/skills/termx-config/SKILL.md");
+
+/// `termx` for the Bash tool, with `@TERMX_CLI_NAME@`.
+const TERMX_SCRIPT: &str = include_str!("../../../../plugin/bin/termx");
+
+/// `termx` for Windows, with `@TERMX_CLI_NAME@`.
+const TERMX_CMD: &str = include_str!("../../../../plugin/bin/termx.cmd");
+
+/// The name of the MCP server, in `.mcp.json`. Its tools are
+/// `mcp__plugin_termx_termx__<tool>`.
+pub const MCP_SERVER: &str = "termx";
+
+/// The name of the skill.
+pub const SKILL: &str = "termx-config";
+
 /// The version written into the plugin: that of termx, and of the format of
 /// its files, so that a change to the plugin alone also counts as a new
 /// version.
@@ -51,7 +82,7 @@ pub fn version() -> String {
 }
 
 /// Raised whenever what termx writes in the plugin changes.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 
 /// One file of the plugin and what it holds.
 pub struct PluginFile {
@@ -61,6 +92,10 @@ pub struct PluginFile {
     pub content: Vec<u8>,
     /// Whether it is a program.
     pub executable: bool,
+    /// Whether it is named after its content (the copy of termx-cli), so
+    /// that a file of the same size is the same file: it is never
+    /// rewritten, which a running program on Windows could not be.
+    pub named_by_content: bool,
 }
 
 /// The name of the copy of the hook sender whose content is `binary`.
@@ -80,6 +115,8 @@ pub fn files(dir: &Path, binary: &[u8]) -> Vec<PluginFile> {
         &serde_json::to_string(&sender_path.to_string_lossy()).unwrap_or_default(),
     );
     let manifest = PLUGIN_JSON.replace("@VERSION@", &version());
+    let name = sender_name(binary);
+    let bin = Path::new(NAME).join("bin");
     let marketplace = serde_json::json!({
         "name": NAME,
         "owner": { "name": "termx" },
@@ -89,40 +126,73 @@ pub fn files(dir: &Path, binary: &[u8]) -> Vec<PluginFile> {
         "plugins": [{
             "name": NAME,
             "source": format!("./{NAME}"),
-            "description": "Tells termx what each Claude Code session it hosts is doing.",
+            "description": "Tells termx what each Claude Code session it hosts is doing, and lets Claude configure termx.",
             "version": version(),
             // On only where the settings say so: removing that member
             // turns it off, even if Claude Code kept a copy.
             "defaultEnabled": false,
         }],
     });
-    vec![
+    let mut files = vec![
         PluginFile {
             path: Path::new(".claude-plugin").join("marketplace.json"),
             content: pretty(&marketplace).into_bytes(),
             executable: false,
+            named_by_content: false,
         },
         PluginFile {
             path: Path::new(NAME).join(".claude-plugin").join("plugin.json"),
             content: manifest.into_bytes(),
             executable: false,
+            named_by_content: false,
         },
         PluginFile {
             path: Path::new(NAME).join("hooks").join("hooks.json"),
             content: hooks.into_bytes(),
             executable: false,
+            named_by_content: false,
         },
         PluginFile {
             path: Path::new(NAME).join("README.md"),
             content: README.as_bytes().to_vec(),
             executable: false,
+            named_by_content: false,
         },
         PluginFile {
-            path: sender,
-            content: binary.to_vec(),
-            executable: true,
+            path: Path::new(NAME).join(".mcp.json"),
+            content: MCP_JSON.replace("@TERMX_CLI_NAME@", &name).into_bytes(),
+            executable: false,
+            named_by_content: false,
         },
-    ]
+        PluginFile {
+            path: Path::new(NAME).join("skills").join(SKILL).join("SKILL.md"),
+            content: CONFIG_SKILL.as_bytes().to_vec(),
+            executable: false,
+            named_by_content: false,
+        },
+        PluginFile {
+            path: bin.join("termx"),
+            content: TERMX_SCRIPT.replace("@TERMX_CLI_NAME@", &name).into_bytes(),
+            executable: true,
+            named_by_content: false,
+        },
+    ];
+    if cfg!(windows) {
+        files.push(PluginFile {
+            path: bin.join("termx.cmd"),
+            content: TERMX_CMD.replace("@TERMX_CLI_NAME@", &name).into_bytes(),
+            executable: false,
+            named_by_content: false,
+        });
+    }
+    // The copy of termx-cli last: the others name it.
+    files.push(PluginFile {
+        path: sender,
+        content: binary.to_vec(),
+        executable: true,
+        named_by_content: true,
+    });
+    files
 }
 
 /// The events the hooks of the plugin are registered for.
@@ -239,6 +309,67 @@ mod tests {
         assert_eq!(manifest["defaultEnabled"], false);
         assert_eq!(marketplace["plugins"][0]["defaultEnabled"], false);
         assert!(files.iter().any(|file| file.executable));
+    }
+
+    #[test]
+    fn the_skill_has_the_front_matter_claude_code_reads() {
+        let files = files(Path::new("/x"), b"binary");
+        let skill = files
+            .iter()
+            .find(|file| {
+                file.path
+                    .ends_with(Path::new("skills").join(SKILL).join("SKILL.md"))
+            })
+            .unwrap();
+        let text = std::str::from_utf8(&skill.content).unwrap();
+        // The front matter is read only when `---` is the first line.
+        let rest = text.strip_prefix("---\n").unwrap();
+        let (front, body) = rest.split_once("\n---\n").unwrap();
+        let mut fields = std::collections::BTreeMap::new();
+        for line in front.lines() {
+            let (key, value) = line.split_once(": ").unwrap();
+            assert!(fields.insert(key, value).is_none(), "{key} twice");
+        }
+        assert_eq!(fields["name"], SKILL);
+        // Listed with `when_to_use` in at most 1,536 characters.
+        let listed = fields["description"].len() + fields["when_to_use"].len();
+        assert!(listed < 1536, "{listed}");
+        for tool in fields["allowed-tools"].split(' ') {
+            assert!(
+                tool.starts_with(&format!("mcp__plugin_{NAME}_{MCP_SERVER}__")),
+                "{tool}"
+            );
+        }
+        for key in fields.keys() {
+            assert!(
+                ["name", "description", "when_to_use", "allowed-tools"].contains(key),
+                "{key}"
+            );
+        }
+        // Under 500 lines, and no angle brackets (shown escaped).
+        assert!(text.lines().count() < 500);
+        assert!(!front.contains('<') && !front.contains('>'));
+        assert!(body.contains("set_config"));
+    }
+
+    #[test]
+    fn the_mcp_server_runs_the_copy_of_termx_cli_from_the_plugin_root() {
+        let files = files(Path::new("/x"), b"binary");
+        let mcp = files
+            .iter()
+            .find(|file| file.path.ends_with(".mcp.json"))
+            .unwrap();
+        let mcp: Value = serde_json::from_slice(&mcp.content).unwrap();
+        let server = &mcp["mcpServers"][MCP_SERVER];
+        assert_eq!(
+            server["command"],
+            format!("${{CLAUDE_PLUGIN_ROOT}}/bin/{}", sender_name(b"binary"))
+        );
+        for variable in termx_protocol::ENV_VARIABLES {
+            assert_eq!(server["env"][variable], format!("${{{variable}:-}}"));
+        }
+        // Only the copy of termx-cli is compared by size.
+        assert_eq!(files.iter().filter(|file| file.named_by_content).count(), 1);
     }
 
     #[test]

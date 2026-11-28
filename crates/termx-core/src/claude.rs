@@ -7,7 +7,9 @@
 //! as a local marketplace. Installing it does two things:
 //!
 //! 1. writes the plugin into [`Paths::plugin_dir`] (in the state directory
-//!    of termx), with a copy of the hook sender;
+//!    of termx), with a copy of `termx-cli`: the hooks, a skill and an MCP
+//!    server that let Claude configure termx, and the `termx` command for
+//!    the Bash tool of Claude Code;
 //! 2. adds two members to the user settings of Claude Code,
 //!    `settings.json` in [`Paths::config_dir`] (`$CLAUDE_CONFIG_DIR`, else
 //!    `~/.claude`):
@@ -53,7 +55,8 @@
 //! - removes what Claude Code recorded of the plugin
 //!   (`plugins/known_marketplaces.json`, `plugins/installed_plugins.json`,
 //!   `plugins/cache/termx`) only when Claude Code recorded it for this
-//!   directory.
+//!   directory, and the data folder it makes for the plugin
+//!   (`plugins/data/termx-termx`) only when it is empty.
 //!
 //! The plugin also declares `"defaultEnabled": false`, so that without its
 //! member of `enabledPlugins` it is off even where a copy of it is left.
@@ -118,6 +121,11 @@ pub const BACKUP_SUFFIX: &str = ".termx-backup";
 /// [module documentation](self#ownership-and-giving-everything-back)),
 /// next to [`PLUGIN_DIR`].
 pub const RECORD_FILE: &str = "claude-plugin-install.json";
+
+/// The data directory Claude Code makes for the plugin in `plugins/data/`:
+/// `termx@termx` with every character other than a letter, a digit, `_` or
+/// `-` replaced by `-`.
+const DATA_DIR: &str = "termx-termx";
 
 /// The name of the hook sender, next to the termx executable.
 pub const SENDER: &str = if cfg!(windows) {
@@ -472,10 +480,16 @@ impl Integration {
             changes.push(Change {
                 path: self.shown(&self.paths.plugin_dir),
                 description: format!(
-                    "Write the termx plugin for Claude Code: hooks for {} events ({}), which run {} hook. Outside termx it exits at once and does nothing.",
+                    "Write the termx plugin for Claude Code: hooks for {} events ({}), which run {} hook; outside termx it exits at once and does nothing. \
+                     It also has a skill, {}, that tells Claude how to change the settings of termx safely, \
+                     and an MCP server, \"{}\", whose tools let Claude read and change the termx configuration, themes and key bindings, list and open sessions, show a file in the preview pane and send a notification, only from inside termx; \
+                     Claude Code starts it in every session with the plugin, with no separate approval, and its permission mode decides whether you are asked before each tool runs (auto mode reviews the call, Manual mode asks you). termx adds no permission rules. \
+                     The plugin's bin folder puts a `termx` command on the PATH of Claude's Bash tool.",
                     plugin::hooked_events().len(),
                     plugin::hooked_events().join(", "),
                     self.shown(&self.sender_copy(&binary)),
+                    plugin::SKILL,
+                    plugin::MCP_SERVER,
                 ),
             });
         }
@@ -1218,7 +1232,7 @@ impl Integration {
             .iter()
             .all(|file| {
                 let path = self.paths.plugin_dir.join(&file.path);
-                if file.executable {
+                if file.named_by_content {
                     fs::metadata(&path).is_ok_and(|meta| meta.len() == file.content.len() as u64)
                 } else {
                     fs::read(&path).is_ok_and(|content| content == file.content)
@@ -1236,7 +1250,7 @@ impl Integration {
                 fs::create_dir_all(dir)
                     .map_err(|error| IntegrationError::io("could not create", dir, &error))?;
             }
-            let unchanged = if file.executable {
+            let unchanged = if file.named_by_content {
                 fs::metadata(&path).is_ok_and(|meta| meta.len() == file.content.len() as u64)
             } else {
                 fs::read(&path).is_ok_and(|content| content == file.content)
@@ -1268,6 +1282,18 @@ impl Integration {
     /// touched.
     fn forget_in_claude_state(&self) {
         let plugins = self.paths.config_dir.join("plugins");
+        // The data directory Claude Code makes for the plugin
+        // (`${CLAUDE_PLUGIN_DATA}`, given to its MCP server). termx never
+        // writes there: only an empty one is removed.
+        let data = plugins.join("data").join(DATA_DIR);
+        if let Err(error) = fs::remove_dir(&data)
+            && !matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::DirectoryNotEmpty
+            )
+        {
+            warn!(error = %error, "the data folder claude code made for the plugin could not be removed");
+        }
         let known = plugins.join("known_marketplaces.json");
         let ours = self.edit_claude_state(&known, |document| {
             let ours = document
