@@ -14,7 +14,9 @@
 //! - [`preview`]: links to files in the output of a session, and their
 //!   read-only preview: reading, Git diffs, the external editor, watching.
 //! - [`claude`]: the termx plugin of Claude Code: installing and removing it.
-//! - [`socket`]: the local socket that the hooks of Claude Code talk to.
+//! - [`socket`]: the local socket that the hooks of Claude Code, the `termx`
+//!   command and its MCP server talk to.
+//! - [`control`]: what termx does with what they ask.
 //! - [`config`]: user configuration (the `termx-config` crate).
 //! - [`diagnostics`]: persistent logging and the diagnostics bundle.
 
@@ -22,6 +24,7 @@
 
 pub mod claude;
 pub use termx_config as config;
+pub mod control;
 pub mod diagnostics;
 pub mod preview;
 pub mod pty;

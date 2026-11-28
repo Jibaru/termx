@@ -11,7 +11,7 @@ use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use crate::{MAX_MESSAGE_BYTES, Response};
+use crate::{MAX_RESPONSE_BYTES, Response};
 
 /// Why a request got no response.
 #[derive(Debug)]
@@ -63,7 +63,7 @@ fn exchange(address: &str, line: &[u8], deadline: Instant) -> Result<Response, C
     let mut stream = connect(address, deadline).map_err(ClientError::Io)?;
     stream.write_all(line).map_err(ClientError::Io)?;
     stream.flush().map_err(ClientError::Io)?;
-    let mut reader = BufReader::new(stream.take(MAX_MESSAGE_BYTES as u64));
+    let mut reader = BufReader::new(stream.take(MAX_RESPONSE_BYTES as u64));
     let mut answer = Vec::new();
     reader.read_until(b'\n', &mut answer).map_err(|error| {
         if matches!(
