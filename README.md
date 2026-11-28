@@ -105,12 +105,16 @@ termx says so there and installs nothing.
 
 File paths a terminal prints are links once termx has checked that the
 file exists: relative paths (`src/app.ts`, `./run.sh`, `../x.md`), `~/`
-and absolute paths, Windows paths (`C:\x\y.txt`, `\\server\share\y`),
+and absolute paths, Windows paths (`C:\x\y.txt`),
 bare file names with an extension (`README.md`), `file://` links, and the
 line and column that compilers and tracebacks add (`src/app.ts:12:5`,
 `app.ts(12,5)`, `File "x.py", line 3`). Quotes, brackets and the
 punctuation that ends a sentence are left out. Version numbers, times,
-ratios and URLs are never taken for paths. Only the rows on screen are
+ratios and URLs are never taken for paths, and neither is a path on
+another machine (`\\server\share`, `//server/share`, `/net/server`, in
+any spelling): looking one up would connect to that machine. Claude
+Code's `Edit(src/app.ts)` and pytest's `tests/test_a.py::test_b` link to
+their file. Only the rows on screen are
 looked at, and nothing is while a program floods the terminal.
 
 Cmd+click a path (Ctrl+click on Windows and Linux) to open it in the
