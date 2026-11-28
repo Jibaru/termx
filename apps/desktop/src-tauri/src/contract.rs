@@ -662,6 +662,7 @@ fn preview_examples() -> Value {
             OpenedExternal { opened: Opened::Revealed },
         ],
         "previewChanged": PreviewChanged { token: TOKEN.to_owned() },
+        "previewUnwatched": PreviewChanged { token: TOKEN.to_owned() },
     })
 }
 
