@@ -60,12 +60,14 @@ crates/
                            launching, layout, state file, change notifications
     src/preview.rs         Links to files printed by sessions: resolving, tokens,
                            reading, Git diffs, the external editor, watching
-    src/config.rs          User configuration
+    src/config.rs          User configuration: config.toml, its schema and themes,
+                           checking, format-preserving changes, hot reload
     src/diagnostics/       Logging, panic capture, redaction, diagnostics bundle
 apps/
   desktop/                 The desktop application
     src/                   Frontend (React, TypeScript, Vite)
       components/          UI components: sidebar, panes, dialogs, banners
+      config/              config.toml as the window applies it, and the settings
       keybindings/         Every shortcut of the window, per platform, and the keys
                            that must always reach the terminal
       terminal/            The xterm.js terminal: controller, key map, look, session store
@@ -112,6 +114,14 @@ plugin/                    The Claude Code plugin, as termx writes it (templates
   a change made on one side only fails. After changing such a type, update
   `lib/ipc.ts` and `ipc.contract.test.ts`, then write the examples again
   with `TERMX_UPDATE_CONTRACT=1 cargo test -p termx-desktop contract`.
+- **A new option of `config.toml`** is a field of the types in
+  `crates/termx-core/src/config/schema.rs`, with its default and its
+  documentation (the first paragraph is its label). Write the generated files
+  again with `TERMX_UPDATE_SCHEMA=1 cargo test -p termx-core config`: the JSON
+  Schema in `docs/` and the reference of `docs/configuration.md`, which the
+  settings screen and the commented default file are drawn from. Then apply it
+  where it is used (`apps/desktop/src/config/apply.ts` for the window,
+  `src-tauri/src/config.rs` for the Rust side).
 - **A new crate** goes in `crates/`. It is picked up by the workspace
   automatically. Inherit the shared metadata and lints with
   `version.workspace = true` (and so on) and `[lints] workspace = true`.

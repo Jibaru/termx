@@ -43,6 +43,7 @@ same folder.
 | Next and previous session              | Shift+Cmd+] and [ | Ctrl+Shift+] and [ |
 | Go to session 1 to 9                   | Cmd+1 to 9        | Ctrl+Shift+1 to 9  |
 | Show or hide the sidebar               | Cmd+B             | Ctrl+Shift+B       |
+| Settings                               | Cmd+,             | Ctrl+,             |
 | Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0       |
 | Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A       |
 | Rename the session (in the sidebar)    | F2                | F2                 |
@@ -120,12 +121,41 @@ termx says so there and installs nothing.
 - The scrollback keeps 10,000 lines.
 
 Not there yet: the kitty keyboard protocol, font ligatures, inline images,
-links to files, search, and settings (the font, colours and key bindings are
-fixed for now).
+links to files and search.
+
+## Configuration
+
+Everything works without configuring anything. To change the theme, the
+font, the terminal, the shell, the key bindings or the notifications, open
+**Settings…** (Cmd+, on macOS, Ctrl+, on Windows and Linux) or edit
+`config.toml` in a text editor: both change the same file, and a change applies
+as soon as it is saved, without a restart.
+
+| Platform     | File                                                  |
+| ------------ | ----------------------------------------------------- |
+| macOS, Linux | `~/.config/termx/config.toml` (or `$XDG_CONFIG_HOME`) |
+| Windows      | `%APPDATA%\termx\config.toml`                         |
+
+Themes are TOML files in the `themes` folder next to it; `termx-dark` (the
+default) and `termx-light` are built in, and `theme = "system"` follows the
+appearance of the system. A file with an error is not used: termx keeps the
+settings it had and says what is wrong and where. The settings change only
+the keys you change, and keep your comments and your order.
+[Configuration](docs/configuration.md) lists every option.
+
+```toml
+theme = "system"
+
+[font]
+family = "JetBrains Mono"
+size = 15
+
+[keybindings]
+split_right = "cmd+shift+right"
+```
 
 ## Planned features
 
-- Configurable shell, fonts, colours and key bindings
 - Installers for Windows, Linux and macOS
 
 ## Architecture

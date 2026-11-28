@@ -217,8 +217,10 @@ cat ~/Library/Logs/termx/termx-*.log | jq -c 'select(.level == "ERROR")'
 
 ## Levels
 
-The default level is `info`. Set the `TERMX_LOG` environment variable before
-starting termx to change it:
+The default level is `info`. Change it with `log.level` in
+[the configuration](configuration.md), which applies at once, or set the
+`TERMX_LOG` environment variable before starting termx, which wins over the
+file:
 
 ```sh
 TERMX_LOG=debug termx
