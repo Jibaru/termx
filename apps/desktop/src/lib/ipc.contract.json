@@ -147,6 +147,652 @@
     }
   ],
   "comment": "Examples of what the frontend and the Rust side exchange. Written by `TERMX_UPDATE_CONTRACT=1 cargo test -p termx-desktop contract`; do not edit by hand. See src-tauri/src/contract.rs.",
+  "config": {
+    "available": true,
+    "effective": {
+      "config": {
+        "editor": {
+          "command": []
+        },
+        "font": {
+          "family": "MesloLGS NF",
+          "line_height": 1.0,
+          "size": 14.0
+        },
+        "keybindings": {},
+        "log": {
+          "level": "info"
+        },
+        "notifications": {
+          "enabled": true,
+          "on_done": false
+        },
+        "sessions": {
+          "kill_grace_ms": 3000
+        },
+        "shell": {
+          "args": [],
+          "program": ""
+        },
+        "sidebar": {
+          "visible": true,
+          "width": 280
+        },
+        "terminal": {
+          "copy_on_select": false,
+          "cursor_blink": false,
+          "cursor_style": "block",
+          "option_as_meta": "left",
+          "osc52_write": true,
+          "renderer": "auto",
+          "scrollback": 10000
+        },
+        "theme": "termx-dark",
+        "version": 1
+      },
+      "keybindings": {
+        "closePane": {
+          "code": "KeyW",
+          "meta": true
+        },
+        "closeSession": {
+          "code": "KeyW",
+          "meta": true,
+          "shift": true
+        },
+        "focusPaneDown": {
+          "alt": true,
+          "code": "ArrowDown",
+          "meta": true
+        },
+        "focusPaneLeft": {
+          "alt": true,
+          "code": "ArrowLeft",
+          "meta": true
+        },
+        "focusPaneRight": {
+          "alt": true,
+          "code": "ArrowRight",
+          "meta": true
+        },
+        "focusPaneUp": {
+          "alt": true,
+          "code": "ArrowUp",
+          "meta": true
+        },
+        "focusSidebar": {
+          "code": "Digit0",
+          "meta": true
+        },
+        "jumpToSession1": {
+          "code": "Digit1",
+          "meta": true
+        },
+        "jumpToSession2": {
+          "code": "Digit2",
+          "meta": true
+        },
+        "jumpToSession3": {
+          "code": "Digit3",
+          "meta": true
+        },
+        "jumpToSession4": {
+          "code": "Digit4",
+          "meta": true
+        },
+        "jumpToSession5": {
+          "code": "Digit5",
+          "meta": true
+        },
+        "jumpToSession6": {
+          "code": "Digit6",
+          "meta": true
+        },
+        "jumpToSession7": {
+          "code": "Digit7",
+          "meta": true
+        },
+        "jumpToSession8": {
+          "code": "Digit8",
+          "meta": true
+        },
+        "jumpToSession9": {
+          "code": "Digit9",
+          "meta": true
+        },
+        "jumpToWaitingSession": {
+          "code": "KeyA",
+          "meta": true,
+          "shift": true
+        },
+        "newSession": {
+          "code": "KeyT",
+          "meta": true,
+          "shift": true
+        },
+        "newSiblingSession": {
+          "code": "KeyN",
+          "meta": true,
+          "shift": true
+        },
+        "nextSession": {
+          "code": "BracketRight",
+          "meta": true,
+          "shift": true
+        },
+        "nextWaitingSession": null,
+        "openSettings": {
+          "code": "Comma",
+          "meta": true
+        },
+        "previousSession": {
+          "code": "BracketLeft",
+          "meta": true,
+          "shift": true
+        },
+        "renameSession": {
+          "code": "F2"
+        },
+        "splitDown": {
+          "code": "KeyD",
+          "meta": true,
+          "shift": true
+        },
+        "splitRight": {
+          "code": "KeyD",
+          "meta": true
+        },
+        "toggleSidebar": {
+          "code": "KeyB",
+          "meta": true
+        }
+      },
+      "themes": {
+        "dark": {
+          "appearance": "dark",
+          "builtin": true,
+          "id": "termx-dark",
+          "name": "termx-dark",
+          "terminal": {
+            "background": "#0a0a0a",
+            "black": "#262626",
+            "blue": "#0087af",
+            "brightBlack": "#808080",
+            "brightBlue": "#00afff",
+            "brightCyan": "#5fd7d7",
+            "brightGreen": "#87ff5f",
+            "brightMagenta": "#d787ff",
+            "brightRed": "#ff5f5f",
+            "brightWhite": "#ffffff",
+            "brightYellow": "#ffd75f",
+            "cursor": "#f5f5f5",
+            "cursorAccent": "#0a0a0a",
+            "cyan": "#00afaf",
+            "foreground": "#f5f5f5",
+            "green": "#5fd700",
+            "magenta": "#af5fd7",
+            "red": "#ff0000",
+            "selectionBackground": "#005f87",
+            "selectionInactiveBackground": "#3a3a3a",
+            "white": "#d0d0d0",
+            "yellow": "#d7af00"
+          },
+          "ui": {
+            "accent": "#00afff",
+            "accentStrong": "#005f87",
+            "attention": "#ff5fff",
+            "attentionBg": "#2a0f2a",
+            "attentionText": "#0a0a0a",
+            "bg": "#0a0a0a",
+            "border": "#2a2a2a",
+            "borderStrong": "#404040",
+            "danger": "#ff5f5f",
+            "dangerBg": "#4a0f0f",
+            "dangerStrong": "#d70000",
+            "dangerText": "#ffd2d2",
+            "hover": "#1c1c1c",
+            "indicator": "#737373",
+            "info": "#0087af",
+            "infoBg": "#10213a",
+            "kindBackground": "#af87ff",
+            "kindClaude": "#ffaf5f",
+            "kindShell": "#b2b2b2",
+            "muted": "#8a8a8a",
+            "selected": "#16273d",
+            "success": "#5fd700",
+            "surface": "#111111",
+            "surfaceRaised": "#1a1a1a",
+            "text": "#f5f5f5",
+            "textMuted": "#a3a3a3",
+            "warning": "#ffaf00",
+            "warningBg": "#3a2a00",
+            "warningText": "#ffe2a0"
+          }
+        },
+        "followSystem": false,
+        "light": {
+          "appearance": "dark",
+          "builtin": true,
+          "id": "termx-dark",
+          "name": "termx-dark",
+          "terminal": {
+            "background": "#0a0a0a",
+            "black": "#262626",
+            "blue": "#0087af",
+            "brightBlack": "#808080",
+            "brightBlue": "#00afff",
+            "brightCyan": "#5fd7d7",
+            "brightGreen": "#87ff5f",
+            "brightMagenta": "#d787ff",
+            "brightRed": "#ff5f5f",
+            "brightWhite": "#ffffff",
+            "brightYellow": "#ffd75f",
+            "cursor": "#f5f5f5",
+            "cursorAccent": "#0a0a0a",
+            "cyan": "#00afaf",
+            "foreground": "#f5f5f5",
+            "green": "#5fd700",
+            "magenta": "#af5fd7",
+            "red": "#ff0000",
+            "selectionBackground": "#005f87",
+            "selectionInactiveBackground": "#3a3a3a",
+            "white": "#d0d0d0",
+            "yellow": "#d7af00"
+          },
+          "ui": {
+            "accent": "#00afff",
+            "accentStrong": "#005f87",
+            "attention": "#ff5fff",
+            "attentionBg": "#2a0f2a",
+            "attentionText": "#0a0a0a",
+            "bg": "#0a0a0a",
+            "border": "#2a2a2a",
+            "borderStrong": "#404040",
+            "danger": "#ff5f5f",
+            "dangerBg": "#4a0f0f",
+            "dangerStrong": "#d70000",
+            "dangerText": "#ffd2d2",
+            "hover": "#1c1c1c",
+            "indicator": "#737373",
+            "info": "#0087af",
+            "infoBg": "#10213a",
+            "kindBackground": "#af87ff",
+            "kindClaude": "#ffaf5f",
+            "kindShell": "#b2b2b2",
+            "muted": "#8a8a8a",
+            "selected": "#16273d",
+            "success": "#5fd700",
+            "surface": "#111111",
+            "surfaceRaised": "#1a1a1a",
+            "text": "#f5f5f5",
+            "textMuted": "#a3a3a3",
+            "warning": "#ffaf00",
+            "warningBg": "#3a2a00",
+            "warningText": "#ffe2a0"
+          }
+        }
+      }
+    },
+    "errors": [
+      {
+        "column": 8,
+        "file": "config.toml",
+        "key": "font.size",
+        "kind": "invalid",
+        "line": 3,
+        "message": "expected a number from 6 to 72, found the string \"big\"",
+        "severity": "error"
+      }
+    ],
+    "fileExists": true,
+    "generation": 3,
+    "path": "~/.config/termx/config.toml",
+    "setKeys": [
+      "version",
+      "font.size"
+    ],
+    "warnings": [
+      {
+        "column": null,
+        "file": "config.toml",
+        "key": null,
+        "kind": "unknownKey",
+        "line": null,
+        "message": "termx has no option \"fnot\": it is ignored. Did you mean \"font\"?",
+        "severity": "warning"
+      }
+    ]
+  },
+  "configChange": {
+    "applied": false,
+    "config": {
+      "available": true,
+      "effective": {
+        "config": {
+          "editor": {
+            "command": []
+          },
+          "font": {
+            "family": "MesloLGS NF",
+            "line_height": 1.0,
+            "size": 14.0
+          },
+          "keybindings": {},
+          "log": {
+            "level": "info"
+          },
+          "notifications": {
+            "enabled": true,
+            "on_done": false
+          },
+          "sessions": {
+            "kill_grace_ms": 3000
+          },
+          "shell": {
+            "args": [],
+            "program": ""
+          },
+          "sidebar": {
+            "visible": true,
+            "width": 280
+          },
+          "terminal": {
+            "copy_on_select": false,
+            "cursor_blink": false,
+            "cursor_style": "block",
+            "option_as_meta": "left",
+            "osc52_write": true,
+            "renderer": "auto",
+            "scrollback": 10000
+          },
+          "theme": "termx-dark",
+          "version": 1
+        },
+        "keybindings": {
+          "closePane": {
+            "code": "KeyW",
+            "meta": true
+          },
+          "closeSession": {
+            "code": "KeyW",
+            "meta": true,
+            "shift": true
+          },
+          "focusPaneDown": {
+            "alt": true,
+            "code": "ArrowDown",
+            "meta": true
+          },
+          "focusPaneLeft": {
+            "alt": true,
+            "code": "ArrowLeft",
+            "meta": true
+          },
+          "focusPaneRight": {
+            "alt": true,
+            "code": "ArrowRight",
+            "meta": true
+          },
+          "focusPaneUp": {
+            "alt": true,
+            "code": "ArrowUp",
+            "meta": true
+          },
+          "focusSidebar": {
+            "code": "Digit0",
+            "meta": true
+          },
+          "jumpToSession1": {
+            "code": "Digit1",
+            "meta": true
+          },
+          "jumpToSession2": {
+            "code": "Digit2",
+            "meta": true
+          },
+          "jumpToSession3": {
+            "code": "Digit3",
+            "meta": true
+          },
+          "jumpToSession4": {
+            "code": "Digit4",
+            "meta": true
+          },
+          "jumpToSession5": {
+            "code": "Digit5",
+            "meta": true
+          },
+          "jumpToSession6": {
+            "code": "Digit6",
+            "meta": true
+          },
+          "jumpToSession7": {
+            "code": "Digit7",
+            "meta": true
+          },
+          "jumpToSession8": {
+            "code": "Digit8",
+            "meta": true
+          },
+          "jumpToSession9": {
+            "code": "Digit9",
+            "meta": true
+          },
+          "jumpToWaitingSession": {
+            "code": "KeyA",
+            "meta": true,
+            "shift": true
+          },
+          "newSession": {
+            "code": "KeyT",
+            "meta": true,
+            "shift": true
+          },
+          "newSiblingSession": {
+            "code": "KeyN",
+            "meta": true,
+            "shift": true
+          },
+          "nextSession": {
+            "code": "BracketRight",
+            "meta": true,
+            "shift": true
+          },
+          "nextWaitingSession": null,
+          "openSettings": {
+            "code": "Comma",
+            "meta": true
+          },
+          "previousSession": {
+            "code": "BracketLeft",
+            "meta": true,
+            "shift": true
+          },
+          "renameSession": {
+            "code": "F2"
+          },
+          "splitDown": {
+            "code": "KeyD",
+            "meta": true,
+            "shift": true
+          },
+          "splitRight": {
+            "code": "KeyD",
+            "meta": true
+          },
+          "toggleSidebar": {
+            "code": "KeyB",
+            "meta": true
+          }
+        },
+        "themes": {
+          "dark": {
+            "appearance": "dark",
+            "builtin": true,
+            "id": "termx-dark",
+            "name": "termx-dark",
+            "terminal": {
+              "background": "#0a0a0a",
+              "black": "#262626",
+              "blue": "#0087af",
+              "brightBlack": "#808080",
+              "brightBlue": "#00afff",
+              "brightCyan": "#5fd7d7",
+              "brightGreen": "#87ff5f",
+              "brightMagenta": "#d787ff",
+              "brightRed": "#ff5f5f",
+              "brightWhite": "#ffffff",
+              "brightYellow": "#ffd75f",
+              "cursor": "#f5f5f5",
+              "cursorAccent": "#0a0a0a",
+              "cyan": "#00afaf",
+              "foreground": "#f5f5f5",
+              "green": "#5fd700",
+              "magenta": "#af5fd7",
+              "red": "#ff0000",
+              "selectionBackground": "#005f87",
+              "selectionInactiveBackground": "#3a3a3a",
+              "white": "#d0d0d0",
+              "yellow": "#d7af00"
+            },
+            "ui": {
+              "accent": "#00afff",
+              "accentStrong": "#005f87",
+              "attention": "#ff5fff",
+              "attentionBg": "#2a0f2a",
+              "attentionText": "#0a0a0a",
+              "bg": "#0a0a0a",
+              "border": "#2a2a2a",
+              "borderStrong": "#404040",
+              "danger": "#ff5f5f",
+              "dangerBg": "#4a0f0f",
+              "dangerStrong": "#d70000",
+              "dangerText": "#ffd2d2",
+              "hover": "#1c1c1c",
+              "indicator": "#737373",
+              "info": "#0087af",
+              "infoBg": "#10213a",
+              "kindBackground": "#af87ff",
+              "kindClaude": "#ffaf5f",
+              "kindShell": "#b2b2b2",
+              "muted": "#8a8a8a",
+              "selected": "#16273d",
+              "success": "#5fd700",
+              "surface": "#111111",
+              "surfaceRaised": "#1a1a1a",
+              "text": "#f5f5f5",
+              "textMuted": "#a3a3a3",
+              "warning": "#ffaf00",
+              "warningBg": "#3a2a00",
+              "warningText": "#ffe2a0"
+            }
+          },
+          "followSystem": false,
+          "light": {
+            "appearance": "dark",
+            "builtin": true,
+            "id": "termx-dark",
+            "name": "termx-dark",
+            "terminal": {
+              "background": "#0a0a0a",
+              "black": "#262626",
+              "blue": "#0087af",
+              "brightBlack": "#808080",
+              "brightBlue": "#00afff",
+              "brightCyan": "#5fd7d7",
+              "brightGreen": "#87ff5f",
+              "brightMagenta": "#d787ff",
+              "brightRed": "#ff5f5f",
+              "brightWhite": "#ffffff",
+              "brightYellow": "#ffd75f",
+              "cursor": "#f5f5f5",
+              "cursorAccent": "#0a0a0a",
+              "cyan": "#00afaf",
+              "foreground": "#f5f5f5",
+              "green": "#5fd700",
+              "magenta": "#af5fd7",
+              "red": "#ff0000",
+              "selectionBackground": "#005f87",
+              "selectionInactiveBackground": "#3a3a3a",
+              "white": "#d0d0d0",
+              "yellow": "#d7af00"
+            },
+            "ui": {
+              "accent": "#00afff",
+              "accentStrong": "#005f87",
+              "attention": "#ff5fff",
+              "attentionBg": "#2a0f2a",
+              "attentionText": "#0a0a0a",
+              "bg": "#0a0a0a",
+              "border": "#2a2a2a",
+              "borderStrong": "#404040",
+              "danger": "#ff5f5f",
+              "dangerBg": "#4a0f0f",
+              "dangerStrong": "#d70000",
+              "dangerText": "#ffd2d2",
+              "hover": "#1c1c1c",
+              "indicator": "#737373",
+              "info": "#0087af",
+              "infoBg": "#10213a",
+              "kindBackground": "#af87ff",
+              "kindClaude": "#ffaf5f",
+              "kindShell": "#b2b2b2",
+              "muted": "#8a8a8a",
+              "selected": "#16273d",
+              "success": "#5fd700",
+              "surface": "#111111",
+              "surfaceRaised": "#1a1a1a",
+              "text": "#f5f5f5",
+              "textMuted": "#a3a3a3",
+              "warning": "#ffaf00",
+              "warningBg": "#3a2a00",
+              "warningText": "#ffe2a0"
+            }
+          }
+        }
+      },
+      "errors": [
+        {
+          "column": 8,
+          "file": "config.toml",
+          "key": "font.size",
+          "kind": "invalid",
+          "line": 3,
+          "message": "expected a number from 6 to 72, found the string \"big\"",
+          "severity": "error"
+        }
+      ],
+      "fileExists": true,
+      "generation": 3,
+      "path": "~/.config/termx/config.toml",
+      "setKeys": [
+        "version",
+        "font.size"
+      ],
+      "warnings": [
+        {
+          "column": null,
+          "file": "config.toml",
+          "key": null,
+          "kind": "unknownKey",
+          "line": null,
+          "message": "termx has no option \"fnot\": it is ignored. Did you mean \"font\"?",
+          "severity": "warning"
+        }
+      ]
+    },
+    "problems": [
+      {
+        "column": 8,
+        "file": "config.toml",
+        "key": "keybindings.new_session",
+        "kind": "keybinding",
+        "line": 3,
+        "message": "\"ctrl+c\" is kept for the program in the terminal",
+        "severity": "error"
+      }
+    ]
+  },
   "deltas": [
     {
       "layout": {
@@ -273,6 +919,16 @@
       "accepted",
       "declined"
     ],
+    "diagnosticKind": [
+      "io",
+      "syntax",
+      "invalid",
+      "unknownKey",
+      "keybinding",
+      "theme",
+      "contrast",
+      "version"
+    ],
     "diffLineKind": [
       "context",
       "add",
@@ -360,6 +1016,10 @@
       "starting",
       "running",
       "exited"
+    ],
+    "severity": [
+      "error",
+      "warning"
     ],
     "textEncoding": [
       "utf8",
@@ -630,6 +1290,24 @@
     }
   ],
   "requests": {
+    "configChanges": [
+      {
+        "key": "font.size",
+        "op": "set",
+        "value": 15
+      },
+      {
+        "key": "keybindings.close_pane",
+        "op": "set",
+        "value": {
+          "macos": "cmd+alt+w"
+        }
+      },
+      {
+        "key": "terminal.renderer",
+        "op": "unset"
+      }
+    ],
     "createSession": [
       {
         "kind": "shell"
@@ -641,6 +1319,15 @@
         "name": "dev server",
         "show": false
       }
+    ],
+    "importPrefs": [
+      {
+        "notifyWhenDone": true,
+        "notifyWhenWaiting": true,
+        "sidebarVisible": false,
+        "sidebarWidth": 320
+      },
+      {}
     ],
     "startSession": [
       {
@@ -870,5 +1557,77 @@
     "ackBatchBytes": 8192,
     "terminal": 7,
     "windowsBuildNumber": 22631
-  }
+  },
+  "themeListings": [
+    {
+      "error": null,
+      "id": "termx-light",
+      "theme": {
+        "appearance": "light",
+        "builtin": true,
+        "id": "termx-light",
+        "name": "termx-light",
+        "terminal": {
+          "background": "#ffffff",
+          "black": "#1a1a1a",
+          "blue": "#0059b3",
+          "brightBlack": "#5c5c5c",
+          "brightBlue": "#0069d9",
+          "brightCyan": "#008b94",
+          "brightGreen": "#3c8f00",
+          "brightMagenta": "#b83fb8",
+          "brightRed": "#e00000",
+          "brightWhite": "#8a8a8a",
+          "brightYellow": "#9a7a00",
+          "cursor": "#171717",
+          "cursorAccent": "#ffffff",
+          "cyan": "#00737a",
+          "foreground": "#171717",
+          "green": "#2f7500",
+          "magenta": "#a030a0",
+          "red": "#c40000",
+          "selectionBackground": "#b9d7f5",
+          "selectionInactiveBackground": "#e0e0e0",
+          "white": "#6e6e6e",
+          "yellow": "#8a6a00"
+        },
+        "ui": {
+          "accent": "#0062a8",
+          "accentStrong": "#005f87",
+          "attention": "#b000b0",
+          "attentionBg": "#f8e4f8",
+          "attentionText": "#ffffff",
+          "bg": "#ffffff",
+          "border": "#d4d4d4",
+          "borderStrong": "#a3a3a3",
+          "danger": "#c40000",
+          "dangerBg": "#fde2e2",
+          "dangerStrong": "#b00000",
+          "dangerText": "#7a0000",
+          "hover": "#ebebeb",
+          "indicator": "#6b6b6b",
+          "info": "#00668f",
+          "infoBg": "#e0ecfa",
+          "kindBackground": "#6b3fc4",
+          "kindClaude": "#a65200",
+          "kindShell": "#5c5c5c",
+          "muted": "#6e6e6e",
+          "selected": "#dceaf8",
+          "success": "#2f7500",
+          "surface": "#f5f5f5",
+          "surfaceRaised": "#ffffff",
+          "text": "#171717",
+          "textMuted": "#525252",
+          "warning": "#8f5a00",
+          "warningBg": "#fdf0d0",
+          "warningText": "#5c3d00"
+        }
+      }
+    },
+    {
+      "error": "themes/broken.toml:2:10: ui.accent: \"blue\" is not a colour",
+      "id": "broken",
+      "theme": null
+    }
+  ]
 }

@@ -52,6 +52,9 @@ impl Harness {
             .manage(crate::quit::QuitState::default())
             .manage(state)
             .manage(previews)
+            .manage(crate::config::ConfigState::in_dir(
+                &home.join("termx-config"),
+            ))
             .manage(crate::claude::ClaudeState::with_integration(
                 termx_core::claude::Integration::new(claude_paths(home)),
             ))
@@ -721,4 +724,71 @@ fn links_to_files_are_resolved_and_previewed_by_token() {
         .invoke("preview_read", json!({ "token": readme }))
         .unwrap_err();
     assert_eq!(closed["kind"], "tokenExpired");
+}
+
+#[test]
+fn the_configuration_is_read_changed_and_refused_through_ipc() {
+    let home = tempfile::tempdir().unwrap();
+    let harness = Harness::new(home.path());
+
+    let config = harness.ok("config_get", json!({}));
+    assert_eq!(config["effective"]["config"]["font"]["size"], json!(14.0));
+    assert_eq!(config["fileExists"], json!(false));
+    assert_eq!(config["available"], json!(true));
+    assert!(config["effective"]["themes"]["dark"]["ui"]["bg"].is_string());
+
+    let schema = harness.ok("config_schema", json!({}));
+    assert!(schema["properties"]["font"].is_object());
+
+    // As `configSet` in lib/ipc.ts sends a change.
+    let changed = harness.ok(
+        "config_set",
+        json!({ "changes": [
+            { "op": "set", "key": "font.size", "value": 16 },
+            { "op": "unset", "key": "terminal.renderer" }
+        ] }),
+    );
+    assert_eq!(changed["applied"], json!(true));
+    assert_eq!(
+        changed["config"]["effective"]["config"]["font"]["size"],
+        json!(16.0)
+    );
+    assert_eq!(
+        changed["config"]["setKeys"],
+        json!(["version", "font.size"])
+    );
+    let file = home.path().join("termx-config").join("config.toml");
+    assert!(
+        std::fs::read_to_string(&file)
+            .unwrap()
+            .contains("size = 16")
+    );
+
+    let refused = harness.ok(
+        "config_set",
+        json!({ "changes": [{ "op": "set", "key": "keybindings.new_session", "value": "ctrl+c" }] }),
+    );
+    assert_eq!(refused["applied"], json!(false));
+    assert_eq!(
+        refused["problems"][0]["key"],
+        json!("keybindings.new_session")
+    );
+    assert_eq!(refused["problems"][0]["kind"], json!("keybinding"));
+
+    let imported = harness.ok(
+        "config_import_prefs",
+        json!({ "prefs": { "sidebarWidth": 333, "notifyWhenDone": true, "sidebarVisible": null } }),
+    );
+    assert_eq!(
+        imported["effective"]["config"]["sidebar"]["width"],
+        json!(333)
+    );
+    assert_eq!(
+        imported["effective"]["config"]["notifications"]["on_done"],
+        json!(true)
+    );
+
+    let themes = harness.ok("config_list_themes", json!({}));
+    assert_eq!(themes[0]["id"], json!("termx-dark"));
+    assert_eq!(themes[1]["theme"]["appearance"], json!("light"));
 }

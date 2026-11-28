@@ -30,6 +30,10 @@ use termx_core::claude::{
     Change, Consent, IntegrationError, IntegrationErrorKind, IntegrationStatus, PluginStatus,
 };
 
+use termx_core::config::{
+    Diagnostic, DiagnosticKind, Effective, PatchOp, Platform, Severity, Snapshot as ConfigSnapshot,
+    ThemeListing, theme,
+};
 use termx_core::preview::git::{ChangeStatus, DiffLine, FileDiff, Hunk, LineKind, Unavailable};
 use termx_core::preview::{
     ChangedFile, DirEntry, EntryKind, FoundKind, Opened, Preview, PreviewKind, RepoChanges,
@@ -37,9 +41,11 @@ use termx_core::preview::{
 };
 
 use crate::commands::claude::ClaudePreview;
+use crate::commands::config::{ConfigChange, ImportedPrefs};
 use crate::commands::error::{CommandError, ErrorKind};
 use crate::commands::preview::OpenedExternal;
 use crate::commands::session::{CreateSessionRequest, StartSessionRequest, StartedSession};
+use crate::config::ConfigView;
 use crate::notify::NotificationClicked;
 use crate::notify::permission::NotificationPermission;
 use crate::preview::PreviewChanged;
@@ -67,6 +73,50 @@ fn folder_project() -> Project {
         name: "notes".to_owned(),
         root: PathBuf::from("/work/notes"),
         kind: ProjectKind::Folder,
+    }
+}
+
+fn diagnostic(severity: Severity, kind: DiagnosticKind, key: &str, message: &str) -> Diagnostic {
+    Diagnostic {
+        severity,
+        kind,
+        file: "config.toml".to_owned(),
+        key: Some(key.to_owned()),
+        line: Some(3),
+        column: Some(8),
+        message: message.to_owned(),
+    }
+}
+
+/// The configuration as the window gets it: the defaults of macOS, a file
+/// with an error that was not used, and a warning.
+fn config_view() -> ConfigView {
+    ConfigView {
+        snapshot: ConfigSnapshot {
+            effective: std::sync::Arc::new(Effective::defaults(Platform::Macos)),
+            errors: vec![diagnostic(
+                Severity::Error,
+                DiagnosticKind::Invalid,
+                "font.size",
+                "expected a number from 6 to 72, found the string \"big\"",
+            )],
+            warnings: vec![Diagnostic {
+                key: None,
+                line: None,
+                column: None,
+                ..diagnostic(
+                    Severity::Warning,
+                    DiagnosticKind::UnknownKey,
+                    "",
+                    "termx has no option \"fnot\": it is ignored. Did you mean \"font\"?",
+                )
+            }],
+            set_keys: vec!["version".to_owned(), "font.size".to_owned()],
+            file_exists: true,
+            generation: 3,
+        },
+        path: "~/.config/termx/config.toml".to_owned(),
+        available: true,
     }
 }
 
@@ -584,6 +634,29 @@ fn contract() -> Value {
             SessionEvent::from(&ExitStatus::from_code(3)),
             missing_claude,
         ],
+        "config": config_view(),
+        "configChange": ConfigChange {
+            applied: false,
+            problems: vec![diagnostic(
+                Severity::Error,
+                DiagnosticKind::Keybinding,
+                "keybindings.new_session",
+                "\"ctrl+c\" is kept for the program in the terminal",
+            )],
+            config: config_view(),
+        },
+        "themeListings": [
+            ThemeListing {
+                id: "termx-light".to_owned(),
+                theme: theme::builtin("termx-light"),
+                error: None,
+            },
+            ThemeListing {
+                id: "broken".to_owned(),
+                theme: None,
+                error: Some("themes/broken.toml:2:10: ui.accent: \"blue\" is not a colour".to_owned()),
+            },
+        ],
         "enums": {
             "sessionKind": [SessionKind::Claude, SessionKind::Shell, SessionKind::Background],
             "sessionStatus": ["dormant", "starting", "running", "exited"],
@@ -611,6 +684,17 @@ fn contract() -> Value {
                 IntegrationErrorKind::Io,
             ],
             "consent": [Consent::Unasked, Consent::Accepted, Consent::Declined],
+            "severity": [Severity::Error, Severity::Warning],
+            "diagnosticKind": [
+                DiagnosticKind::Io,
+                DiagnosticKind::Syntax,
+                DiagnosticKind::Invalid,
+                DiagnosticKind::UnknownKey,
+                DiagnosticKind::Keybinding,
+                DiagnosticKind::Theme,
+                DiagnosticKind::Contrast,
+                DiagnosticKind::Version,
+            ],
             "agentStatus": [
                 AgentStatus::Working,
                 AgentStatus::WaitingForPermission,
@@ -635,6 +719,15 @@ fn contract() -> Value {
             "startSession": [
                 { "cols": 120, "rows": 40 },
                 { "mode": "resume", "cols": 80, "rows": 24 },
+            ],
+            "configChanges": [
+                { "op": "set", "key": "font.size", "value": 15 },
+                { "op": "set", "key": "keybindings.close_pane", "value": { "macos": "cmd+alt+w" } },
+                { "op": "unset", "key": "terminal.renderer" },
+            ],
+            "importPrefs": [
+                { "sidebarWidth": 320, "sidebarVisible": false, "notifyWhenWaiting": true, "notifyWhenDone": true },
+                {},
             ],
         },
     });
@@ -718,6 +811,34 @@ fn the_contract_file_matches_the_types_of_the_rust_side() {
         "the shapes sent to the frontend changed: update lib/ipc.ts, then write the contract \
          again with TERMX_UPDATE_CONTRACT=1 (see src-tauri/src/contract.rs)"
     );
+}
+
+#[test]
+fn the_configuration_requests_are_read_as_intended() {
+    let contract = contract();
+    let changes: Vec<PatchOp> =
+        serde_json::from_value(contract["requests"]["configChanges"].clone()).unwrap();
+    assert_eq!(
+        changes,
+        [
+            PatchOp::Set {
+                key: "font.size".into(),
+                value: json!(15)
+            },
+            PatchOp::Set {
+                key: "keybindings.close_pane".into(),
+                value: json!({ "macos": "cmd+alt+w" })
+            },
+            PatchOp::Unset {
+                key: "terminal.renderer".into()
+            },
+        ]
+    );
+    let prefs: Vec<ImportedPrefs> =
+        serde_json::from_value(contract["requests"]["importPrefs"].clone()).unwrap();
+    assert_eq!(prefs[0].sidebar_width, Some(320));
+    assert_eq!(prefs[0].sidebar_visible, Some(false));
+    assert_eq!(prefs[1], ImportedPrefs::default());
 }
 
 #[test]
