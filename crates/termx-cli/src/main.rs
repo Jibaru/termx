@@ -1,52 +1,78 @@
-//! The command line of termx.
+//! The command line of termx, one program with three uses:
 //!
-//! For now it has one command, `termx-cli hook`, which the hooks of the
-//! termx plugin for Claude Code run: it reads the event Claude Code
-//! reports on its standard input and passes the little termx needs on to
-//! the termx it runs in. See `termx_protocol::hook`.
+//! - `termx-cli hook`, which the hooks of the termx plugin for Claude Code
+//!   run: it reads the event Claude Code reports on its standard input and
+//!   passes the little termx needs on to the termx it runs in (see
+//!   `termx_protocol::hook`). Whatever happens it prints nothing and exits
+//!   0, so that it can never disturb Claude Code. It is dispatched before
+//!   anything else is parsed, to start in a few milliseconds.
+//! - `termx`, for people and scripts: the plugin puts it on the `PATH` of
+//!   the Bash tool of Claude Code as `termx` (see `commands`).
+//! - `termx-cli mcp`, the MCP server Claude Code starts through the plugin
+//!   (see `mcp`).
 //!
-//! Whatever happens, `hook` prints nothing and exits 0, so that it can
-//! never disturb Claude Code, inside termx or outside. Run without a
-//! command, the program says how to use it, on its standard error only
-//! when that is a terminal, and exits 0 as well: an older Claude Code that
-//! ran it without its argument must not see a failure either.
+//! Run without a command, the program says how to use it on its standard
+//! error only when that is a terminal, and exits 0: an older Claude Code
+//! that ran it without its argument must not see a failure either.
+
+mod cli;
+mod commands;
+mod connect;
+mod mcp;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
 
+use clap::Parser;
+
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
-    match args.next().as_deref().and_then(|arg| arg.to_str()) {
+    let first = args.next();
+    match first.as_deref().and_then(|arg| arg.to_str()) {
         Some("hook") => {
             let _ = termx_protocol::hook::run(
                 |name| std::env::var(name).ok(),
                 std::io::stdin(),
                 termx_protocol::parent::claude_process,
             );
-            ExitCode::SUCCESS
+            return ExitCode::SUCCESS;
         }
-        Some("--version" | "-V") => {
-            usage(&format!("termx-cli {}", env!("CARGO_PKG_VERSION")));
-            ExitCode::SUCCESS
+        Some("mcp") => {
+            let env = |name: &str| std::env::var(name).ok();
+            let stdin = std::io::stdin().lock();
+            let stdout = std::io::stdout().lock();
+            return match mcp::serve(stdin, stdout, &env) {
+                Ok(()) => ExitCode::SUCCESS,
+                Err(_) => ExitCode::FAILURE,
+            };
         }
-        _ => {
-            usage(
-                "usage: termx-cli hook\n\n\
-                 Reports an event of Claude Code to the termx it runs in. Run by\n\
-                 the hooks of the termx plugin for Claude Code; it reads the event\n\
-                 on its standard input, prints nothing and always exits 0.",
-            );
-            ExitCode::SUCCESS
+        None => {
+            if std::io::stderr().is_terminal() {
+                let _ = cli::Cli::try_parse_from(["termx", "--help"]).map_err(|help| help.print());
+            }
+            return ExitCode::SUCCESS;
         }
+        Some(_) => {}
     }
-}
-
-/// Writes `text` on the standard error when a person can read it.
-fn usage(text: &str) {
-    use std::io::Write;
-
-    let mut stderr = std::io::stderr();
-    if stderr.is_terminal() {
-        let _ = writeln!(stderr, "{text}");
-    }
+    let cli = match cli::Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(error) => {
+            let _ = error.print();
+            return ExitCode::from(u8::try_from(error.exit_code()).unwrap_or(2));
+        }
+    };
+    let env = |name: &str| std::env::var(name).ok();
+    let stdout = std::io::stdout();
+    let stderr = std::io::stderr();
+    let mut out = stdout.lock();
+    let mut err = stderr.lock();
+    let mut io = commands::Io {
+        env: &env,
+        out: &mut out,
+        err: &mut err,
+        cwd: std::env::current_dir().ok(),
+        direct: termx_core::control::direct_config(),
+    };
+    let outcome = commands::run(cli, &mut io);
+    ExitCode::from(outcome.status)
 }

@@ -1,0 +1,361 @@
+//! `termx`, run as a person or a script runs it, inside a termx (the real
+//! socket and controller, a configuration in memory) and outside.
+
+#![allow(clippy::unwrap_used)]
+
+mod common;
+
+use common::{run, stderr, stdout, termx};
+use serde_json::{Value, json};
+
+#[test]
+fn a_key_is_changed_and_read_back() {
+    let termx = termx();
+
+    let set = termx.run(&["config", "set", "font.size", "16"]);
+    assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
+    assert!(
+        stdout(&set).contains("font.size: 13 -> 16"),
+        "{}",
+        stdout(&set)
+    );
+    assert!(stdout(&set).contains("Saved to ~"), "{}", stdout(&set));
+
+    let get = termx.run(&["config", "get", "font.size"]);
+    assert_eq!(stdout(&get).trim(), "16");
+    let json: Value = serde_json::from_str(&stdout(&termx.run(&[
+        "--json",
+        "config",
+        "get",
+        "font.size",
+    ])))
+    .unwrap();
+    assert_eq!(json["value"], 16);
+    assert_eq!(json["setInFile"], true);
+    assert_eq!(termx.config.effective("font.size"), Some(json!(16)));
+
+    let unset = termx.run(&["config", "unset", "font.size"]);
+    assert!(
+        stdout(&unset).contains("font.size: 16 -> 13"),
+        "{}",
+        stdout(&unset)
+    );
+}
+
+#[test]
+fn text_values_need_no_quotes_and_dry_runs_write_nothing() {
+    let termx = termx();
+
+    let dry = termx.run(&["config", "set", "theme", "termx-light", "--dry-run"]);
+    assert_eq!(dry.status.code(), Some(0), "{}", stderr(&dry));
+    assert!(stdout(&dry).contains("--dry-run"));
+    assert_eq!(termx.config.writes(), 0);
+}
+
+#[test]
+fn an_invalid_value_changes_nothing_exits_4_and_says_why() {
+    let termx = termx();
+
+    let output = termx.run(&["config", "set", "font.size", "1000"]);
+
+    assert_eq!(output.status.code(), Some(4));
+    assert!(
+        stderr(&output).contains("font.size is a whole number"),
+        "{}",
+        stderr(&output)
+    );
+    assert_eq!(termx.config.writes(), 0);
+    let json: Value = serde_json::from_str(&stdout(
+        &termx.run(&["--json", "config", "set", "nope", "1"]),
+    ))
+    .unwrap();
+    assert_eq!(json["error"]["kind"], "invalid");
+    assert!(json["error"]["details"].is_array());
+}
+
+#[test]
+fn the_whole_configuration_prints_as_keys() {
+    let termx = termx();
+
+    let output = termx.run(&["config", "get"]);
+
+    assert!(
+        stdout(&output).contains("font.size = 13"),
+        "{}",
+        stdout(&output)
+    );
+    assert!(stdout(&output).contains("theme = \"termx-dark\""));
+    let path = termx.run(&["config", "path"]);
+    assert_eq!(
+        std::path::PathBuf::from(stdout(&path).trim()),
+        termx
+            .home
+            .path()
+            .join(".config")
+            .join("termx")
+            .join("config.toml")
+    );
+}
+
+#[test]
+fn a_file_is_validated() {
+    let termx = termx();
+    std::fs::write(termx.home.path().join("good.toml"), "font.size = 14\n").unwrap();
+    std::fs::write(termx.home.path().join("bad.toml"), "font.size = 2\n").unwrap();
+
+    let good = termx.run(&["config", "validate", "good.toml"]);
+    let bad = termx.run(&["config", "validate", "bad.toml"]);
+    let missing = termx.run(&["config", "validate", "none.toml"]);
+
+    assert_eq!(good.status.code(), Some(0), "{}", stderr(&good));
+    assert!(stdout(&good).contains("is valid"));
+    assert_eq!(bad.status.code(), Some(4));
+    assert!(stdout(&bad).contains("line 1:"), "{}", stdout(&bad));
+    assert_eq!(missing.status.code(), Some(1));
+}
+
+#[test]
+fn themes_are_listed_previewed_kept_and_set() {
+    let termx = termx();
+
+    let list = termx.run(&["theme", "list"]);
+    assert!(
+        stdout(&list).contains("* termx-dark (dark)"),
+        "{}",
+        stdout(&list)
+    );
+
+    let preview = termx.run(&["theme", "preview", "termx-light", "--seconds", "60"]);
+    assert_eq!(preview.status.code(), Some(0), "{}", stderr(&preview));
+    assert!(stdout(&preview).contains("for 60 s"));
+    assert_eq!(termx.config.writes(), 0);
+    let keep = termx.run(&["theme", "keep"]);
+    assert_eq!(keep.status.code(), Some(0), "{}", stderr(&keep));
+    assert_eq!(termx.config.writes(), 1);
+
+    let revert = termx.run(&["theme", "revert"]);
+    assert_eq!(revert.status.code(), Some(1), "nothing to revert");
+
+    let missing = termx.run(&["theme", "set", "no-such-theme"]);
+    assert_eq!(missing.status.code(), Some(1));
+    let set = termx.run(&["theme", "set", "solarized-light"]);
+    assert!(
+        stdout(&set).contains("theme: \"termx-light\" -> \"solarized-light\""),
+        "{}",
+        stdout(&set)
+    );
+}
+
+#[test]
+fn keys_are_listed_and_reserved_keys_refused() {
+    let termx = termx();
+
+    let list = termx.run(&["keys", "list"]);
+    assert!(stdout(&list).contains("terminal.clear"));
+    assert!(stdout(&list).contains("Reserved: Ctrl+C"));
+
+    let reserved = termx.run(&["keys", "set", "terminal.clear", "Ctrl+C"]);
+    assert_eq!(reserved.status.code(), Some(4));
+    let set = termx.run(&["keys", "set", "terminal.clear", "Cmd+Shift+K"]);
+    assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
+    let reset = termx.run(&["keys", "reset", "terminal.clear"]);
+    assert!(
+        stdout(&reset).contains("-> \"Cmd+K\""),
+        "{}",
+        stdout(&reset)
+    );
+}
+
+#[test]
+fn sessions_are_listed_and_opened() {
+    let termx = termx();
+    std::fs::create_dir(termx.home.path().join("api")).unwrap();
+
+    let new = termx.run(&[
+        "session", "new", "--kind", "shell", "--cwd", "api", "--name", "api",
+    ]);
+    assert_eq!(new.status.code(), Some(0), "{}", stderr(&new));
+    assert!(stdout(&new).trim().starts_with("s-"));
+
+    let list = termx.run(&["session", "list"]);
+    let text = stdout(&list);
+    assert!(text.contains(&format!("* {}", termx.session.id)), "{text}");
+    assert!(text.contains("api"), "{text}");
+    let json: Value =
+        serde_json::from_str(&stdout(&termx.run(&["--json", "session", "list"]))).unwrap();
+    assert_eq!(json["sessions"].as_array().unwrap().len(), 2);
+
+    let background = termx.run(&["session", "new", "--kind", "background"]);
+    assert_eq!(
+        background.status.code(),
+        Some(4),
+        "a background session needs a command"
+    );
+}
+
+#[test]
+fn notifications_are_limited_with_their_own_exit_status() {
+    let termx = termx();
+
+    let statuses: Vec<Option<i32>> = (0..4)
+        .map(|n| {
+            termx
+                .run(&["notify", &format!("Done {n}"), "the build"])
+                .status
+                .code()
+        })
+        .collect();
+
+    assert_eq!(statuses, [Some(0), Some(0), Some(0), Some(5)]);
+}
+
+#[test]
+fn a_file_that_is_not_there_is_not_opened() {
+    let termx = termx();
+
+    let output = termx.run(&["open", "missing.rs:12"]);
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("missing.rs"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn outside_termx_it_explains_and_exits_3() {
+    let dir = tempfile::tempdir().unwrap();
+
+    for args in [
+        &["session", "list"][..],
+        &["notify", "x"],
+        &["open", "a.rs"],
+        &["theme", "preview", "x"],
+        // This build has no configuration file to work on without termx.
+        &["config", "get"],
+    ] {
+        let output = run(args, &[], dir.path(), "");
+        assert_eq!(output.status.code(), Some(3), "{args:?}");
+        assert!(
+            stderr(&output).contains("not running inside termx"),
+            "{args:?}: {}",
+            stderr(&output)
+        );
+        assert!(stdout(&output).is_empty());
+    }
+    let json: Value = serde_json::from_str(&stdout(&run(
+        &["--json", "session", "list"],
+        &[],
+        dir.path(),
+        "",
+    )))
+    .unwrap();
+    assert_eq!(json["error"]["kind"], "outsideTermx");
+}
+
+#[test]
+fn a_termx_that_is_gone_is_unreachable() {
+    let termx = termx();
+    let mut env = termx.env();
+    drop(termx.server);
+    env[1].1 = if cfg!(windows) {
+        r"\\.\pipe\termx-gone-for-a-test".to_owned()
+    } else {
+        termx
+            .home
+            .path()
+            .join("gone.sock")
+            .to_string_lossy()
+            .into_owned()
+    };
+
+    let output = run(&["session", "list"], &env, termx.home.path(), "");
+
+    assert_eq!(output.status.code(), Some(3));
+    assert!(
+        stderr(&output).contains("could not reach termx"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn every_command_has_help_and_wrong_arguments_exit_2() {
+    let dir = tempfile::tempdir().unwrap();
+    for args in [
+        &["--help"][..],
+        &["config", "--help"],
+        &["config", "set", "--help"],
+        &["theme", "--help"],
+        &["theme", "preview", "--help"],
+        &["keys", "--help"],
+        &["session", "new", "--help"],
+        &["open", "--help"],
+        &["notify", "--help"],
+    ] {
+        let output = run(args, &[], dir.path(), "");
+        assert_eq!(output.status.code(), Some(0), "{args:?}");
+        assert!(
+            stdout(&output).contains("Usage: termx"),
+            "{args:?}: {}",
+            stdout(&output)
+        );
+    }
+    assert_eq!(
+        run(&["config", "set", "x"], &[], dir.path(), "")
+            .status
+            .code(),
+        Some(2)
+    );
+    assert_eq!(run(&["fly"], &[], dir.path(), "").status.code(), Some(2));
+}
+
+/// A termx of version 1 answers a request of version 2 that it does not
+/// speak it.
+#[cfg(unix)]
+#[test]
+fn an_older_termx_is_said_to_be_older() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let dir = tempfile::Builder::new()
+        .prefix("termx-old-")
+        .tempdir_in("/tmp")
+        .unwrap();
+    let path = dir.path().join("old.sock");
+    let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+    let server = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        reader
+            .get_mut()
+            .write_all(b"{\"v\":1,\"ok\":false,\"error\":{\"kind\":\"unsupportedVersion\",\"message\":\"this termx speaks version 1 of the protocol\"}}\n")
+            .unwrap();
+        line
+    });
+    let env = vec![
+        (termx_protocol::ENV_SESSION_ID, "s-1".to_owned()),
+        (
+            termx_protocol::ENV_SOCKET,
+            path.to_string_lossy().into_owned(),
+        ),
+        (
+            termx_protocol::ENV_TICKET,
+            "0123456789abcdef0123456789abcdef".to_owned(),
+        ),
+    ];
+
+    let output = run(&["session", "list"], &env, dir.path(), "");
+
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("older than this command"),
+        "{}",
+        stderr(&output)
+    );
+    let sent: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
+    assert_eq!(sent["v"], 2);
+    assert_eq!(sent["caller"], "s-1");
+}
