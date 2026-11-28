@@ -9,9 +9,10 @@
 //! arguments.
 //!
 //! Opening with the default application runs a program when the file is
-//! one (an `.exe`, a script with the executable bit, a `.app` bundle, a
-//! `.desktop` file). Those are shown in the file manager instead
-//! ([`is_risky_to_open`]).
+//! one, and the list of the types that do (`.exe`, `.desktop`, `.webloc`,
+//! `.search-ms`, `.appinstaller`, `.jnlp`, disk images, ...) has no end. So
+//! only the types on a short list of documents are opened
+//! ([`is_safe_to_open`]); everything else is shown in the file manager.
 
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
@@ -174,95 +175,75 @@ pub fn start(
 }
 
 /// Whether opening `path` with the application of the system would run
-/// it: a program, a script, an installer, a shortcut, an application
-/// bundle. Such a path is shown in the file manager instead.
+/// it, or anything else: the opposite of [`is_safe_to_open`]. Such a path
+/// is shown in the file manager instead.
 #[must_use]
 pub fn is_risky_to_open(path: &Path, is_dir: bool) -> bool {
+    !is_safe_to_open(path, is_dir)
+}
+
+/// The types the application of the system may open: plain text and
+/// Markdown, data in text formats, PDF, and images other than SVG. Their
+/// default applications on the three systems (a text editor, Preview or a
+/// PDF reader, an image viewer) show them and run nothing. Left out on
+/// purpose: HTML, SVG and XML (opened by a browser, which runs scripts),
+/// office documents (macros), RTF (embedded objects), source code (`.js`
+/// is run by Windows Script Host, `.py` by Python), archives and disk
+/// images (mounted or unpacked), and every shortcut, installer and
+/// settings type.
+///
+/// A folder may be opened, in the file manager, unless its name has an
+/// extension: a `.app`, `.bundle` or `.pkg` folder is a program or an
+/// installer to the system. A file with the executable bit (Unix) is
+/// never opened, whatever its name.
+#[must_use]
+pub fn is_safe_to_open(path: &Path, is_dir: bool) -> bool {
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
         .map(str::to_ascii_lowercase);
-    let risky_extension = extension.as_deref().is_some_and(|ext| {
-        matches!(
-            ext,
-            "exe"
-                | "com"
-                | "bat"
-                | "cmd"
-                | "ps1"
-                | "psm1"
-                | "vbs"
-                | "vbe"
-                | "js"
-                | "jse"
-                | "wsf"
-                | "wsh"
-                | "hta"
-                | "msi"
-                | "msp"
-                | "msix"
-                | "appx"
-                | "scr"
-                | "cpl"
-                | "lnk"
-                | "url"
-                | "reg"
-                | "pif"
-                | "jar"
-                | "inf"
-                | "msc"
-                | "application"
-                | "appref-ms"
-                | "settingcontent-ms"
-                | "library-ms"
-                | "scf"
-                | "gadget"
-                | "app"
-                | "command"
-                | "tool"
-                | "terminal"
-                | "workflow"
-                | "action"
-                | "pkg"
-                | "mpkg"
-                | "scpt"
-                | "scptd"
-                | "applescript"
-                | "prefpane"
-                | "kext"
-                | "desktop"
-                | "appimage"
-                | "run"
-                | "sh"
-                | "bash"
-                | "zsh"
-                | "csh"
-                | "ksh"
-                | "fish"
-                | "py"
-                | "pyw"
-                | "rb"
-                | "pl"
-                | "deb"
-                | "rpm"
-                | "snap"
-                | "flatpak"
-        )
-    });
-    if risky_extension {
-        return true;
-    }
     if is_dir {
-        return false;
+        return extension.is_none();
     }
+    let Some(extension) = extension else {
+        return false;
+    };
+    let document = matches!(
+        extension.as_str(),
+        "txt"
+            | "text"
+            | "md"
+            | "markdown"
+            | "rst"
+            | "log"
+            | "csv"
+            | "tsv"
+            | "json"
+            | "yaml"
+            | "yml"
+            | "toml"
+            | "pdf"
+            | "png"
+            | "jpg"
+            | "jpeg"
+            | "gif"
+            | "webp"
+            | "bmp"
+            | "tif"
+            | "tiff"
+            | "heic"
+            | "avif"
+    );
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
+        document
+            && !std::fs::symlink_metadata(path)
+                .is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
     }
     #[cfg(not(unix))]
     {
-        false
+        document
     }
 }
 
@@ -332,6 +313,15 @@ mod tests {
         let notes = dir.path().join("notes.md");
         std::fs::write(&notes, b"# hi").unwrap();
         assert_eq!(opening(None, &notes, false, None, None), Opening::Default);
+        for name in ["a.txt", "a.PDF", "a.png", "a.json", "a.csv"] {
+            let path = dir.path().join(name);
+            std::fs::write(&path, b"").unwrap();
+            assert_eq!(
+                opening(None, &path, false, None, None),
+                Opening::Default,
+                "{name}"
+            );
+        }
         assert_eq!(
             opening(None, dir.path(), true, None, None),
             Opening::Default
