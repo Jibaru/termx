@@ -161,6 +161,15 @@ pub fn detect(folder: &Path) -> Detected {
     }
 }
 
+/// The working tree `folder` is in: the folder of the innermost
+/// repository, linked worktree or submodule above it, which is where the
+/// paths Git prints are relative to. `None` outside a repository and in a
+/// bare one. Reads the disk like [`detect`].
+#[must_use]
+pub fn work_tree_of(folder: &Path) -> Option<PathBuf> {
+    discover(&normalize(folder))?.work_tree
+}
+
 /// The path of an existing folder with its symbolic links resolved, so that
 /// two spellings of one folder give one project. A path that cannot be
 /// resolved (it does not exist, or may not be read) is only made absolute.

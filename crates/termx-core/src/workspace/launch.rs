@@ -424,6 +424,32 @@ impl Shell {
         self.family
     }
 
+    /// The `PATH` to look for the user's programs on (`git`, `code`), as
+    /// the user's terminals have it: on Unix, what this shell reports as a
+    /// login shell (`<shell> -l -c 'printenv PATH'`, asked once and
+    /// remembered, within [`PATH_CAPTURE_TIMEOUT`]), since a desktop
+    /// application is started with the bare `PATH` of the system. On
+    /// Windows, and when the shell does not answer, the `PATH` of termx.
+    ///
+    /// This can wait for the shell: do not call it on a thread that must
+    /// stay responsive.
+    #[must_use]
+    pub fn search_path(&self) -> Option<std::ffi::OsString> {
+        #[cfg(unix)]
+        {
+            let asked = match self.family {
+                ShellFamily::Posix | ShellFamily::Fish => path_of(&self.program, true),
+                ShellFamily::Other => path_of(&self.program, false),
+                ShellFamily::PowerShell => None,
+            };
+            asked.or_else(|| std::env::var_os("PATH"))
+        }
+        #[cfg(not(unix))]
+        {
+            std::env::var_os("PATH")
+        }
+    }
+
     /// The family the scripts are written for: that of the shell, except
     /// for one termx does not know, whose scripts `/bin/sh` runs.
     fn script_family(&self) -> ShellFamily {
@@ -448,7 +474,7 @@ impl Shell {
                 command.args(["-NoLogo", "-EncodedCommand", &encode_powershell(script)])
             }
             #[cfg(unix)]
-            ShellFamily::Other => match path_of(&self.program) {
+            ShellFamily::Other => match path_of(&self.program, false) {
                 Some(path) => PtyCommand::new(FALLBACK_SHELL)
                     .args(["-c", script])
                     .env("PATH", path),
@@ -688,30 +714,39 @@ impl Launcher {
     }
 }
 
-/// The `PATH` of `shell`, a shell termx does not know, as it reports it to
-/// `printenv` when it runs a command. Asked once per shell and remembered;
-/// `None` when the shell does not answer within [`PATH_CAPTURE_TIMEOUT`] or
-/// answers something that is not a `PATH`. Never logged.
+/// The `PATH` of `shell` as it reports it to `printenv` when it runs a
+/// command: as a login shell (`-l`) when `login`, which only the shells of
+/// the sh family and fish are asked, else as a plain `-c`. Asked once per
+/// shell and remembered; `None` when the shell does not answer within
+/// [`PATH_CAPTURE_TIMEOUT`] or answers something that is not a `PATH`.
+/// Never logged.
 ///
 /// The whole question is bounded in time, reading included: the shell runs
 /// in a process group of its own, and once it has exited, or the time is
 /// up, that group is killed, so a job its start-up files left holding the
 /// output cannot keep termx waiting.
 #[cfg(unix)]
-fn path_of(shell: &Path) -> Option<std::ffi::OsString> {
+fn path_of(shell: &Path, login: bool) -> Option<std::ffi::OsString> {
     use std::collections::HashMap;
     use std::os::unix::ffi::OsStringExt;
     use std::sync::Mutex;
 
-    static KNOWN: Mutex<Option<HashMap<PathBuf, Option<std::ffi::OsString>>>> = Mutex::new(None);
+    type Known = HashMap<(PathBuf, bool), Option<std::ffi::OsString>>;
+    static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+    let key = (shell.to_owned(), login);
     if let Some(known) = crate::pty::lock(&KNOWN)
         .as_ref()
-        .and_then(|known| known.get(shell))
+        .and_then(|known| known.get(&key))
     {
         return known.clone();
     }
 
-    let output = ask_for_path(shell, PATH_CAPTURE_TIMEOUT);
+    let args: &[&str] = if login {
+        &["-l", "-c", "printenv PATH"]
+    } else {
+        &["-c", "printenv PATH"]
+    };
+    let output = ask_for_path(shell, args, PATH_CAPTURE_TIMEOUT);
     if output.is_none() {
         crate::diagnostics::tracing::warn!(
             shell = %shell.display(),
@@ -732,15 +767,15 @@ fn path_of(shell: &Path) -> Option<std::ffi::OsString> {
 
     crate::pty::lock(&KNOWN)
         .get_or_insert_with(HashMap::new)
-        .insert(shell.to_owned(), asked.clone());
+        .insert(key, asked.clone());
     asked
 }
 
-/// Runs `<shell> -c 'printenv PATH'` and returns what it printed, or
+/// Runs `<shell> <args>` (`-c 'printenv PATH'`) and returns what it printed, or
 /// `None` if it did not exit within `timeout`. Never waits longer than
 /// `timeout`, plus a moment for the output once the shell has exited.
 #[cfg(unix)]
-fn ask_for_path(shell: &Path, timeout: Duration) -> Option<Vec<u8>> {
+fn ask_for_path(shell: &Path, args: &[&str], timeout: Duration) -> Option<Vec<u8>> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     use std::process::{Command, Stdio};
@@ -753,7 +788,7 @@ fn ask_for_path(shell: &Path, timeout: Duration) -> Option<Vec<u8>> {
     const MAX_OUTPUT: u64 = 64 * 1024;
 
     let mut child = Command::new(shell)
-        .args(["-c", "printenv PATH"])
+        .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
