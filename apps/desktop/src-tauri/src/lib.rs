@@ -44,6 +44,13 @@ macro_rules! command_handlers {
             crate::commands::claude::notification_permission,
             crate::commands::claude::request_notification_permission,
             crate::commands::claude::open_notification_settings,
+            crate::commands::config::config_get,
+            crate::commands::config::config_schema,
+            crate::commands::config::config_set,
+            crate::commands::config::config_import_prefs,
+            crate::commands::config::config_open_file,
+            crate::commands::config::config_reveal_themes,
+            crate::commands::config::config_list_themes,
             crate::commands::diagnostics::log_frontend_event,
             crate::commands::diagnostics::open_log_folder,
             crate::commands::diagnostics::export_diagnostics,
@@ -86,6 +93,7 @@ macro_rules! command_handlers {
 
 pub mod claude;
 pub mod commands;
+pub mod config;
 #[cfg(test)]
 mod contract;
 #[cfg(feature = "e2e")]
@@ -114,6 +122,9 @@ pub fn run() {
 
     raise_open_file_limit();
 
+    // Before the workspace, so that its first sessions start the way the
+    // configuration says (see `config::ConfigState::watch`).
+    let config_state = config::ConfigState::start();
     let workspace_state = workspace::WorkspaceState::start();
     let (preview_state, preview_events) = preview::PreviewState::start(workspace_state.workspace());
     let claude_state = claude::ClaudeState::start(
@@ -135,6 +146,7 @@ pub fn run() {
         .manage(preview_state)
         // The images of previews, behind their tokens: see `preview`.
         .register_asynchronous_uri_scheme_protocol(preview::PROTOCOL, preview::serve)
+        .manage(config_state)
         .invoke_handler(command_handlers!())
         .setup(move |app| {
             preview::attach(app.handle(), &preview_events);
@@ -145,6 +157,7 @@ pub fn run() {
             ) {
                 workspace::restore_window(&window, state.workspace());
             }
+            config::ConfigState::watch(app.handle());
             claude::ClaudeState::watch(app.handle());
             // The menu bar of a Mac application, without the Close Window
             // item that would bind Cmd+W to ending every session.
@@ -212,6 +225,9 @@ pub fn run() {
             // killing them is worth a record in the log.
             if let Some(terminal) = app.try_state::<terminal::TerminalState>() {
                 terminal.shutdown();
+            }
+            if let Some(config) = app.try_state::<config::ConfigState>() {
+                config.shutdown();
             }
             // No more reports from the hooks.
             if let Some(claude) = app.try_state::<claude::ClaudeState>() {
