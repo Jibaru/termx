@@ -3,6 +3,8 @@ import { AttentionMonitor } from "../attention/monitor";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
 import { NotificationPrefs } from "../attention/notificationPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
+import { type ConfigBackend, NO_CONFIG } from "../config/backend";
+import { ConfigStore } from "../config/configStore";
 import { ClaudeIntegrationStore } from "../claude/integration";
 import { reportError } from "../lib/errorReporting";
 import { type FocusSource, windowFocusSource } from "../lib/windowFocus";
@@ -63,7 +65,9 @@ export type DialogState =
   /** What the Claude Code integration does and changes, to install it. */
   | { kind: "claudeSetup" }
   /** Asks before removing the Claude Code integration. */
-  | { kind: "claudeRemove" };
+  | { kind: "claudeRemove" }
+  /** The settings: `config.toml`, as a form. */
+  | { kind: "settings" };
 
 /** Something said once: `id` tells two equal texts apart. */
 export interface Message {
@@ -104,6 +108,8 @@ export interface WorkbenchOptions {
   claude?: ClaudeBackend;
   /** Whether the user can be looking at the window; the window's own when omitted. */
   focus?: FocusSource;
+  /** The commands of the configuration; none when omitted (the defaults stay). */
+  config?: ConfigBackend;
 }
 
 export class Workbench {
@@ -114,8 +120,10 @@ export class Workbench {
   private bootstrapped: Promise<void> | null = null;
   /** The Claude Code integration: whether agents report, and its setup. */
   readonly claude: ClaudeIntegrationStore;
+  /** `config.toml`, as the Rust side read it. */
+  readonly config: ConfigStore;
   /** When to send OS notifications. */
-  readonly notificationPrefs = new NotificationPrefs();
+  readonly notificationPrefs: NotificationPrefs;
   /** Whether the system shows them. */
   readonly notificationPermission: NotificationPermissionStore;
   /** Notifications, the badge and announcements about sessions that wait. */
@@ -129,6 +137,8 @@ export class Workbench {
     options: WorkbenchOptions = {},
   ) {
     this.claude = new ClaudeIntegrationStore(options.claude ?? NO_CLAUDE);
+    this.config = new ConfigStore(options.config ?? NO_CONFIG);
+    this.notificationPrefs = new NotificationPrefs(this.config);
     this.focus = options.focus ?? windowFocusSource();
     this.notificationPermission = new NotificationPermissionStore(this.claude.backend);
     this.attention = new AttentionMonitor({
@@ -162,6 +172,28 @@ export class Workbench {
 
   openNewSessionDialog = (): void => {
     this.setUi({ dialog: { kind: "newSession" } });
+  };
+
+  openSettings = (): void => {
+    this.setUi({ dialog: { kind: "settings" } });
+  };
+
+  /** Keeps the width the sidebar was dragged to, in `config.toml`. */
+  saveSidebarWidth = (width: number): void => {
+    if (!this.config.getView()?.available) return;
+    void this.run("sidebar-width", () =>
+      this.config.set([{ op: "set", key: "sidebar.width", value: Math.round(width) }]),
+    );
+  };
+
+  /** Opens `config.toml` in the text editor of the system. */
+  openConfigFile = (): void => {
+    void this.run("open-config", () => this.config.backend.openConfigFile());
+  };
+
+  /** Shows the folder of the themes in the file manager. */
+  revealThemesFolder = (): void => {
+    void this.run("reveal-themes", () => this.config.backend.revealThemesFolder());
   };
 
   closeDialog = (): void => {
@@ -266,6 +298,7 @@ export class Workbench {
   }
 
   private async bootstrapOnce(): Promise<void> {
+    void this.config.start();
     this.attention.start();
     this.notificationPermission.start(this.focus);
     this.claude.start(this.focus);

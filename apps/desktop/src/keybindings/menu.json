@@ -1,5 +1,11 @@
 [
   {
+    "command": "openSettings",
+    "label": "Settings…",
+    "menu": "App",
+    "section": 1
+  },
+  {
     "command": "newSession",
     "label": "New Session…",
     "menu": "File",

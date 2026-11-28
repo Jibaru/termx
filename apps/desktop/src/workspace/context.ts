@@ -5,7 +5,7 @@ import type { NotificationSettings } from "../attention/notificationPrefs";
 import type { IntegrationSnapshot } from "../claude/integration";
 import type { Binding, CommandId } from "../keybindings/keybindings";
 import { shortcutOf } from "../keybindings/keybindings";
-import type { WorkspaceSnapshot } from "../lib/ipc";
+import type { ConfigView, WorkspaceSnapshot } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import type { UiState, Workbench } from "./workbench";
 import type { WorkspaceState } from "./workspaceStore";
@@ -68,6 +68,12 @@ export function useNotificationSettings(): NotificationSettings {
 export function useNotificationPermission(): PermissionSnapshot {
   const { notificationPermission } = useWorkbench();
   return useSyncExternalStore(notificationPermission.subscribe, notificationPermission.getSnapshot);
+}
+
+/** `config.toml` as the Rust side read it, once it has arrived. */
+export function useConfigView(): ConfigView | null {
+  const { config } = useWorkbench();
+  return useSyncExternalStore(config.subscribe, config.getView);
 }
 
 /** The shortcut of a command as the user types it, or `null`. */

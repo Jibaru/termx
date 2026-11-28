@@ -49,7 +49,8 @@ export type CommandId =
   | "focusSidebar"
   | "renameSession"
   | "jumpToWaitingSession"
-  | "nextWaitingSession";
+  | "nextWaitingSession"
+  | "openSettings";
 
 /** Where a binding applies. */
 export type BindingScope = "global" | "outside-terminal";
@@ -101,6 +102,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   renameSession: "Rename session",
   jumpToWaitingSession: "Go to the session waiting longest",
   nextWaitingSession: "Next session that needs you",
+  openSettings: "Settings",
 };
 
 const JUMPS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -150,6 +152,9 @@ export function defaultBindings(platform: Platform): Binding[] {
     // `nextWaitingSession` has no key of its own: it is in the menu, and a
     // key can be given to it in the configuration.
     { command: "renameSession", chord: { code: "F2" }, scope: "outside-terminal" },
+    // Cmd+, as in every Mac application; Ctrl+, elsewhere, which no
+    // terminal program reads.
+    global("openSettings", mac ? { code: "Comma", meta: true } : { code: "Comma", ctrl: true }),
   ];
 }
 
@@ -219,6 +224,7 @@ export function matchBinding(
 const KEY_NAMES: Record<string, string> = {
   BracketRight: "]",
   BracketLeft: "[",
+  Comma: ",",
   ArrowLeft: "←",
   ArrowRight: "→",
   ArrowUp: "↑",
@@ -329,7 +335,7 @@ export function chordToAccelerator(chord: KeyChord): string {
 export interface MenuEntry {
   command: CommandId;
   label: string;
-  menu: "File" | "View";
+  menu: "App" | "File" | "View";
   section: number;
 }
 

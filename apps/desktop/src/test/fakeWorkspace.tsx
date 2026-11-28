@@ -11,6 +11,7 @@ import type { AutoStart, TerminalController, TerminalStatus } from "../terminal/
 import { Workbench } from "../workspace/workbench";
 import { type WorkspaceBackend, WorkspaceStore } from "../workspace/workspaceStore";
 import { fakeClaude } from "./fakeClaude";
+import { defaultView, fakeConfig } from "./fakeConfig";
 import { recordIPC } from "./ipcRecorder";
 import { settle } from "./terminalHarness";
 
@@ -122,6 +123,7 @@ export interface FakeController {
   dispose: ReturnType<typeof vi.fn>;
   startDetached: ReturnType<typeof vi.fn>;
   reattach: ReturnType<typeof vi.fn>;
+  setConfig: ReturnType<typeof vi.fn>;
   getStatus: () => TerminalStatus;
 }
 
@@ -144,6 +146,7 @@ export function fakeTerminals() {
       reattach: vi.fn(() => {
         controller.status = { kind: "running", terminal: 99 };
       }),
+      setConfig: vi.fn(),
       getStatus: () => controller.status,
     };
     controllers.push(controller);
@@ -165,15 +168,19 @@ export async function renderApp(
     claude?: ReturnType<typeof fakeClaude>;
     /** Whether the user can be looking at the window; yes when omitted. */
     focus?: FocusSource;
+    /** `config.toml`; the defaults, without a file, when omitted. */
+    config?: ReturnType<typeof fakeConfig>;
   } = {},
 ) {
   const ipc = recordIPC((command) => (command === "core_version" ? "0.0.0" : undefined));
   const fake = fakeWorkspace(workspace, options.responders);
   const terminals = fakeTerminals();
   const claude = options.claude ?? fakeClaude();
+  const config = options.config ?? fakeConfig(defaultView(options.platform ?? "linux"));
   const workbench = new Workbench(new WorkspaceStore(fake.backend), terminals.store, {
     claude: claude.backend,
     focus: options.focus ?? manualFocusSource(),
+    config: config.backend,
   });
   const view = render(
     <App
@@ -195,7 +202,13 @@ export async function renderApp(
   const update = (...sessions: Session[]) => {
     push({ sessions });
   };
-  return { ...fake, ...terminals, ipc, workbench, view, push, update, claude };
+  /** The file changed on disk. */
+  const editConfig = (change: Parameters<typeof config.edit>[0]) => {
+    act(() => {
+      config.edit(change);
+    });
+  };
+  return { ...fake, ...terminals, ipc, workbench, view, push, update, claude, config, editConfig };
 }
 
 /** Lets the calls in flight finish, inside `act`. */

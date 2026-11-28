@@ -8,6 +8,8 @@ interface ModalProps {
   children: ReactNode;
   /** Describes the dialog, for screen readers. */
   describedBy?: string;
+  /** A large dialog, such as the settings. */
+  wide?: boolean;
 }
 
 const FOCUSABLE =
@@ -24,6 +26,7 @@ export function Modal({
   onClose,
   children,
   describedBy,
+  wide = false,
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null);
 
@@ -73,7 +76,7 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         aria-describedby={describedBy}
-        className="modal"
+        className={wide ? "modal modal-wide" : "modal"}
         data-testid={testId}
         onKeyDown={onKeyDown}
       >

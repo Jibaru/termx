@@ -1449,3 +1449,63 @@ describe("a session that could not do its job", () => {
     expect(fake.creates[1]?.options).toEqual({ mode: "resume", cols: 80, rows: 24 });
   });
 });
+
+describe("a change of the configuration", () => {
+  it("reaches a terminal that runs, without making it again", async () => {
+    const { controller, terminal } = await attached();
+    const created = FakeTerminal.instances.length;
+    FakeFitAddon.proposed = { cols: 70, rows: 20 };
+
+    controller.setConfig({
+      ...DEFAULT_TERMINAL_CONFIG,
+      fontSize: 18,
+      lineHeight: 1.2,
+      cursorStyle: "bar",
+      cursorBlink: true,
+      scrollback: 500,
+      theme: { ...DEFAULT_TERMINAL_CONFIG.theme, background: "#ffffff" },
+    });
+
+    expect(FakeTerminal.instances).toHaveLength(created);
+    expect(terminal.disposed).toBe(false);
+    expect(terminal.options).toMatchObject({
+      fontSize: 18,
+      lineHeight: 1.2,
+      cursorStyle: "bar",
+      cursorBlink: true,
+      scrollback: 500,
+    });
+    expect((terminal.options.theme as { background: string }).background).toBe("#ffffff");
+    // A new font is a new size of the grid: fitted again.
+    expect(terminal.resizes.at(-1)).toEqual({ cols: 70, rows: 20 });
+    expect(controller.getConfig().fontSize).toBe(18);
+  });
+
+  it("switches the renderer as it runs", async () => {
+    const { controller } = await attached();
+    expect(controller.renderer).toBe("webgl");
+    controller.setConfig({ ...DEFAULT_TERMINAL_CONFIG, renderer: "dom" });
+    expect(controller.renderer).toBe("dom");
+    expect(FakeWebglAddon.instances[0]?.disposed).toBe(true);
+    controller.setConfig({ ...DEFAULT_TERMINAL_CONFIG, renderer: "webgl" });
+    expect(controller.renderer).toBe("webgl");
+  });
+
+  it("copies a selection at once with copy on select, and only then", async () => {
+    const { controller, terminal, clipboard } = await attached();
+    terminal.select("first");
+    expect(clipboard.writes).toEqual([]);
+    controller.setConfig({ ...DEFAULT_TERMINAL_CONFIG, copyOnSelect: true });
+    terminal.select("second");
+    terminal.select("");
+    expect(clipboard.writes).toEqual(["second"]);
+  });
+
+  it("stops programs from copying when OSC 52 is turned off", async () => {
+    const { controller, terminal, clipboard } = await attached();
+    controller.setConfig({ ...DEFAULT_TERMINAL_CONFIG, allowOsc52Write: false });
+    await terminal.oscHandlers.get(52)?.(`c;${btoa("secret")}`);
+    await settle();
+    expect(clipboard.writes).toEqual([]);
+  });
+});

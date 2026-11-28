@@ -1130,6 +1130,186 @@ export function onMenuCommand(handler: (command: string) => void): Promise<() =>
   });
 }
 
+// --- Configuration ----------------------------------------------------------
+
+/**
+ * The options of `config.toml`, with the keys of the file: `font.size` is
+ * `config.font.size`. Mirrors `termx_core::config::schema::Config`; the
+ * settings screen draws itself from its JSON Schema (`getConfigSchema`).
+ */
+export interface Config {
+  version: number;
+  /** `"system"`, or the name of a theme. */
+  theme: string;
+  font: { family: string; size: number; line_height: number };
+  terminal: {
+    scrollback: number;
+    renderer: "auto" | "webgl" | "dom";
+    option_as_meta: "left" | "both" | "none";
+    cursor_style: "block" | "underline" | "bar";
+    cursor_blink: boolean;
+    copy_on_select: boolean;
+    osc52_write: boolean;
+  };
+  shell: { program: string; args: string[] };
+  editor: { command: string[] };
+  notifications: { enabled: boolean; on_done: boolean };
+  sidebar: { width: number; visible: boolean };
+  /** Only what the file sets: action → chord, `"none"`, or a chord per platform. */
+  keybindings: Record<string, string | { macos?: string; windows?: string; linux?: string }>;
+  log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
+  sessions: { kill_grace_ms: number };
+}
+
+export type ThemeAppearance = "dark" | "light";
+
+/** A theme with every colour set. `ui` is a `Palette` (`theme/palette.ts`). */
+export interface ResolvedTheme {
+  id: string;
+  name: string;
+  appearance: ThemeAppearance;
+  builtin: boolean;
+  ui: Record<string, string>;
+  /** The colours of the terminal, by role, in camelCase (`brightBlack`). */
+  terminal: Record<string, string>;
+}
+
+export interface ConfigThemes {
+  /** Follow the appearance of the system: `dark` while dark, `light` while light. */
+  followSystem: boolean;
+  dark: ResolvedTheme;
+  light: ResolvedTheme;
+}
+
+/** A key chord, as `keybindings/keybindings.ts` matches it. */
+export interface ConfigKeyChord {
+  code: string;
+  meta?: boolean;
+  ctrl?: boolean;
+  shift?: boolean;
+  alt?: boolean;
+}
+
+export interface EffectiveConfig {
+  config: Config;
+  themes: ConfigThemes;
+  /** The chord of every command on this platform, `null` for none. */
+  keybindings: Record<string, ConfigKeyChord | null>;
+}
+
+export type DiagnosticSeverity = "error" | "warning";
+export const DIAGNOSTIC_SEVERITIES = ["error", "warning"] as const;
+
+export type DiagnosticKind =
+  "io" | "syntax" | "invalid" | "unknownKey" | "keybinding" | "theme" | "contrast" | "version";
+export const DIAGNOSTIC_KINDS = [
+  "io",
+  "syntax",
+  "invalid",
+  "unknownKey",
+  "keybinding",
+  "theme",
+  "contrast",
+  "version",
+] as const;
+
+/** A problem of the configuration file or of a theme file. */
+export interface ConfigDiagnostic {
+  severity: DiagnosticSeverity;
+  kind: DiagnosticKind;
+  /** `config.toml`, `themes/<name>.toml`. */
+  file: string;
+  /** The dotted key: `font.size`. */
+  key: string | null;
+  line: number | null;
+  column: number | null;
+  /** What is wrong and what was expected. */
+  message: string;
+}
+
+/** The configuration as the window gets it. */
+export interface ConfigView {
+  /** What is in effect: the last good read of the files. */
+  effective: EffectiveConfig;
+  /** The errors of the latest read, which was not used then. */
+  errors: ConfigDiagnostic[];
+  warnings: ConfigDiagnostic[];
+  /** The keys the file sets, dotted. */
+  setKeys: string[];
+  fileExists: boolean;
+  /** Counts the changes. */
+  generation: number;
+  /** The file, to show (`~/.config/termx/config.toml`). */
+  path: string;
+  /** Whether there is a configuration folder at all. */
+  available: boolean;
+}
+
+/** A change of one key of the file. */
+export type ConfigChangeOp =
+  { op: "set"; key: string; value: unknown } | { op: "unset"; key: string };
+
+/** The answer to `setConfig`. */
+export interface ConfigChange {
+  /** Whether it was written. */
+  applied: boolean;
+  /** Why not: what the file would be wrong with. */
+  problems: ConfigDiagnostic[];
+  config: ConfigView;
+}
+
+export interface ThemeListing {
+  id: string;
+  theme: ResolvedTheme | null;
+  error: string | null;
+}
+
+/** What the window kept in its storage before `config.toml` held it. */
+export interface ImportedPrefs {
+  sidebarWidth?: number | null;
+  sidebarVisible?: boolean | null;
+  notifyWhenWaiting?: boolean | null;
+  notifyWhenDone?: boolean | null;
+}
+
+export function getConfig(): Promise<ConfigView> {
+  return call<ConfigView>("config_get");
+}
+
+/** The JSON Schema of `config.toml` (`docs/config.schema.json`). */
+export function getConfigSchema(): Promise<Record<string, unknown>> {
+  return call<Record<string, unknown>>("config_schema");
+}
+
+/** Changes keys of `config.toml`, and nothing else in it. */
+export function setConfig(changes: ConfigChangeOp[]): Promise<ConfigChange> {
+  return call<ConfigChange>("config_set", { changes });
+}
+
+export function importConfigPrefs(prefs: ImportedPrefs): Promise<ConfigView> {
+  return call<ConfigView>("config_import_prefs", { prefs });
+}
+
+/** Opens `config.toml` in the text editor, writing the documented default first. */
+export function openConfigFile(): Promise<void> {
+  return call("config_open_file");
+}
+
+export function revealThemesFolder(): Promise<void> {
+  return call("config_reveal_themes");
+}
+
+export function listThemes(): Promise<ThemeListing[]> {
+  return call<ThemeListing[]>("config_list_themes");
+}
+
+/** Calls `handler` with the configuration after each change of its files. */
+export function onConfigChanged(handler: (config: ConfigView) => void): Promise<() => void> {
+  return listen<ConfigView>("config-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
 /**
  * Opens a link in the system browser. Only `http` and `https` links are
  * opened: the Rust side refuses everything else.
