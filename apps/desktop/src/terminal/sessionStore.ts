@@ -1,3 +1,4 @@
+import type { LinkHost } from "../links/fileLinkProvider";
 import type { LayoutNode, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { DEFAULT_TERMINAL_CONFIG, type TerminalConfig } from "./config";
 import { TerminalController, type AutoStart } from "./TerminalController";
@@ -31,10 +32,11 @@ export type ControllerFactory = (
   autoStart: AutoStart,
   size: { cols: number; rows: number } | undefined,
   config: TerminalConfig,
+  links: LinkHost | undefined,
 ) => TerminalController;
 
-const DEFAULT_FACTORY: ControllerFactory = (sessionId, autoStart, size, config) =>
-  new TerminalController({ sessionId, autoStart, size, config });
+const DEFAULT_FACTORY: ControllerFactory = (sessionId, autoStart, size, config, links) =>
+  new TerminalController({ sessionId, autoStart, size, config, ...(links ? { links } : {}) });
 
 /** The session shown by the pane `pane` of a layout, if it shows one. */
 function sessionOfPane(node: LayoutNode, pane: number): SessionId | null {
@@ -88,8 +90,15 @@ export class SessionStore {
   private readonly listeners = new Set<() => void>();
   /** What every terminal looks like: from `config.toml`. */
   private config: TerminalConfig = DEFAULT_TERMINAL_CONFIG;
+  /** Where the file paths of the terminals open; given to those made from now on. */
+  private links: LinkHost | undefined;
 
   constructor(private readonly createController: ControllerFactory = DEFAULT_FACTORY) {}
+
+  /** Sets where file paths open. The window does it once, before any terminal exists. */
+  setLinkHost(links: LinkHost): void {
+    this.links = links;
+  }
 
   subscribe = (listener: () => void): (() => void) => {
     this.listeners.add(listener);
@@ -114,6 +123,7 @@ export class SessionStore {
       autoStartFor(session),
       this.sizeHint(),
       this.config,
+      this.links,
     );
     this.controllers.set(session.id, controller);
     this.update({ ...this.snapshot, keys: [...this.snapshot.keys, session.id] });

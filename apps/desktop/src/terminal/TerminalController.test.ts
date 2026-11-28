@@ -1,6 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LinkHost } from "../links/fileLinkProvider";
+import { PathResolver } from "../links/pathResolver";
+import type { ResolvedPath } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
+import { fakePreview, resolved } from "../test/fakePreview";
 import { recordIPC } from "../test/ipcRecorder";
 import {
   ACK_BATCH,
@@ -55,18 +59,20 @@ vi.mock("@xterm/addon-web-links", async () => {
 
 interface Setup {
   platform?: Platform;
+  links?: LinkHost;
   config?: Partial<TerminalConfig>;
   /** Leave the session starting instead of answering the create call. */
   leaveStarting?: boolean;
 }
 
 /** A controller attached to a pane, with its session running. */
-async function attached({ platform = "macos", config, leaveStarting = false }: Setup = {}) {
+async function attached({ platform = "macos", config, leaveStarting = false, links }: Setup = {}) {
   const fake = fakeBackend();
   const controller = new TerminalController({
     sessionId: SESSION,
     backend: fake.backend,
     platform,
+    ...(links ? { links } : {}),
     config: { ...DEFAULT_TERMINAL_CONFIG, ...config },
   });
   const container = pane();
@@ -1036,6 +1042,65 @@ describe("links", () => {
     handler.activate(click({ ctrlKey: true }), "not a url");
 
     expect(opened).toEqual(["https://example.com/docs"]);
+  });
+
+  /** Where file links open, with `files` existing. */
+  function linkHost(files: string[]) {
+    const preview = fakePreview({
+      files: Object.fromEntries(files.map((path) => [path, resolved(path.replace(/^\//, ""))])),
+    });
+    const paths: { target: ResolvedPath; action: string }[] = [];
+    const host: LinkHost = {
+      resolver: new PathResolver(preview.backend.resolvePaths, { batchDelayMs: 0 }),
+      openPath: (_session, target, action) => {
+        paths.push({ target, action });
+      },
+    };
+    return { host, paths, preview };
+  }
+
+  it("look for file paths only when there is somewhere to open them", async () => {
+    const without = await attached();
+    expect(without.terminal.linkProviders).toHaveLength(0);
+    expect(without.controller.fileLinks).toBeNull();
+
+    const { host } = linkHost([]);
+    const withLinks = await attached({ links: host });
+    expect(withLinks.terminal.linkProviders).toEqual([withLinks.controller.fileLinks]);
+  });
+
+  it("open file:// hyperlinks of programs (OSC 8) in the preview, or in the editor with Shift", async () => {
+    const { host, paths } = linkHost(["/repo/notes.md"]);
+    const { terminal } = await attached({ platform: "macos", links: host });
+    const handler = terminal.options.linkHandler as {
+      activate: (event: MouseEvent, uri: string) => void;
+      allowNonHttpProtocols: boolean;
+    };
+    expect(handler.allowNonHttpProtocols).toBe(true);
+
+    handler.activate(click({ metaKey: true }), "file:///repo/notes.md#L4");
+    handler.activate(click({ metaKey: true, shiftKey: true }), "file:///repo/notes.md");
+    handler.activate(click(), "file:///repo/notes.md");
+    handler.activate(click({ metaKey: true }), "file:///repo/missing.md");
+    await settle();
+    await new Promise((resolve) => setTimeout(resolve, 5));
+
+    expect(paths).toEqual([
+      { target: { ...resolved("repo/notes.md"), line: 4 }, action: "preview" },
+      { target: resolved("repo/notes.md"), action: "external" },
+    ]);
+  });
+
+  it("say what a click on a link does", async () => {
+    const { host } = linkHost([]);
+    const { terminal } = await attached({ platform: "linux", links: host });
+
+    terminal.addon(FakeWebLinksAddon)?.options.hover?.(click(), "https://example.com");
+    expect(terminal.element?.querySelector('[role="tooltip"]')?.textContent).toBe(
+      "Open in the browser (Ctrl+click)",
+    );
+    terminal.addon(FakeWebLinksAddon)?.options.leave?.(click(), "https://example.com");
+    expect(terminal.element?.querySelector('[role="tooltip"]')).toBeNull();
   });
 });
 
