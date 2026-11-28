@@ -365,6 +365,20 @@ describe("notifications from the window", () => {
     expect(view.callsOf("showSession")).toEqual([[1, "s-2"]]);
   });
 
+  it("are sent even when the window last heard they were off: the Rust side decides", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fake = fakeClaude(INSTALLED, {}, { permission: "denied" });
+    const view = await renderApp(workspace([claude("s-1"), claude("s-2")]), { claude: fake });
+    expect(screen.getByTestId("notify-denied")).toBeInTheDocument();
+
+    view.update(claude("s-2", { agent: agent("waitingForPermission") }));
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    });
+
+    expect(fake.callsOf("notify")).toHaveLength(1);
+  });
+
   it("follow the toggle of the sidebar footer", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fake = fakeClaude();

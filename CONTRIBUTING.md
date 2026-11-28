@@ -38,7 +38,7 @@ open target/debug/bundle/macos/termx.app
 That bundle has the identifier of termx (`io.github.jibaru.termx`), so
 macOS asks once whether termx may send notifications, lists it in System
 Settings › Notifications, and shows them as termx. **Send test notification**,
-next to the notification settings at the bottom of the sidebar, shows one
+next to the notification settings at the bottom of the sidebar, asks for one
 at once. The bundle uses the same state directory as `pnpm dev`
 (`TERMX_STATE_DIR` changes it), so quit any other termx first. After the
 first answer, change it in System Settings › Notifications › termx.

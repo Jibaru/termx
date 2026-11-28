@@ -465,7 +465,11 @@ describe("notifications in the sidebar footer", () => {
 
     expect(fake.callsOf("requestNotificationPermission")).toHaveLength(1);
     expect(fake.callsOf("notify")).toEqual([[TEST_NOTIFICATION]]);
-    expect(screen.getByTestId("notify-test-status")).toHaveTextContent("Test notification sent.");
+    expect(screen.getByTestId("notify-test-status")).toHaveTextContent(
+      "Test notification requested — if nothing appears, check System Settings.",
+    );
+    // Not again at once.
+    expect(screen.getByTestId("notify-test")).toBeDisabled();
   });
 
   it("sends no test notification while they are off, and points to the settings", async () => {

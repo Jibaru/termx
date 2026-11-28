@@ -10,15 +10,19 @@
 //! and on launchers that support it on Linux. Windows has no such badge:
 //! there it does nothing.
 //!
-//! Before each notification termx checks that the system shows it
-//! ([`permission`]): one it would drop is logged as a warning instead, so
-//! that a missing notification can be told from one never sent.
+//! Before each notification termx checks, at that moment, that the system
+//! shows it ([`permission`]): this is the only place that decides, so a
+//! change in the system settings counts at once. The first notification
+//! of a run held back that way is logged as a warning, the next ones at
+//! debug level, so that a missing notification can be told from one never
+//! sent.
 //!
 //! Nothing here logs the title or the body of a notification: they can
 //! name a project or quote a session.
 
 pub mod permission;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, Once};
 use std::time::{Duration, Instant};
 
@@ -95,6 +99,35 @@ impl Watched {
     }
 }
 
+/// Logs the notifications held back because the system would not show
+/// them: the first one of a run as a warning, the others at debug level.
+struct HeldBack {
+    warned: AtomicBool,
+}
+
+impl HeldBack {
+    const fn new() -> Self {
+        Self {
+            warned: AtomicBool::new(false),
+        }
+    }
+
+    fn note(&self, permission: NotificationPermission) {
+        let first = !self.warned.swap(true, Ordering::AcqRel);
+        let reason = match permission {
+            NotificationPermission::Denied => "turned off in the system settings",
+            _ => "the user did not answer whether termx may show them",
+        };
+        if first {
+            warn!(reason, "a notification was not shown");
+        } else {
+            debug!(reason, "a notification was not shown");
+        }
+    }
+}
+
+static HELD_BACK: HeldBack = HeldBack::new();
+
 /// The payload of [`CLICKED_EVENT`].
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -142,7 +175,7 @@ fn deliver<R: Runtime>(
     session_id: &str,
     watch: bool,
 ) {
-    if !allowed(permission::request()) {
+    if !allowed(permission::request(), &HELD_BACK) {
         return;
     }
     let mut notification = notify_rust::Notification::new();
@@ -184,15 +217,11 @@ fn deliver<R: Runtime>(
 
 /// Whether a notification is worth showing with `permission`. Logs why
 /// one is not, or may not be, shown.
-fn allowed(permission: NotificationPermission) -> bool {
+fn allowed(permission: NotificationPermission, held_back: &HeldBack) -> bool {
     match permission {
         NotificationPermission::Granted => true,
-        NotificationPermission::Denied => {
-            warn!("notifications are turned off for termx in the system settings: not shown");
-            false
-        }
-        NotificationPermission::Prompt => {
-            warn!("the user did not answer whether termx may show notifications: not shown");
+        NotificationPermission::Denied | NotificationPermission::Prompt => {
+            held_back.note(permission);
             false
         }
         NotificationPermission::Unbundled => {
@@ -252,7 +281,10 @@ fn shorten(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use termx_core::diagnostics::tracing;
+
     use super::*;
+    use crate::test_support::TestLog;
 
     #[test]
     fn texts_are_cleaned_and_cut() {
@@ -262,11 +294,34 @@ mod tests {
 
     #[test]
     fn only_a_notification_the_system_would_drop_is_held_back() {
-        assert!(allowed(NotificationPermission::Granted));
+        let held_back = HeldBack::new();
+        assert!(allowed(NotificationPermission::Granted, &held_back));
         // Shown on behalf of Terminal, maybe: still worth trying.
-        assert!(allowed(NotificationPermission::Unbundled));
-        assert!(!allowed(NotificationPermission::Denied));
-        assert!(!allowed(NotificationPermission::Prompt));
+        assert!(allowed(NotificationPermission::Unbundled, &held_back));
+        assert!(!allowed(NotificationPermission::Denied, &held_back));
+        assert!(!allowed(NotificationPermission::Prompt, &held_back));
+    }
+
+    #[test]
+    fn the_first_notification_held_back_is_a_warning_and_the_next_ones_are_not() {
+        let log = TestLog::new();
+        let held_back = HeldBack::new();
+        tracing::dispatcher::with_default(&log.dispatch, || {
+            for _ in 0..3 {
+                assert!(!allowed(NotificationPermission::Denied, &held_back));
+            }
+        });
+        let warnings: Vec<_> = log
+            .finish()
+            .into_iter()
+            .filter(|record| record["msg"] == "a notification was not shown")
+            .collect();
+        assert_eq!(warnings.len(), 1, "{warnings:?}");
+        assert_eq!(warnings[0]["level"], "WARN");
+        assert_eq!(
+            warnings[0]["fields"]["reason"],
+            "turned off in the system settings"
+        );
     }
 
     #[test]

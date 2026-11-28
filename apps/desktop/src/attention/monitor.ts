@@ -36,9 +36,9 @@ import type { NotificationPrefs } from "./notificationPrefs";
  * and the badge of the app always holds the number of sessions that wait.
  *
  * Nothing is sent before the plugin reports (`reporting`), and the waits
- * found at start-up are the baseline: a reload notifies nothing. Before
- * a notification is sent, `permission` asks the user the first time, and
- * holds it back when they turned notifications off.
+ * found at start-up are the baseline: a reload notifies nothing. Whether
+ * the system shows a notification is decided on the Rust side when it is
+ * sent, never here: a stale answer must not silence it.
  */
 
 /** How long a wait must last before it is signalled; also the window of a burst. */
@@ -69,8 +69,6 @@ export interface MonitorDeps {
   focus: FocusSource;
   /** Says something to screen readers, politely. */
   announce: (text: string) => void;
-  /** Whether to send an OS notification; always when omitted. */
-  permission?: { ensure(): Promise<boolean> };
   now?: () => number;
 }
 
@@ -220,18 +218,12 @@ export class AttentionMonitor {
           signal.settledNotification = true;
           this.notifiedAt.set(signal.id, now);
         }
-        void this.send(notification);
+        this.deps.claude.backend.notify(notification).catch(ignoreFailure);
       }
     }
 
     this.schedule(next);
   };
-
-  private async send(notification: AttentionNotification): Promise<void> {
-    const permission = this.deps.permission;
-    if (permission && !(await permission.ensure())) return;
-    await this.deps.claude.backend.notify(notification).catch(ignoreFailure);
-  }
 
   /**
    * The signals of `candidates` that are due now: the burst of the oldest
