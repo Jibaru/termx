@@ -18,15 +18,33 @@
 //!
 //! Found on the `PATH` of the user's login shell, never through a shell,
 //! with the arguments as data, nothing on its input, a timeout, and a cap
-//! on what is read of its output (see [`program::run`]). With
-//! `GIT_OPTIONAL_LOCKS=0`, so that it never takes the lock of the index
-//! from a `git` the user runs at the same time; without a pager, colours,
-//! external diff programs or text conversion filters; with literal path
-//! specifications, so that a name with `*` in it is only that name; and
-//! with `core.fsmonitor` off, which keeps a repository that was handed to
-//! the user (an archive with its `.git` folder) from running a program of
-//! its choosing when termx looks at it. The clean filters of
-//! `.gitattributes` (Git LFS) run as they do for the user's own `git diff`.
+//! on what is read of its output (see [`program::run`]).
+//!
+//! A repository can name programs in its configuration, and a folder the
+//! user previews may come from anywhere (an archive with its `.git`). So
+//! `git` is run such that **a repository can never make it run a program,
+//! nor connect anywhere**:
+//!
+//! - every filter the configuration defines is turned off from the command
+//!   line (`-c filter.<name>.clean=` and `smudge`, `process`, `required`),
+//!   which wins over every file, included ones; Git LFS is turned off with
+//!   them, and its pointer files are compared as text;
+//! - `core.fsmonitor`, `core.hooksPath`, `diff.external`, the pager,
+//!   external diff programs and text conversion filters are off;
+//! - no transport is allowed (`protocol.allow=never`), lazy fetching of a
+//!   partial clone is off (`GIT_NO_LAZY_FETCH=1`), and `core.sshCommand`,
+//!   `core.askPass` and the credential helpers are emptied;
+//! - no `GIT_*` variable of termx's environment reaches it (they could
+//!   name a repository, a configuration or a program), nor `SSH_ASKPASS`,
+//!   `PAGER` or an editor;
+//! - the work trees of submodules are not looked into
+//!   (`--ignore-submodules=dirty`): `git` would run there under their own
+//!   configuration. A file inside a submodule is diffed in the submodule,
+//!   with its filters turned off the same way.
+//!
+//! It also never takes the lock of the index (`GIT_OPTIONAL_LOCKS=0`) from
+//! a `git` the user runs at the same time, and reads path specifications
+//! literally, so that a name with `*` in it is only that name.
 //!
 //! Nothing of what `git` prints is logged.
 
@@ -206,7 +224,44 @@ pub struct Changes {
 pub struct Git {
     program: PathBuf,
     path_value: Option<OsString>,
+    /// The `-c` options that turn off the filters of the repository being
+    /// looked at: see [`Git::in_repository`].
+    overrides: Vec<OsString>,
 }
+
+/// The options given to every `git`, which command-line `-c` makes win
+/// over every configuration file, included ones (`include.path`,
+/// `includeIf`) too.
+const HARDENING: &[&str] = &[
+    "--no-pager",
+    "-c",
+    "core.quotepath=off",
+    "-c",
+    "color.ui=never",
+    // A program the repository names, run by `status` and `diff`.
+    "-c",
+    "core.fsmonitor=false",
+    "-c",
+    "core.hooksPath=/dev/null",
+    "-c",
+    "diff.external=",
+    "-c",
+    "core.pager=",
+    // No network: no transport at all (a partial clone would fetch what
+    // it misses), no SSH command, no credential or password helper.
+    "-c",
+    "protocol.allow=never",
+    "-c",
+    "core.sshCommand=",
+    "-c",
+    "core.askPass=",
+    "-c",
+    "credential.helper=",
+];
+
+/// Variables of the environment of termx that are not passed on to `git`,
+/// besides every `GIT_*`: they choose programs or a repository.
+const REMOVED_VARIABLES: &[&str] = &["SSH_ASKPASS", "PAGER", "EDITOR", "VISUAL"];
 
 impl Git {
     /// The `git` on `search_path`, if there is one.
@@ -216,32 +271,72 @@ impl Git {
         Some(Self {
             program,
             path_value: program::path_value(search_path),
+            overrides: Vec::new(),
+        })
+    }
+
+    /// This `git`, for the working tree `root`, with every filter its
+    /// configuration defines (`filter.<name>.clean`, `smudge`, `process`,
+    /// from any file, included ones too) turned off: a repository can name
+    /// a program there and mark every file with it in `.gitattributes` or
+    /// `.git/info/attributes`, which `status` and `diff` would run. That
+    /// also turns off Git LFS: its pointer files are compared as text.
+    ///
+    /// # Errors
+    ///
+    /// When the configuration cannot be read, or names a filter that
+    /// cannot be turned off from the command line.
+    pub fn in_repository(&self, root: &Path) -> Result<Self, Unavailable> {
+        let output = self.run(
+            root,
+            &[
+                OsStr::new("config"),
+                OsStr::new("--show-scope"),
+                OsStr::new("-z"),
+                OsStr::new("--get-regexp"),
+                OsStr::new(r"^filter\."),
+            ],
+            1024 * 1024,
+        )?;
+        if output.truncated {
+            return Err(Unavailable::Failed);
+        }
+        let mut overrides = Vec::new();
+        for name in filter_names(&output.stdout)? {
+            for setting in ["clean=", "smudge=", "process=", "required=false"] {
+                overrides.push(OsString::from("-c"));
+                overrides.push(OsString::from(format!("filter.{name}.{setting}")));
+            }
+        }
+        Ok(Self {
+            overrides,
+            ..self.clone()
         })
     }
 
     fn command(&self, dir: &Path) -> Command {
         let mut command = Command::new(&self.program);
+        for (name, _) in std::env::vars_os() {
+            if name
+                .to_string_lossy()
+                .to_ascii_uppercase()
+                .starts_with("GIT_")
+            {
+                command.env_remove(&name);
+            }
+        }
+        for name in REMOVED_VARIABLES {
+            command.env_remove(name);
+        }
         command
             .current_dir(dir)
-            .args([
-                "--no-pager",
-                "-c",
-                "core.quotepath=off",
-                "-c",
-                "core.fsmonitor=false",
-                "-c",
-                "color.ui=never",
-            ])
+            .args(HARDENING)
+            .args(&self.overrides)
             .env("GIT_OPTIONAL_LOCKS", "0")
             .env("GIT_TERMINAL_PROMPT", "0")
             .env("GIT_LITERAL_PATHSPECS", "1")
-            .env("LC_ALL", "C")
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_OBJECT_DIRECTORY")
-            .env_remove("GIT_COMMON_DIR")
-            .env_remove("GIT_EXTERNAL_DIFF");
+            .env("GIT_NO_LAZY_FETCH", "1")
+            .env("LC_ALL", "C");
         if let Some(path) = &self.path_value {
             command.env("PATH", path);
         }
@@ -284,7 +379,9 @@ impl Git {
             // Inside the `.git` folder, or a bare repository.
             return Err(Unavailable::NotARepository);
         }
-        Ok(crate::workspace::project::normalize(Path::new(root)))
+        // `core.worktree` can name any folder: it is resolved like any
+        // other path, and refused when it leads to another machine.
+        super::guard::walk(Path::new(root)).ok_or(Unavailable::Failed)
     }
 
     /// What to compare with: `HEAD`, or the empty tree in a repository
@@ -326,12 +423,19 @@ impl Git {
     ///
     /// [`Unavailable`] when `git` cannot tell.
     pub fn changes(&self, root: &Path, paths: &[&str]) -> Result<Changes, Unavailable> {
+        self.in_repository(root)?.changes_here(root, paths)
+    }
+
+    fn changes_here(&self, root: &Path, paths: &[&str]) -> Result<Changes, Unavailable> {
         let mut args: Vec<&OsStr> = [
             "status",
             "--porcelain=v2",
             "-z",
             "--untracked-files=all",
             "--find-renames",
+            // Not the work trees of submodules: `git` would run there with
+            // their own configuration, and its filters.
+            "--ignore-submodules=dirty",
         ]
         .iter()
         .map(OsStr::new)
@@ -368,9 +472,10 @@ impl Git {
         relative: &str,
         old_relative: Option<&str>,
     ) -> Result<FileDiff, Unavailable> {
+        let git = self.in_repository(root)?;
         let mut paths = vec![relative];
         paths.extend(old_relative);
-        let changes = self.changes(root, &paths)?;
+        let changes = git.changes_here(root, &paths)?;
         let status = changes
             .files
             .iter()
@@ -394,13 +499,14 @@ impl Git {
         }
         let status = change.status;
         let old = change.old_path.clone().or(old_relative.map(str::to_owned));
-        let base = self.base(root)?;
+        let base = git.base(root)?;
         let words = [
             "diff",
             "--no-color",
             "--no-ext-diff",
             "--no-textconv",
             "--find-renames",
+            "--ignore-submodules=dirty",
             "--src-prefix=a/",
             "--dst-prefix=b/",
             base.as_str(),
@@ -411,7 +517,7 @@ impl Git {
         if let Some(old) = &old {
             args.push(OsStr::new(old.as_str()));
         }
-        let output = self.run(root, &args, MAX_DIFF_BYTES)?;
+        let output = git.run(root, &args, MAX_DIFF_BYTES)?;
         if !output.success && !output.truncated {
             return Err(Unavailable::Failed);
         }
@@ -420,6 +526,32 @@ impl Git {
         diff.status = Some(status);
         Ok(diff)
     }
+}
+
+/// The names of the filters in the output of
+/// `git config --show-scope -z --get-regexp '^filter\.'`: entries of
+/// `<scope> NUL <key> LF <value> NUL`.
+///
+/// # Errors
+///
+/// [`Unavailable::Failed`] for a name `-c` cannot carry (with `=` in it).
+fn filter_names(output: &[u8]) -> Result<std::collections::BTreeSet<String>, Unavailable> {
+    let mut names = std::collections::BTreeSet::new();
+    for entry in output.split(|&b| b == 0) {
+        let text = String::from_utf8_lossy(entry);
+        let key = text.split('\n').next().unwrap_or_default();
+        let Some(rest) = key.strip_prefix("filter.") else {
+            continue;
+        };
+        let Some((name, _)) = rest.rsplit_once('.') else {
+            continue;
+        };
+        if name.contains('=') || name.is_empty() {
+            return Err(Unavailable::Failed);
+        }
+        names.insert(name.to_owned());
+    }
+    Ok(names)
 }
 
 /// The diff of a file Git does not track: all of it, added.

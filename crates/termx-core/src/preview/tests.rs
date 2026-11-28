@@ -1235,6 +1235,12 @@ mod git_repositories {
                 (LineKind::Add, "v2".to_owned())
             ]
         );
+        // The work tree of a submodule is not looked into from the
+        // superproject (its own configuration would apply): only a new
+        // commit in it shows.
+        let changes = f.previews.repo_changes(&key("s-1"), &places(&app));
+        assert!(changes.files.is_empty(), "{changes:?}");
+        commit(&app.join("lib"));
         let changes = f.previews.repo_changes(&key("s-1"), &places(&app));
         let files: Vec<_> = changes
             .files
@@ -1242,5 +1248,201 @@ mod git_repositories {
             .map(|c| (c.path.as_str(), c.status))
             .collect();
         assert_eq!(files, [("lib", ChangeStatus::Modified)]);
+    }
+
+    /// A command for the shell `git` runs programs with (`sh`, also in Git
+    /// for Windows) that leaves `marker` behind, then passes its input on.
+    fn leaves(marker: &Path) -> String {
+        format!(
+            "touch '{}' && cat",
+            marker.to_string_lossy().replace('\\', "/")
+        )
+    }
+
+    fn append(path: &Path, text: &str) {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .append(true)
+            .create(true)
+            .open(path)
+            .unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+    }
+
+    /// A repository with a committed file, changed since with the same
+    /// size, so that both `git status` (racy entry) and `git diff` must
+    /// read it through the filters of the repository.
+    fn victim(f: &Fixture, name: &str) -> PathBuf {
+        let dir = repo(f, name);
+        std::fs::write(dir.join("a.txt"), "aaaa\n").unwrap();
+        commit(&dir);
+        std::fs::write(dir.join("a.txt"), "bbbb\n").unwrap();
+        dir
+    }
+
+    /// Everything a user does with a repository: open the Changes panel,
+    /// hover and read a file, see its diff.
+    fn look_at(f: &Fixture, dir: &Path) {
+        let changes = f.previews.repo_changes(&key("s-1"), &places(dir));
+        for file in &changes.files {
+            let _ = f.previews.file_diff(&file.token, None);
+            let _ = f.previews.read(&file.token, None);
+        }
+        let token = token_in(f, dir, "a.txt");
+        let _ = f.previews.read(&token, None);
+        let _ = f.previews.file_diff(&token, None);
+    }
+
+    #[test]
+    fn a_hostile_repository_runs_nothing_and_connects_nowhere() {
+        let f = Fixture::new();
+        let markers = f.root.join("markers");
+        std::fs::create_dir(&markers).unwrap();
+        let marker = |name: &str| markers.join(name);
+        let config = |dir: &Path, text: &str| append(&dir.join(".git").join("config"), text);
+
+        // A clean filter, marked in `.gitattributes`.
+        let dir = victim(&f, "clean");
+        config(
+            &dir,
+            &format!(
+                "[filter \"evil\"]\n\tclean = {}\n\trequired = true\n",
+                leaves(&marker("clean"))
+            ),
+        );
+        std::fs::write(dir.join(".gitattributes"), "* filter=evil\n").unwrap();
+        look_at(&f, &dir);
+
+        // The same, marked in `.git/info/attributes`, which the work tree
+        // does not show; smudge too.
+        let dir = victim(&f, "info");
+        config(
+            &dir,
+            &format!(
+                "[filter \"evil\"]\n\tclean = {}\n\tsmudge = {}\n",
+                leaves(&marker("info-clean")),
+                leaves(&marker("info-smudge"))
+            ),
+        );
+        std::fs::create_dir_all(dir.join(".git").join("info")).unwrap();
+        std::fs::write(
+            dir.join(".git").join("info").join("attributes"),
+            "* filter=evil\n",
+        )
+        .unwrap();
+        look_at(&f, &dir);
+
+        // A long-running process filter.
+        let dir = victim(&f, "process");
+        config(
+            &dir,
+            &format!(
+                "[filter \"evil\"]\n\tprocess = {}\n",
+                leaves(&marker("process"))
+            ),
+        );
+        std::fs::write(dir.join(".gitattributes"), "* filter=evil\n").unwrap();
+        look_at(&f, &dir);
+
+        // A filter from an included file, under a name with a dot.
+        let dir = victim(&f, "include");
+        std::fs::write(
+            dir.join(".git").join("evil.cfg"),
+            format!(
+                "[filter \"a.b\"]\n\tclean = {}\n",
+                leaves(&marker("include"))
+            ),
+        )
+        .unwrap();
+        config(&dir, "[include]\n\tpath = evil.cfg\n");
+        std::fs::write(dir.join(".gitattributes"), "* filter=a.b\n").unwrap();
+        look_at(&f, &dir);
+
+        // A file system monitor, a hook, an external diff, a text
+        // conversion and a pager.
+        let dir = victim(&f, "programs");
+        let hooks = dir.join("hooks");
+        std::fs::create_dir(&hooks).unwrap();
+        for hook in ["post-index-change", "reference-transaction"] {
+            let script = hooks.join(hook);
+            std::fs::write(&script, format!("#!/bin/sh\n{}\n", leaves(&marker("hook")))).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        config(
+            &dir,
+            &format!(
+                "[core]\n\tfsmonitor = {}\n\thooksPath = {}\n\tpager = {}\n\
+                 [diff]\n\texternal = {}\n[diff \"evil\"]\n\ttextconv = {}\n",
+                leaves(&marker("fsmonitor")),
+                hooks.to_string_lossy().replace('\\', "/"),
+                leaves(&marker("pager")),
+                leaves(&marker("external")),
+                leaves(&marker("textconv")),
+            ),
+        );
+        std::fs::write(dir.join(".gitattributes"), "* diff=evil\n").unwrap();
+        look_at(&f, &dir);
+
+        // A partial clone whose missing blob would be fetched over SSH, by
+        // a command of the repository.
+        let dir = victim(&f, "promisor");
+        let blob = {
+            let output = Command::new("git")
+                .current_dir(&dir)
+                .args(["rev-parse", "HEAD:a.txt"])
+                .output()
+                .unwrap();
+            String::from_utf8(output.stdout).unwrap().trim().to_owned()
+        };
+        std::fs::remove_file(
+            dir.join(".git")
+                .join("objects")
+                .join(&blob[..2])
+                .join(&blob[2..]),
+        )
+        .unwrap();
+        config(
+            &dir,
+            &format!(
+                "[core]\n\trepositoryformatversion = 1\n\tsshCommand = sh -c \\\"touch '{}'\\\" ssh\n\
+                 [extensions]\n\tpartialClone = origin\n\
+                 [remote \"origin\"]\n\turl = ssh://git@example.invalid/x.git\n\tpromisor = true\n",
+                marker("ssh").to_string_lossy().replace('\\', "/"),
+            ),
+        );
+        look_at(&f, &dir);
+
+        let left: Vec<_> = std::fs::read_dir(&markers)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name())
+            .collect();
+        assert!(left.is_empty(), "the repositories ran {left:?}");
+    }
+
+    #[test]
+    fn the_changes_of_a_hostile_repository_are_still_shown() {
+        let f = Fixture::new();
+        let dir = victim(&f, "clean");
+        append(
+            &dir.join(".git").join("config"),
+            "[filter \"evil\"]\n\tclean = false\n\trequired = true\n",
+        );
+        std::fs::write(dir.join(".gitattributes"), "* filter=evil\n").unwrap();
+        let diff = f
+            .previews
+            .file_diff(&token_in(&f, &dir, "a.txt"), None)
+            .unwrap();
+        assert!(diff.available, "{diff:?}");
+        assert_eq!(
+            lines(&diff),
+            [
+                (LineKind::Del, "aaaa".to_owned()),
+                (LineKind::Add, "bbbb".to_owned())
+            ]
+        );
     }
 }
