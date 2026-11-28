@@ -1,6 +1,21 @@
-import { type CSSProperties, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+  type CSSProperties,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from "react";
 
-import { Hint, LiveRegion, Notices, PersistenceBanner, RestoreBanner } from "./components/Banners";
+import {
+  ConfigBanner,
+  Hint,
+  LiveRegion,
+  Notices,
+  PersistenceBanner,
+  RestoreBanner,
+} from "./components/Banners";
 import {
   ClaudeConsentBanner,
   ClaudeRemoveDialog,
@@ -14,6 +29,7 @@ import {
 import { PlusIcon, SidebarIcon } from "./icons/glyphs";
 import { LayoutView } from "./components/LayoutView";
 import { NewSessionDialog } from "./components/NewSessionDialog";
+import { SettingsDialog } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { SidebarResizer } from "./components/SidebarResizer";
 import {
@@ -27,9 +43,11 @@ import {
 import { isInTerminal, isInTextField, useKeybindings } from "./keybindings/useKeybindings";
 import { reportError } from "./lib/errorReporting";
 import { detectPlatform, type Platform } from "./lib/platform";
-import { isBoolean, isNumber, readPref, writePref } from "./lib/prefs";
-import { clampSidebarWidth, SIDEBAR_DEFAULT_WIDTH } from "./lib/sidebarWidth";
+import { SIDEBAR_DEFAULT_WIDTH } from "./lib/sidebarWidth";
+import { bindingsOf, sidebarOf } from "./config/apply";
+import { useAppliedConfig } from "./config/useAppliedConfig";
 import {
+  useConfigView,
   useUi,
   useWorkbenchContext,
   useWorkspaceState,
@@ -45,14 +63,12 @@ interface AppProps {
   /** What the window acts on. Tests pass their own. */
   workbench?: Workbench;
   platform?: Platform;
-  /** The key bindings; the defaults of the platform when omitted. */
+  /** The key bindings; those of the configuration when omitted. */
   bindings?: readonly Binding[];
 }
 
-const WIDTH_PREF = "sidebarWidth";
 /** How long after a key a menu command for the same command is its echo. */
 const MENU_ECHO_MS = 400;
-const VISIBLE_PREF = "sidebarVisible";
 
 /**
  * The window: the session sidebar on the left, and the main area split
@@ -60,10 +76,15 @@ const VISIBLE_PREF = "sidebarVisible";
  */
 export function App({ workbench = defaultWorkbench, platform, bindings }: AppProps) {
   const resolvedPlatform = useMemo(() => platform ?? detectPlatform(), [platform]);
+  const config = useSyncExternalStore(workbench.config.subscribe, workbench.config.getView);
+  const keybindings = config?.effective.keybindings;
   const resolvedBindings = useMemo(
-    () => bindings ?? resolveBindings(resolvedPlatform),
-    [bindings, resolvedPlatform],
+    () =>
+      bindings ??
+      (keybindings ? bindingsOf(resolvedPlatform, keybindings) : resolveBindings(resolvedPlatform)),
+    [bindings, keybindings, resolvedPlatform],
   );
+  useAppliedConfig(workbench, config);
   const context = useMemo<WorkbenchContextValue>(
     () => ({ workbench, platform: resolvedPlatform, bindings: resolvedBindings }),
     [workbench, resolvedPlatform, resolvedBindings],
@@ -82,12 +103,28 @@ function Window() {
   const ui = useUi();
   const workspace = state.status === "ready" ? state.workspace : null;
 
-  const [sidebarVisible, setSidebarVisible] = useState(() =>
-    readPref(VISIBLE_PREF, true, isBoolean),
-  );
-  const [sidebarWidth, setSidebarWidth] = useState(() =>
-    clampSidebarWidth(readPref(WIDTH_PREF, SIDEBAR_DEFAULT_WIDTH, isNumber)),
-  );
+  // The sidebar starts as `config.toml` says, and follows a change of the
+  // file; Cmd+B shows or hides it until termx quits.
+  const config = useConfigView();
+  const fromConfig = config ? sidebarOf(config.effective.config) : null;
+  const configVisible = fromConfig?.visible ?? null;
+  const configWidth = fromConfig?.width ?? null;
+  const [sidebarVisible, setSidebarVisible] = useState(true);
+  const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
+  const seen = useRef<{ visible: boolean | null; width: number | null }>({
+    visible: null,
+    width: null,
+  });
+  useEffect(() => {
+    if (configVisible !== null && configVisible !== seen.current.visible) {
+      seen.current.visible = configVisible;
+      setSidebarVisible(configVisible);
+    }
+    if (configWidth !== null && configWidth !== seen.current.width) {
+      seen.current.width = configWidth;
+      setSidebarWidth(configWidth);
+    }
+  }, [configVisible, configWidth]);
 
   useEffect(() => {
     void workbench.bootstrap();
@@ -114,7 +151,6 @@ function Window() {
 
   const showSidebar = useCallback((visible: boolean) => {
     setSidebarVisible(visible);
-    writePref(VISIBLE_PREF, visible);
   }, []);
 
   const focusSidebar = useCallback(() => {
@@ -175,6 +211,9 @@ function Window() {
           return;
         case "nextWaitingSession":
           void workbench.nextWaiting();
+          return;
+        case "openSettings":
+          workbench.openSettings();
           return;
         case "renameSession": {
           const row =
@@ -275,7 +314,7 @@ function Window() {
             onResize={setSidebarWidth}
             onCommit={(width) => {
               setSidebarWidth(width);
-              writePref(WIDTH_PREF, width);
+              workbench.saveSidebarWidth(width);
             }}
           />
         </>
@@ -305,6 +344,7 @@ function Window() {
         </nav>
       )}
       <main className="main-area" aria-label="Terminals">
+        <ConfigBanner />
         <PersistenceBanner />
         <ClaudeConsentBanner />
         <RestoreBanner />
@@ -325,6 +365,7 @@ function Window() {
       {ui.dialog.kind === "confirmRestart" && <ConfirmRestartDialog session={ui.dialog.session} />}
       {ui.dialog.kind === "claudeSetup" && <ClaudeSetupDialog />}
       {ui.dialog.kind === "claudeRemove" && <ClaudeRemoveDialog />}
+      {ui.dialog.kind === "settings" && <SettingsDialog />}
       {ui.dialog.kind === "confirmQuit" && (
         // A repeated close or quit shows it afresh, with the focus on Quit.
         <ConfirmQuitDialog key={ui.dialog.asked} running={ui.dialog.running} />

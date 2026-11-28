@@ -21,6 +21,20 @@ import {
   COMMAND_ERROR_KINDS,
   type CommandError,
   type CommandErrorKind,
+  type Config,
+  type ConfigChange,
+  type ConfigChangeOp,
+  type ConfigDiagnostic,
+  type ConfigThemes,
+  type ConfigView,
+  DIAGNOSTIC_KINDS,
+  DIAGNOSTIC_SEVERITIES,
+  type DiagnosticKind,
+  type DiagnosticSeverity,
+  type EffectiveConfig,
+  type ImportedPrefs,
+  type ResolvedTheme,
+  type ThemeListing,
   type GitInfo,
   LAUNCH_FAILURE_KINDS,
   type LaunchFailure,
@@ -348,6 +362,8 @@ export const EXHAUSTIVE: [
   Exhaustive<GitChangeStatus, typeof GIT_CHANGE_STATUSES>,
   Exhaustive<GitUnavailable, typeof GIT_UNAVAILABLE>,
   Exhaustive<ExternalOpener, typeof EXTERNAL_OPENERS>,
+  Exhaustive<DiagnosticSeverity, typeof DIAGNOSTIC_SEVERITIES>,
+  Exhaustive<DiagnosticKind, typeof DIAGNOSTIC_KINDS>,
 ] = [
   true,
   true,
@@ -372,7 +388,77 @@ export const EXHAUSTIVE: [
   true,
   true,
   true,
+  true,
+  true,
 ];
+
+const CONFIG_VIEW_KEYS = {
+  effective: true,
+  errors: true,
+  warnings: true,
+  setKeys: true,
+  fileExists: true,
+  generation: true,
+  path: true,
+  available: true,
+} satisfies Record<keyof ConfigView, true>;
+
+const EFFECTIVE_KEYS = {
+  config: true,
+  themes: true,
+  keybindings: true,
+} satisfies Record<keyof EffectiveConfig, true>;
+
+const CONFIG_KEYS = {
+  version: true,
+  theme: true,
+  font: true,
+  terminal: true,
+  shell: true,
+  editor: true,
+  notifications: true,
+  sidebar: true,
+  keybindings: true,
+  log: true,
+  sessions: true,
+} satisfies Record<keyof Config, true>;
+
+const THEMES_KEYS = {
+  followSystem: true,
+  dark: true,
+  light: true,
+} satisfies Record<keyof ConfigThemes, true>;
+
+const THEME_KEYS = {
+  id: true,
+  name: true,
+  appearance: true,
+  builtin: true,
+  ui: true,
+  terminal: true,
+} satisfies Record<keyof ResolvedTheme, true>;
+
+const DIAGNOSTIC_KEYS = {
+  severity: true,
+  kind: true,
+  file: true,
+  key: true,
+  line: true,
+  column: true,
+  message: true,
+} satisfies Record<keyof ConfigDiagnostic, true>;
+
+const CONFIG_CHANGE_KEYS = {
+  applied: true,
+  problems: true,
+  config: true,
+} satisfies Record<keyof ConfigChange, true>;
+
+const THEME_LISTING_KEYS = {
+  id: true,
+  theme: true,
+  error: true,
+} satisfies Record<keyof ThemeListing, true>;
 
 type Json = Record<string, unknown>;
 
@@ -520,6 +606,8 @@ describe("the contract with the Rust side", () => {
       changeStatus: GIT_CHANGE_STATUSES,
       gitUnavailable: GIT_UNAVAILABLE,
       opened: EXTERNAL_OPENERS,
+      severity: DIAGNOSTIC_SEVERITIES,
+      diagnosticKind: DIAGNOSTIC_KINDS,
     });
     expect(contract.persistence.map((persistence) => persistence.mode)).toEqual(PERSISTENCE_MODES);
     expect(contract.persistence.map(keysOf)).toEqual([
@@ -645,6 +733,40 @@ describe("the contract with the Rust side", () => {
       { mode: "resume", cols: 80, rows: 24 },
     ];
 
-    expect(contract.requests).toEqual({ createSession, startSession });
+    const configChanges: ConfigChangeOp[] = [
+      { op: "set", key: "font.size", value: 15 },
+      { op: "set", key: "keybindings.close_pane", value: { macos: "cmd+alt+w" } },
+      { op: "unset", key: "terminal.renderer" },
+    ];
+    const importPrefs: ImportedPrefs[] = [
+      { sidebarWidth: 320, sidebarVisible: false, notifyWhenWaiting: true, notifyWhenDone: true },
+      {},
+    ];
+
+    expect(contract.requests).toEqual({ createSession, startSession, configChanges, importPrefs });
+  });
+
+  it("describes the configuration, its problems and its themes", () => {
+    const expectView = (value: unknown) => {
+      const view = value as Json;
+      expectKeys(view, CONFIG_VIEW_KEYS);
+      const effective = view.effective as Json;
+      expectKeys(effective, EFFECTIVE_KEYS);
+      expectKeys(effective.config, CONFIG_KEYS);
+      const themes = effective.themes as Json;
+      expectKeys(themes, THEMES_KEYS);
+      expectKeys(themes.dark, THEME_KEYS);
+      expectKeys(themes.light, THEME_KEYS);
+      for (const problem of [...(view.errors as Json[]), ...(view.warnings as Json[])]) {
+        expectKeys(problem, DIAGNOSTIC_KEYS);
+      }
+    };
+    expectView(contract.config);
+    expectKeys(contract.configChange, CONFIG_CHANGE_KEYS);
+    expectView((contract.configChange as Json).config);
+    for (const listing of contract.themeListings as Json[]) {
+      expectKeys(listing, THEME_LISTING_KEYS);
+      if (listing.theme !== null) expectKeys(listing.theme, THEME_KEYS);
+    }
   });
 });

@@ -243,7 +243,7 @@ function xtermOptions(config: TerminalConfig): ITerminalOptions {
 export class TerminalController implements WebglHolder {
   readonly terminal: Terminal;
 
-  private readonly config: TerminalConfig;
+  private config: TerminalConfig;
   private readonly platform: Platform;
   private readonly backend: TerminalBackend;
   /** The session of the workspace this terminal shows. */
@@ -339,6 +339,9 @@ export class TerminalController implements WebglHolder {
       return true;
     });
     // OSC 0 and 2: the title of the session, unless the user named it.
+    this.terminal.onSelectionChange(() => {
+      if (this.config.copyOnSelect) this.copySelection();
+    });
     this.terminal.onTitleChange((title) => {
       this.scheduleTitleReport(title);
     });
@@ -351,6 +354,55 @@ export class TerminalController implements WebglHolder {
       return true;
     });
   }
+
+  /**
+   * Applies a change of the configuration to the terminal as it runs: its
+   * scrollback, its session and its WebGL context stay. A change of the
+   * font fits the terminal to its pane again; a change of the renderer
+   * starts or releases WebGL.
+   */
+  setConfig(config: TerminalConfig): void {
+    const previous = this.config;
+    this.config = config;
+    if (this.disposed) return;
+    const options = this.terminal.options;
+    const next = xtermOptions(config);
+    for (const key of [
+      "cursorBlink",
+      "cursorStyle",
+      "fontFamily",
+      "fontSize",
+      "lineHeight",
+      "letterSpacing",
+      "macOptionIsMeta",
+      "minimumContrastRatio",
+      "scrollback",
+    ] as const) {
+      if (options[key] !== next[key]) (options as Record<string, unknown>)[key] = next[key];
+    }
+    if (JSON.stringify(previous.theme) !== JSON.stringify(config.theme)) {
+      options.theme = { ...config.theme };
+    }
+    if (previous.renderer !== config.renderer) {
+      if (config.renderer === "dom") {
+        this.releaseWebgl();
+      } else if (!this.webglAddon && this.container) {
+        // A renderer chosen anew gets its chances again.
+        this.webglGivenUp = false;
+        this.webglRestarts = 0;
+        this.enableWebgl();
+      }
+    }
+    const font =
+      previous.fontFamily !== config.fontFamily ||
+      previous.fontSize !== config.fontSize ||
+      previous.lineHeight !== config.lineHeight ||
+      previous.letterSpacing !== config.letterSpacing;
+    if (font) this.fit();
+  }
+
+  /** The configuration the terminal uses now. */
+  getConfig = (): TerminalConfig => this.config;
 
   /** The state of the session behind this terminal. */
   getStatus = (): TerminalStatus => this.status;

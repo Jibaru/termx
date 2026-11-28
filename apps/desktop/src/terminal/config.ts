@@ -3,9 +3,10 @@ import { DEFAULT_PALETTE } from "../theme/palette";
 /**
  * The look and the behaviour of the terminal view, in one place.
  *
- * Everything here is a default. The future `config.toml` will override these
- * values, which is why they are plain data: no value is read from anywhere
- * else by the terminal view.
+ * Everything here is a default: `config.toml` overrides these values
+ * (`config/apply.ts`), and `TerminalController.setConfig` applies a change
+ * to a terminal that runs. No value is read from anywhere else by the
+ * terminal view.
  */
 
 /** The colours of the terminal: its surfaces and the 16 ANSI colours. */
@@ -88,6 +89,8 @@ export interface TerminalConfig {
    * that way is never allowed, whatever this says.
    */
   allowOsc52Write: boolean;
+  /** Copy the selection to the clipboard as soon as text is selected. */
+  copyOnSelect: boolean;
   /**
    * How the width of characters is decided. `15-graphemes` treats an emoji
    * built from several code points as one wide character, as current
@@ -149,6 +152,7 @@ export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
   padding: { x: 6, y: 4 },
   renderer: "auto",
   allowOsc52Write: true,
+  copyOnSelect: false,
   unicodeVersion: "15-graphemes",
   theme: DEFAULT_TERMINAL_THEME,
 };

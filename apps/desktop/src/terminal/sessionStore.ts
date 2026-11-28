@@ -1,4 +1,5 @@
 import type { LayoutNode, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
+import { DEFAULT_TERMINAL_CONFIG, type TerminalConfig } from "./config";
 import { TerminalController, type AutoStart } from "./TerminalController";
 
 /**
@@ -29,10 +30,11 @@ export type ControllerFactory = (
   sessionId: SessionId,
   autoStart: AutoStart,
   size: { cols: number; rows: number } | undefined,
+  config: TerminalConfig,
 ) => TerminalController;
 
-const DEFAULT_FACTORY: ControllerFactory = (sessionId, autoStart, size) =>
-  new TerminalController({ sessionId, autoStart, size });
+const DEFAULT_FACTORY: ControllerFactory = (sessionId, autoStart, size, config) =>
+  new TerminalController({ sessionId, autoStart, size, config });
 
 /** The session shown by the pane `pane` of a layout, if it shows one. */
 function sessionOfPane(node: LayoutNode, pane: number): SessionId | null {
@@ -84,6 +86,8 @@ export class SessionStore {
   private readonly controllers = new Map<SessionId, TerminalController>();
   private snapshot: SessionsSnapshot = { keys: [], activeKey: null };
   private readonly listeners = new Set<() => void>();
+  /** What every terminal looks like: from `config.toml`. */
+  private config: TerminalConfig = DEFAULT_TERMINAL_CONFIG;
 
   constructor(private readonly createController: ControllerFactory = DEFAULT_FACTORY) {}
 
@@ -105,7 +109,12 @@ export class SessionStore {
   controllerFor(session: Session): TerminalController {
     const existing = this.controllers.get(session.id);
     if (existing) return existing;
-    const controller = this.createController(session.id, autoStartFor(session), this.sizeHint());
+    const controller = this.createController(
+      session.id,
+      autoStartFor(session),
+      this.sizeHint(),
+      this.config,
+    );
     this.controllers.set(session.id, controller);
     this.update({ ...this.snapshot, keys: [...this.snapshot.keys, session.id] });
     return controller;
@@ -138,6 +147,16 @@ export class SessionStore {
   restart(session: Session): void {
     this.controllerFor(session).startDetached("fresh");
   }
+
+  /** The look of the terminals, from now on and for those that exist. */
+  setConfig(config: TerminalConfig): void {
+    if (config === this.config) return;
+    this.config = config;
+    for (const controller of this.controllers.values()) controller.setConfig(config);
+  }
+
+  /** The look of the terminals. */
+  getConfig = (): TerminalConfig => this.config;
 
   /** Records which session the focused pane shows. */
   setActive(key: SessionId | null): void {

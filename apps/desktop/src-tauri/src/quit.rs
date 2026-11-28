@@ -242,7 +242,7 @@ pub struct MenuEntry {
     /// The id of a command of the key bindings (`keybindings.ts`).
     pub command: String,
     pub label: String,
-    /// The menu it is in: `File` or `View`.
+    /// The menu it is in: `App` (the termx menu), `File` or `View`.
     pub menu: String,
     /// Items of different sections of a menu are separated by a line.
     pub section: u8,
@@ -323,24 +323,34 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         }
         Ok(items)
     };
+    let app_items = items_of("App")?;
     let file_items = items_of("File")?;
     let view_items = items_of("View")?;
-    let application = Submenu::with_items(
-        app,
-        "termx",
-        true,
-        &[
-            &PredefinedMenuItem::about(app, None, None)?,
-            &separator()?,
-            &PredefinedMenuItem::services(app, None)?,
-            &separator()?,
-            &PredefinedMenuItem::hide(app, None)?,
-            &PredefinedMenuItem::hide_others(app, None)?,
-            &PredefinedMenuItem::show_all(app, None)?,
-            &separator()?,
-            &MenuItem::with_id(app, QUIT_ITEM, "Quit termx", true, Some("Cmd+Q"))?,
-        ],
-    )?;
+    // Settings…, right after About, as in every Mac application.
+    let mut application_items = vec![
+        MenuItemKind::Predefined(PredefinedMenuItem::about(app, None, None)?),
+        MenuItemKind::Predefined(separator()?),
+    ];
+    if !app_items.is_empty() {
+        application_items.extend(app_items);
+        application_items.push(MenuItemKind::Predefined(separator()?));
+    }
+    application_items.extend([
+        MenuItemKind::Predefined(PredefinedMenuItem::services(app, None)?),
+        MenuItemKind::Predefined(separator()?),
+        MenuItemKind::Predefined(PredefinedMenuItem::hide(app, None)?),
+        MenuItemKind::Predefined(PredefinedMenuItem::hide_others(app, None)?),
+        MenuItemKind::Predefined(PredefinedMenuItem::show_all(app, None)?),
+        MenuItemKind::Predefined(separator()?),
+        MenuItemKind::MenuItem(MenuItem::with_id(
+            app,
+            QUIT_ITEM,
+            "Quit termx",
+            true,
+            Some("Cmd+Q"),
+        )?),
+    ]);
+    let application = Submenu::with_items(app, "termx", true, &refs(&application_items))?;
     let file = Submenu::with_items(app, "File", true, &refs(&file_items))?;
     let edit = Submenu::with_items(
         app,
@@ -474,7 +484,7 @@ mod tests {
         assert!(
             entries
                 .iter()
-                .all(|entry| ["File", "View"].contains(&entry.menu.as_str()))
+                .all(|entry| ["App", "File", "View"].contains(&entry.menu.as_str()))
         );
     }
 

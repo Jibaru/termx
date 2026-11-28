@@ -396,7 +396,11 @@ describe("notifications from the window", () => {
     });
 
     expect(fake.callsOf("notify")).toEqual([]);
-    expect(window.localStorage.getItem("termx.notifyWhenWaiting")).toBe("false");
+    // Kept in config.toml, and only that key.
+    expect(view.config.callsOf("setConfig")).toEqual([
+      [[{ op: "set", key: "notifications.enabled", value: false }]],
+    ]);
+    expect(view.config.view.effective.config.notifications.enabled).toBe(false);
   });
 });
 

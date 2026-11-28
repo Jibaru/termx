@@ -1,6 +1,7 @@
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 
-import { useUi, useWorkbench, useWorkspace } from "../workspace/context";
+import { describeDiagnostic } from "../config/describe";
+import { useConfigView, useUi, useWorkbench, useWorkspace } from "../workspace/context";
 import { persistenceMessage } from "../workspace/describe";
 import { CloseIcon, InfoIcon, WarningIcon } from "../icons/glyphs";
 
@@ -25,6 +26,64 @@ export function PersistenceBanner() {
       <span className="banner-text" title={message}>
         {message}
       </span>
+    </div>
+  );
+}
+
+/**
+ * Says that `config.toml` (or its theme) has an error, and that termx keeps
+ * the settings it had; or that something in it is ignored. Dismissed, it
+ * stays away until the problems change. Fixing the file makes it go.
+ */
+export function ConfigBanner() {
+  const workbench = useWorkbench();
+  const view = useConfigView();
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  if (!view) return null;
+  const errors = view.errors;
+  // Contrast is for the settings to say: the theme was chosen on purpose.
+  const warnings = view.warnings.filter((warning) => warning.kind !== "contrast");
+  const shown = errors.length > 0 ? errors : warnings;
+  const first = shown[0];
+  if (!first) return null;
+  const key = JSON.stringify(shown);
+  if (dismissed === key) return null;
+  const error = errors.length > 0;
+  const more = shown.length > 1 ? ` (and ${String(shown.length - 1)} more)` : "";
+  const lead = error
+    ? "The configuration has an error; termx keeps the previous settings."
+    : "Something in the configuration is ignored.";
+  const detail = `${describeDiagnostic(first)}${more}`;
+  return (
+    <div
+      className="banner"
+      data-tone={error ? "error" : "warn"}
+      data-testid="config-banner"
+      role={error ? "alert" : "status"}
+    >
+      <WarningIcon className="banner-icon" />
+      <span className="banner-text" title={`${lead} ${detail}`}>
+        {lead} <span className="banner-detail">{detail}</span>
+      </span>
+      <button
+        type="button"
+        className="button button-small"
+        data-testid="config-banner-open"
+        onClick={workbench.openConfigFile}
+      >
+        Open config
+      </button>
+      <button
+        type="button"
+        className="icon-button"
+        aria-label="Dismiss"
+        title="Dismiss"
+        onClick={() => {
+          setDismissed(key);
+        }}
+      >
+        <CloseIcon />
+      </button>
     </div>
   );
 }
