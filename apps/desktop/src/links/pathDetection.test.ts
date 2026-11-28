@@ -97,6 +97,39 @@ describe("finding paths in a line", () => {
     expect(detect(line)[0]?.text).toBe(text);
   });
 
+  it.each([
+    ["⏺ Edit(src/foo.ts)", "src/foo.ts", {}],
+    ["⏺ Read(apps/desktop/src/lib/ipc.ts)", "apps/desktop/src/lib/ipc.ts", {}],
+    ["⏺ Write(README.md)", "README.md", {}],
+    ["⏺ Update(src/links/pathDetection.ts)", "src/links/pathDetection.ts", {}],
+    ["  ⎿  Read(src/foo.ts:12)", "src/foo.ts:12", { line: 12 }],
+    ["FAILED tests/test_api.py::test_login - AssertionError", "tests/test_api.py::test_login", {}],
+    [
+      "tests/test_api.py::TestAuth::test_login[admin] PASSED",
+      "tests/test_api.py::TestAuth::test_login[admin]",
+      {},
+    ],
+    [
+      "src/foo.ts:12:5 - error TS2322: Type 'string' is not assignable",
+      "src/foo.ts:12:5",
+      { line: 12, column: 5 },
+    ],
+    ["  --> src/main.rs:4:9", "src/main.rs:4:9", { line: 4, column: 9 }],
+    ["./main.go:12:3: undefined: foo", "./main.go:12:3", { line: 12, column: 3 }],
+    ["file.go:12:3: syntax error", "file.go:12:3", { line: 12, column: 3 }],
+    ["Look at `src/foo.ts` and `src/bar.ts:3`", "src/foo.ts", {}],
+  ])("reads the lines of Claude Code and the tools: %j", (line, text, position) => {
+    const [found] = detect(line);
+    expect(found?.text).toBe(text);
+    expect(found).toMatchObject(position);
+    expect(found?.paths[0]).not.toMatch(/::|\(|\)$|:\d+$/);
+  });
+
+  it("keeps a tool name that is part of the path", () => {
+    expect(detect("Makefile(12)")[0]).toMatchObject({ paths: ["Makefile"], line: 12 });
+    expect(detect("Edit(nothing here)")).toEqual([]);
+  });
+
   it("keeps brackets that belong to the path", () => {
     expect(detect("app/[id]/page.tsx")[0]?.text).toBe("app/[id]/page.tsx");
     expect(detect("src/(group)/a.ts")[0]?.text).toBe("src/(group)/a.ts");
