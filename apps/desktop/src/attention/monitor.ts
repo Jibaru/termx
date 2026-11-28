@@ -1,7 +1,7 @@
 import type { ClaudeIntegrationStore } from "../claude/integration";
 import type { AttentionNotification, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import type { FocusSource } from "../lib/windowFocus";
-import { visibleSessions } from "../workspace/layoutTree";
+import { sessionOfPane } from "../workspace/layoutTree";
 import type { WorkspaceStore } from "../workspace/workspaceStore";
 import { attentionQueue, isWaiting, viewAgent, waitKey } from "./agent";
 import type { NotificationPrefs } from "./notificationPrefs";
@@ -19,9 +19,10 @@ import type { NotificationPrefs } from "./notificationPrefs";
  * - **Bursts are one notification.** Waits that start within `SETTLE_MS` of
  *   the first of a burst go out together, once the last of them settled:
  *   "3 sessions need you".
- * - **Not while the user looks at it.** No OS notification for a session
- *   shown in a pane of the focused, visible window. The wait is kept: if
- *   the user looks away while it still waits, it is notified then.
+ * - **Not while the user looks at it.** No OS notification for the session
+ *   in the focused pane of the focused, visible window. One in another pane
+ *   of a split is notified: the user is working elsewhere. The wait is
+ *   kept: if the user looks away while it still waits, it is notified then.
  * - **No repeat within `COOLDOWN_MS`.** After an OS notification about a
  *   session, a new wait of the same session is held, not dropped, and
  *   notified when the cooldown ends, if it still waits. The cooldown only
@@ -181,7 +182,9 @@ export class AttentionMonitor {
 
     // OS notifications.
     const settings = this.deps.prefs.get();
-    const looking = this.deps.focus.focused() ? visibleSessions(workspace.layout) : new Set();
+    const looking = this.deps.focus.focused()
+      ? sessionOfPane(workspace.layout, workspace.layout.focused)
+      : null;
     const candidates: Signal[] = [];
     for (const signal of this.signals.values()) {
       if (signal.settledNotification) continue;
@@ -194,7 +197,7 @@ export class AttentionMonitor {
         continue;
       }
       // Kept for when the user looks away.
-      if (looking.has(signal.id)) {
+      if (looking === signal.id) {
         if (!settled) later(signal.seen + SETTLE_MS);
         continue;
       }
