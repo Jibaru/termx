@@ -1,4 +1,5 @@
 import { isCommandError, type PathResolution, type ResolvedPath, type SessionId } from "../lib/ipc";
+import { isNetworkPath, isRemoteFileUri } from "./networkPaths";
 
 /**
  * Asks the Rust side which candidate paths exist, few times and in batches.
@@ -9,6 +10,8 @@ import { isCommandError, type PathResolution, type ResolvedPath, type SessionId 
  *   exists, `missingTtlMs` for one that does not, so that hovering a line
  *   again asks nothing while a file that appears is found soon after. The
  *   folder of a session can change, which is why it is short.
+ * - A path on another machine or a device is never sent, whoever asks
+ *   (`networkPaths.ts`): it is answered as missing at once.
  * - A call that fails for any reason but a `CommandError` (the command does
  *   not exist in this build, the IPC is broken) stops all asking for
  *   `backoffMs`: links are a convenience and must never flood the log.
@@ -89,6 +92,10 @@ export class PathResolver {
     const result = new Map<string, ResolvedPath | null>();
     const waits: Promise<void>[] = [];
     for (const path of new Set(paths)) {
+      if (isNetworkPath(path) || isRemoteFileUri(path)) {
+        result.set(path, null);
+        continue;
+      }
       const known = this.peek(sessionId, path);
       if (known !== undefined) {
         result.set(path, known);

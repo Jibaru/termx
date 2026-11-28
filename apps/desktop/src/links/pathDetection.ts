@@ -13,7 +13,7 @@
  * What counts as a path:
  *
  * - Anything with a separator: `src/a.ts`, `./a`, `../a`, `~/a`, `/abs/a`,
- *   `C:\a\b`, `C:/a`, `\\server\share\a`, and `file://` URIs.
+ *   `C:\a\b`, `C:/a`, and local `file://` URIs.
  * - A bare file name with an extension (`README.md`, `x.py`, `.env`) or one
  *   of a few well-known names without one (`Makefile`, `Dockerfile`...).
  * - Followed, optionally, by `:line`, `:line:column`, `(line)`,
@@ -25,11 +25,16 @@
  *
  * - Text without a letter: version numbers (`1.2.3`), times (`12:30`),
  *   ratios and dates (`3/4`, `1/2/2024`), numbers (`3.14`, `12.5ms`).
+ * - Paths on another machine or a device (`\\host\share`, `//host`,
+ *   `\\?\`, `/net/host`, `file://host/`), however they are spelled or
+ *   encoded: looking one up connects to that host (`networkPaths.ts`).
  * - URLs of any other scheme (the web links addon has them), e-mail
  *   addresses, globs (`src/**\/*.ts`), and paths shortened with `…`.
  * - Abbreviations such as `e.g` and `i.e`: a bare name needs a base or an
  *   extension of two characters or more.
  */
+
+import { isNetworkPath, isRemoteFileUri } from "./networkPaths";
 
 export interface PathCandidate {
   /** Where the link starts in the text, as an index of the string. */
@@ -59,11 +64,10 @@ const PYTHON_FRAME = /File "([^"\n]{1,1024})", line (\d+)/g;
 /** A quoted path with spaces in it. */
 const QUOTED = /(["'`])([^"'`\n]{2,1024}?)\1(?::(\d+)(?::(\d+))?)?/g;
 /** A path that starts from somewhere: the root, home, here, a drive. */
-const ROOTED = /^(?:~?\/|\.\.?[\\/]|[A-Za-z]:[\\/]|\\\\)[^\s]/;
+const ROOTED = /^(?:~?\/|\.\.?[\\/]|[A-Za-z]:[\\/])[^\s]/;
 const SCHEME = /^[a-z][a-z0-9+.-]*:\/\//i;
 const LETTER = /\p{L}/u;
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/;
-const UNC = /^\\\\[^\\/\s]+[\\/][^\\/\s]+/;
 /** What no path a person clicks contains. */
 const FORBIDDEN = /[*?…\p{Cc}]/u;
 const BARE_NAME = /^\.?[\p{L}\p{N}_-][\p{L}\p{N}_.+-]*$/u;
@@ -254,6 +258,8 @@ function count(text: string, char: string): number {
 export function looksLikePath(path: string): boolean {
   if (path.length < 2 || path.length > MAX_PATH_LENGTH) return false;
   if (path.includes("://") || FORBIDDEN.test(path)) return false;
+  // Never a path on another machine: looking it up would connect to it.
+  if (isNetworkPath(path)) return false;
   if (!LETTER.test(path)) return false;
   if (path.startsWith("//")) return false;
 
@@ -264,8 +270,7 @@ export function looksLikePath(path: string): boolean {
     path.startsWith(".\\") ||
     path.startsWith("..\\") ||
     path.startsWith("/") ||
-    WINDOWS_DRIVE.test(path) ||
-    UNC.test(path)
+    WINDOWS_DRIVE.test(path)
   ) {
     return true;
   }
@@ -297,7 +302,7 @@ export function looksLikePath(path: string): boolean {
  * refused.
  */
 export function parseFileUri(uri: string): { path: string; line?: number; column?: number } | null {
-  if (!/^file:\/\//i.test(uri)) return null;
+  if (!/^file:\/\//i.test(uri) || isRemoteFileUri(uri)) return null;
   let rest = uri.slice("file://".length);
   let line: number | undefined;
   let column: number | undefined;
@@ -329,7 +334,7 @@ export function parseFileUri(uri: string): { path: string; line?: number; column
   }
   // `file:///C:/x` is `C:/x` on Windows.
   if (/^\/[A-Za-z]:[\\/]/.test(path)) path = path.slice(1);
-  if (path.length < 2 || FORBIDDEN.test(path)) return null;
+  if (path.length < 2 || FORBIDDEN.test(path) || isNetworkPath(path)) return null;
   return {
     path,
     ...(line === undefined ? {} : { line }),
