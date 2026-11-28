@@ -64,6 +64,10 @@ export class FakeTerminal {
   disposed = false;
   keyHandler: ((event: KeyboardEvent) => boolean) | undefined;
   readonly oscHandlers = new Map<number, (payload: string) => boolean | Promise<boolean>>();
+  /** What `registerLinkProvider` was given. */
+  readonly linkProviders: {
+    provideLinks: (row: number, callback: (links: unknown) => void) => void;
+  }[] = [];
 
   private readonly versions = ["6"];
   private version = "6";
@@ -94,6 +98,8 @@ export class FakeTerminal {
   private readonly title = new Emitter<string>();
   private readonly selectionChanged = new Emitter<void>();
   readonly onSelectionChange = this.selectionChanged.event;
+  private readonly scrolled = new Emitter<number>();
+  readonly onScroll = this.scrolled.event;
   readonly onData = this.data.event;
   readonly onBinary = this.binary.event;
   readonly onResize = this.resized.event;
@@ -139,6 +145,13 @@ export class FakeTerminal {
     this.rows = rows;
     this.resizes.push({ cols, rows });
     this.resized.fire({ cols, rows });
+  }
+
+  registerLinkProvider(provider: {
+    provideLinks: (row: number, callback: (links: unknown) => void) => void;
+  }) {
+    this.linkProviders.push(provider);
+    return { dispose: () => undefined };
   }
 
   attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean): void {
@@ -293,7 +306,13 @@ export class FakeUnicodeGraphemesAddon {
 }
 
 export class FakeWebLinksAddon {
-  constructor(readonly handler: (event: MouseEvent, uri: string) => void) {}
+  constructor(
+    readonly handler: (event: MouseEvent, uri: string) => void,
+    readonly options: {
+      hover?: (event: MouseEvent, uri: string) => void;
+      leave?: (event: MouseEvent, uri: string) => void;
+    } = {},
+  ) {}
 }
 
 /** A `ResizeObserver` that fires when a test says so. */

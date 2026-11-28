@@ -4,6 +4,15 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { WebglAddon } from "@xterm/addon-webgl";
 import { type ITerminalOptions, Terminal } from "@xterm/xterm";
 
+import {
+  FileLinkProvider,
+  type LinkHost,
+  linkActionOf,
+  linkModifier,
+  LinkTooltip,
+} from "../links/fileLinkProvider";
+import { OutputRate } from "../links/outputRate";
+import { parseFileUri } from "../links/pathDetection";
 import { reportError } from "../lib/errorReporting";
 import {
   ackSession,
@@ -12,6 +21,7 @@ import {
   type LaunchMode,
   logFrontendEvent,
   openExternalUrl,
+  type ResolvedPath,
   readClipboardText,
   reportSessionCwd,
   reportSessionTitle,
@@ -175,6 +185,11 @@ export interface TerminalControllerOptions {
   size?: { cols: number; rows: number };
   /** The WebGL contexts the terminals share. The one of the window by default. */
   webglBudget?: WebglBudget;
+  /**
+   * What file paths printed in the terminal open: without it, only web
+   * links are links.
+   */
+  links?: LinkHost;
 }
 
 interface PendingInput {
@@ -291,6 +306,13 @@ export class TerminalController implements WebglHolder {
   private titleTimer: ReturnType<typeof setTimeout> | null = null;
   private pendingTitle: string | null = null;
 
+  /** How fast output arrives, to leave links alone during a flood. */
+  private readonly outputRate = new OutputRate();
+  private readonly linkTooltip = new LinkTooltip();
+  private readonly links: LinkHost | null;
+  /** The file paths of the terminal, when there is somewhere to open them. */
+  readonly fileLinks: FileLinkProvider | null = null;
+
   constructor(options: TerminalControllerOptions) {
     this.config = options.config ?? DEFAULT_TERMINAL_CONFIG;
     this.platform = options.platform ?? detectPlatform();
@@ -298,15 +320,26 @@ export class TerminalController implements WebglHolder {
     this.sessionId = options.sessionId;
     this.autoStart = options.autoStart ?? "fresh";
     this.webglBudget = options.webglBudget ?? webglBudget;
+    this.links = options.links ?? null;
 
     this.terminal = new Terminal({
       ...xtermOptions(this.config),
       ...(options.size ? { cols: options.size.cols, rows: options.size.rows } : {}),
       // OSC 8 hyperlinks. The default handler asks for confirmation in a
       // dialog and opens a browser window, neither of which exists here.
+      // `file://` ones open in the preview, like the paths of the text;
+      // `activate` refuses every other scheme but http and https.
       linkHandler: {
+        allowNonHttpProtocols: true,
         activate: (event, uri) => {
-          this.openLink(event, uri);
+          if (/^file:/i.test(uri)) this.openFileUri(event, uri);
+          else this.openLink(event, uri);
+        },
+        hover: (event, uri) => {
+          this.showLinkTooltip(event, uri);
+        },
+        leave: () => {
+          this.linkTooltip.hide();
         },
       },
     });
@@ -319,10 +352,35 @@ export class TerminalController implements WebglHolder {
 
     this.terminal.loadAddon(this.fitAddon);
     this.terminal.loadAddon(
-      new WebLinksAddon((event, uri) => {
-        this.openLink(event, uri);
-      }),
+      new WebLinksAddon(
+        (event, uri) => {
+          this.openLink(event, uri);
+        },
+        {
+          hover: (event, uri) => {
+            this.showLinkTooltip(event, uri);
+          },
+          leave: () => {
+            this.linkTooltip.hide();
+          },
+        },
+      ),
     );
+    if (this.links) {
+      this.fileLinks = new FileLinkProvider(
+        this.terminal,
+        this.sessionId,
+        this.links,
+        this.platform,
+        this.outputRate,
+        this.linkTooltip,
+      );
+      this.terminal.registerLinkProvider(this.fileLinks);
+      // Rows that scroll into view are checked ahead too, once things settle.
+      this.terminal.onScroll(() => {
+        this.fileLinks?.noteOutput();
+      });
+    }
 
     this.terminal.attachCustomKeyEventHandler((event) => this.handleKey(event));
     this.terminal.onData((data) => {
@@ -513,6 +571,8 @@ export class TerminalController implements WebglHolder {
     this.titleTimer = null;
     this.terminalId = null;
     this.listeners.clear();
+    this.fileLinks?.dispose();
+    this.linkTooltip.hide();
     this.terminal.dispose();
   }
 
@@ -654,6 +714,8 @@ export class TerminalController implements WebglHolder {
 
   private handleOutput(generation: number, bytes: Uint8Array): void {
     if (generation !== this.generation) return;
+    this.outputRate.record(bytes.length);
+    this.fileLinks?.noteOutput();
     // Acknowledged once xterm.js has parsed the bytes, not when they
     // arrive: acknowledging on receipt would hide the backlog of xterm.js
     // from the flow control, which exists to bound exactly that.
@@ -883,6 +945,43 @@ export class TerminalController implements WebglHolder {
     this.backend.openExternalUrl(url.href).catch((error: unknown) => {
       reportError("terminal-link", error);
     });
+  }
+
+  /**
+   * A `file://` link of the program (OSC 8) clicked: the file opens in the
+   * preview, or in the editor with Shift, as the paths of the text do.
+   */
+  private openFileUri(event: MouseEvent, uri: string): void {
+    const links = this.links;
+    const action = linkActionOf(event, this.platform);
+    const parsed = parseFileUri(uri);
+    if (!links || !action || !parsed) return;
+    void links.resolver.first(this.sessionId, [parsed.path]).then((resolved) => {
+      if (!resolved || this.disposed) return;
+      const target: ResolvedPath = {
+        ...resolved,
+        ...(parsed.line === undefined ? {} : { line: parsed.line }),
+        ...(parsed.column === undefined ? {} : { column: parsed.column }),
+      };
+      links.openPath(this.sessionId, target, action);
+    });
+  }
+
+  private showLinkTooltip(event: MouseEvent, uri: string): void {
+    const keys = linkModifier(this.platform);
+    const text = /^file:/i.test(uri)
+      ? this.links
+        ? `Preview (${keys.preview}) · Open in the editor (${keys.external})`
+        : null
+      : /^https?:/i.test(uri)
+        ? `Open in the browser (${keys.preview})`
+        : null;
+    if (text !== null) this.linkTooltip.show(this.terminal.element, event, text);
+  }
+
+  /** The file path printed last in this terminal that exists, if any. */
+  lastPrintedPath(): Promise<ResolvedPath | null> {
+    return this.fileLinks?.lastPrintedPath() ?? Promise.resolve(null);
   }
 
   // --- Size ----------------------------------------------------------------
