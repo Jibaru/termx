@@ -1,7 +1,7 @@
 {
   "name": "termx",
   "version": "@VERSION@",
-  "description": "Tells termx what each Claude Code session it hosts is doing: working, waiting for permission or for you, done. Does nothing outside termx.",
+  "description": "Tells termx what each Claude Code session it hosts is doing (working, waiting for permission or for you, done), and lets Claude configure termx through a skill, an MCP server and the termx command. Does nothing outside termx.",
   "author": {
     "name": "termx"
   },
@@ -9,5 +9,5 @@
   "repository": "https://github.com/Jibaru/termx",
   "license": "MIT",
   "defaultEnabled": false,
-  "keywords": ["termx", "terminal", "status"]
+  "keywords": ["termx", "terminal", "status", "configuration"]
 }

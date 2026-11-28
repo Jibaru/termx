@@ -302,6 +302,12 @@ fn a_plugin_of_another_version_is_outdated_and_upgraded_without_touching_the_set
     let mut copies: Vec<_> = fs::read_dir(setup.plugin_dir().join("termx").join("bin"))
         .unwrap()
         .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with("termx-cli-")
+        })
         .map(|entry| fs::read(entry.path()).unwrap())
         .collect();
     copies.sort();
@@ -347,6 +353,11 @@ fn the_preview_says_exactly_what_will_change_with_home_as_a_tilde() {
     assert!(text.contains("extraKnownMarketplaces"));
     assert!(text.contains("termx@termx"));
     assert!(text.contains("PreToolUse"));
+    // The skill, the MCP server and what Claude Code asks are said too.
+    assert!(text.contains("termx-config"), "{text}");
+    assert!(text.contains("MCP server"), "{text}");
+    assert!(text.contains("permission mode"), "{text}");
+    assert!(text.contains("no permission rules"), "{text}");
     assert!(!text.contains(&*setup.home.to_string_lossy()), "{text}");
     assert_eq!(
         setup.integration.note().unwrap().as_deref(),
@@ -905,4 +916,176 @@ fn a_record_of_claude_code_with_another_source_type_is_not_ours() {
             .unwrap();
     assert_eq!(left, known);
     assert!(state.join("cache").join("termx").exists());
+}
+
+/// What the plugin directory holds, by path relative to it.
+fn plugin_files(setup: &Setup) -> Vec<String> {
+    fn walk(dir: &Path, root: &Path, out: &mut Vec<String>) {
+        for entry in fs::read_dir(dir).unwrap().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                walk(&path, root, out);
+            } else {
+                out.push(
+                    path.strip_prefix(root)
+                        .unwrap()
+                        .to_string_lossy()
+                        .replace('\\', "/"),
+                );
+            }
+        }
+    }
+    let mut files = Vec::new();
+    walk(setup.plugin_dir(), setup.plugin_dir(), &mut files);
+    files.sort();
+    files
+}
+
+#[test]
+fn installing_writes_the_skill_the_mcp_server_and_the_termx_command() {
+    let setup = Setup::with_settings(MASCOT_SETTINGS);
+
+    setup.integration.install().unwrap();
+
+    let sender = plugin::sender_name(b"the hook sender of this build");
+    let root = setup.plugin_dir().join("termx");
+    let mcp: Value = serde_json::from_slice(&fs::read(root.join(".mcp.json")).unwrap()).unwrap();
+    let server = &mcp["mcpServers"][plugin::MCP_SERVER];
+    assert_eq!(
+        server["command"],
+        format!("${{CLAUDE_PLUGIN_ROOT}}/bin/{sender}")
+    );
+    assert_eq!(server["args"], json!(["mcp"]));
+    assert_eq!(server["env"]["TERMX_TICKET"], "${TERMX_TICKET:-}");
+    let skill =
+        fs::read_to_string(root.join("skills").join(plugin::SKILL).join("SKILL.md")).unwrap();
+    assert!(skill.starts_with("---\nname: termx-config\n"), "{skill}");
+    let script = fs::read_to_string(root.join("bin").join("termx")).unwrap();
+    assert!(script.starts_with("#!/bin/sh\n"));
+    assert!(script.contains(&format!("/{sender}\" \"$@\"")), "{script}");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(root.join("bin").join("termx"))
+            .unwrap()
+            .permissions()
+            .mode();
+        assert_eq!(mode & 0o111, 0o111);
+    }
+    #[cfg(windows)]
+    {
+        let cmd = fs::read_to_string(root.join("bin").join("termx.cmd")).unwrap();
+        assert!(cmd.contains(&sender), "{cmd}");
+    }
+    let files = plugin_files(&setup);
+    for expected in [
+        ".claude-plugin/marketplace.json",
+        "termx/.claude-plugin/plugin.json",
+        "termx/.mcp.json",
+        "termx/README.md",
+        "termx/bin/termx",
+        "termx/hooks/hooks.json",
+        "termx/skills/termx-config/SKILL.md",
+    ] {
+        assert!(
+            files.contains(&expected.to_owned()),
+            "{expected} in {files:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plugin_without_the_new_components_is_upgraded_and_still_given_back_byte_for_byte() {
+    let setup = Setup::with_settings(MASCOT_SETTINGS);
+    setup.integration.install().unwrap();
+    let settings = setup.settings_text();
+    // What the termx of the first plugin format wrote: no skill, no MCP
+    // server, no termx command, an older version.
+    let root = setup.plugin_dir().join("termx");
+    fs::remove_file(root.join(".mcp.json")).unwrap();
+    fs::remove_dir_all(root.join("skills")).unwrap();
+    fs::remove_file(root.join("bin").join("termx")).unwrap();
+    let manifest = root.join(".claude-plugin").join("plugin.json");
+    let older = fs::read_to_string(&manifest)
+        .unwrap()
+        .replace(&plugin::version(), "0.0.0+plugin.1");
+    fs::write(&manifest, older).unwrap();
+    assert_eq!(setup.integration.status().plugin, PluginStatus::Outdated);
+
+    assert!(setup.integration.upgrade().unwrap());
+
+    assert_eq!(setup.integration.status().plugin, PluginStatus::Installed);
+    assert_eq!(
+        setup.settings_text(),
+        settings,
+        "an upgrade leaves the settings alone"
+    );
+    assert!(root.join(".mcp.json").is_file());
+    assert!(
+        root.join("skills")
+            .join("termx-config")
+            .join("SKILL.md")
+            .is_file()
+    );
+    assert!(root.join("bin").join("termx").is_file());
+
+    setup.integration.uninstall().unwrap();
+
+    assert_eq!(setup.settings_text(), MASCOT_SETTINGS);
+    assert!(!setup.plugin_dir().exists());
+}
+
+#[test]
+fn a_new_termx_cli_is_what_the_termx_command_and_the_mcp_server_run() {
+    let setup = Setup::with_settings(MASCOT_SETTINGS);
+    setup.integration.install().unwrap();
+    // Same length, other content: another build.
+    fs::write(
+        &setup.integration.paths().sender,
+        b"the hook sender of that build",
+    )
+    .unwrap();
+
+    assert!(setup.integration.upgrade().unwrap());
+
+    let sender = plugin::sender_name(b"the hook sender of that build");
+    let root = setup.plugin_dir().join("termx");
+    assert!(
+        fs::read_to_string(root.join("bin").join("termx"))
+            .unwrap()
+            .contains(&sender)
+    );
+    assert!(
+        fs::read_to_string(root.join(".mcp.json"))
+            .unwrap()
+            .contains(&sender)
+    );
+    assert_eq!(
+        fs::read(root.join("bin").join(&sender)).unwrap(),
+        b"the hook sender of that build"
+    );
+}
+
+#[test]
+fn the_data_folder_claude_code_made_goes_only_when_empty() {
+    for (content, removed) in [(false, true), (true, false)] {
+        let setup = Setup::with_settings(MASCOT_SETTINGS);
+        setup.integration.install().unwrap();
+        let data = setup
+            .integration
+            .paths()
+            .config_dir
+            .join("plugins")
+            .join("data")
+            .join("termx-termx");
+        fs::create_dir_all(&data).unwrap();
+        if content {
+            fs::write(data.join("kept"), b"x").unwrap();
+        }
+
+        setup.integration.uninstall().unwrap();
+
+        assert_eq!(!data.exists(), removed, "content: {content}");
+        assert_eq!(setup.settings_text(), MASCOT_SETTINGS);
+    }
 }

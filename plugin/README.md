@@ -2,7 +2,8 @@
 
 This plugin tells [termx](https://github.com/Jibaru/termx) what each Claude
 Code session it hosts is doing, so that its sidebar can show it: working,
-waiting for your permission, waiting for your answer, done.
+waiting for your permission, waiting for your answer, done. It also lets
+Claude change the settings of termx when you ask it to.
 
 termx installs it itself, only after asking you, and can remove it again.
 You do not install it by hand.
@@ -30,10 +31,31 @@ It registers one hook for each of these events of Claude Code:
 Every hook but `SessionEnd` is asynchronous, so Claude Code never waits for
 it, and the program gives up on termx after 300 ms.
 
+## Configuring termx with Claude
+
+- **A skill**, `termx-config` (`skills/termx-config/SKILL.md`), tells Claude
+  how termx is configured and how to change it safely: through the tools
+  below, validated, explaining each change and offering to undo it.
+- **An MCP server**, `termx` (`.mcp.json`), runs `termx-cli mcp`. Its tools
+  read and change the configuration, list and preview themes, change key
+  bindings, list and open sessions, show a file in the preview pane and send
+  a notification. They only work inside termx; outside, each says so. None
+  returns what a terminal printed, the content of a file or a secret.
+- **The `termx` command** (`bin/termx`), on the `PATH` of Claude's Bash tool
+  while the plugin is enabled: `termx config set font.size 16`,
+  `termx theme list`, `termx --help`.
+
+Claude Code starts the MCP server of an enabled plugin by itself. Whether
+you are asked before a tool runs is up to its permission mode: auto mode
+reviews each call, Manual mode asks you. The plugin adds no permission
+rules to your settings; the skill only lets Claude read the configuration,
+themes and key bindings without asking, during the turn it is used in.
+
 ## The files here
 
-`.claude-plugin/plugin.json` and `hooks/hooks.json` are templates: termx
-fills in its version (`@VERSION@`) and the path of its copy of
-`termx-cli` (`@TERMX_CLI@`) when it writes the plugin on your machine. See
+`.claude-plugin/plugin.json`, `hooks/hooks.json`, `.mcp.json` and
+`bin/termx*` are templates: termx fills in its version (`@VERSION@`) and the
+path or name of its copy of `termx-cli` (`@TERMX_CLI@`, `@TERMX_CLI_NAME@`)
+when it writes the plugin on your machine. See
 `crates/termx-core/src/claude.rs` for where it goes and what changes in
 your Claude Code settings.
