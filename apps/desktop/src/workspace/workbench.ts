@@ -300,6 +300,11 @@ export class Workbench {
     if (session) this.terminals.get(session.id)?.focus();
   }
 
+  /** Gives the keyboard back to the terminal of the focused pane. */
+  returnFocus = (): void => {
+    this.focusTerminal();
+  };
+
   // --- Start-up --------------------------------------------------------------
 
   /**

@@ -12,7 +12,14 @@ import {
 import { describeState, failureLabel, statusOf } from "../workspace/describe";
 import { buildSidebar } from "../workspace/grouping";
 import { visibleSessions } from "../workspace/layoutTree";
-import { BranchIcon, CloseIcon, ResumeIcon, SplitDownIcon, SplitRightIcon } from "../icons/glyphs";
+import {
+  BranchIcon,
+  ChangesIcon,
+  CloseIcon,
+  ResumeIcon,
+  SplitDownIcon,
+  SplitRightIcon,
+} from "../icons/glyphs";
 import { KindIcon } from "../icons/KindIcon";
 import { StatusIcon } from "../icons/StatusIcon";
 import { AgentSlot } from "./AgentSlot";
@@ -40,6 +47,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
   const splitRight = useShortcut("splitRight");
   const splitDown = useShortcut("splitDown");
   const closePane = useShortcut("closePane");
+  const openChanges = useShortcut("openChanges");
   const controller = session ? workbench.terminals.controllerFor(session) : undefined;
   const agentsShown = useAgentsReported();
   const agent = agentsShown ? (session?.agent ?? null) : null;
@@ -88,6 +96,20 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
           <span className="pane-title pane-title-empty">Empty pane</span>
         )}
         <span className="pane-actions">
+          {session?.git && (
+            <button
+              type="button"
+              className="icon-button"
+              data-testid="pane-changes"
+              aria-label={withShortcut("Show the changes of this repository", openChanges)}
+              title={withShortcut("Show the changes of this repository", openChanges)}
+              onClick={() => {
+                workbench.openChanges(session.id);
+              }}
+            >
+              <ChangesIcon />
+            </button>
+          )}
           <button
             type="button"
             className="icon-button"

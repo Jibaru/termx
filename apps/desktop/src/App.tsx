@@ -26,6 +26,9 @@ import {
   ConfirmQuitDialog,
   ConfirmRestartDialog,
 } from "./components/ConfirmCloseDialog";
+import { EdgeResizer } from "./components/EdgeResizer";
+import { PreviewPane } from "./filePreview/PreviewPane";
+import { usePreview } from "./filePreview/usePreview";
 import { PlusIcon, SidebarIcon } from "./icons/glyphs";
 import { LayoutView } from "./components/LayoutView";
 import { NewSessionDialog } from "./components/NewSessionDialog";
@@ -46,6 +49,13 @@ import { detectPlatform, type Platform } from "./lib/platform";
 import { SIDEBAR_DEFAULT_WIDTH } from "./lib/sidebarWidth";
 import { bindingsOf, sidebarOf } from "./config/apply";
 import { useAppliedConfig } from "./config/useAppliedConfig";
+import { isNumber, readPref, writePref } from "./lib/prefs";
+import {
+  clampPreviewWidth,
+  PREVIEW_DEFAULT_WIDTH,
+  PREVIEW_MAX_WIDTH,
+  PREVIEW_MIN_WIDTH,
+} from "./lib/previewWidth";
 import {
   useConfigView,
   useUi,
@@ -69,6 +79,7 @@ interface AppProps {
 
 /** How long after a key a menu command for the same command is its echo. */
 const MENU_ECHO_MS = 400;
+const PREVIEW_WIDTH_PREF = "previewWidth";
 
 /**
  * The window: the session sidebar on the left, and the main area split
@@ -125,6 +136,10 @@ function Window() {
       setSidebarWidth(configWidth);
     }
   }, [configVisible, configWidth]);
+  const preview = usePreview();
+  const [previewWidth, setPreviewWidth] = useState(() =>
+    clampPreviewWidth(readPref(PREVIEW_WIDTH_PREF, PREVIEW_DEFAULT_WIDTH, isNumber)),
+  );
 
   useEffect(() => {
     void workbench.bootstrap();
@@ -160,6 +175,20 @@ function Window() {
       document.querySelector<HTMLElement>('.session-tree [tabindex="0"]')?.focus();
     });
   }, [showSidebar]);
+
+  /** Gives the keyboard to the preview pane, or to `selector` in it, once on screen. */
+  const focusPreview = useCallback((selector?: string) => {
+    let tries = 0;
+    const attempt = () => {
+      const pane = document.querySelector<HTMLElement>(".preview-pane");
+      const target = selector ? pane?.querySelector<HTMLElement>(selector) : pane;
+      if (target) target.focus();
+      // The changes are read first: their list comes a moment later.
+      else if (tries++ < 20) setTimeout(attempt, 50);
+      else pane?.focus();
+    };
+    requestAnimationFrame(attempt);
+  }, []);
 
   const run = useCallback(
     (command: CommandId, target: EventTarget | null) => {
@@ -215,6 +244,23 @@ function Window() {
         case "openSettings":
           workbench.openSettings();
           return;
+        case "togglePreview": {
+          const showing = !workbench.preview.getState().visible;
+          workbench.togglePreview();
+          if (showing) focusPreview();
+          else workbench.returnFocus();
+          return;
+        }
+        case "openChanges":
+          workbench.openChanges();
+          focusPreview(".change-item");
+          return;
+        case "previewLastPath":
+          void workbench.previewLastPath();
+          return;
+        case "findInPreview":
+          workbench.preview.requestFind();
+          return;
         case "renameSession": {
           const row =
             target instanceof Element
@@ -232,7 +278,7 @@ function Window() {
         }
       }
     },
-    [workbench, showSidebar, sidebarVisible, focusSidebar],
+    [workbench, showSidebar, sidebarVisible, focusSidebar, focusPreview],
   );
 
   // A menu command that repeats a key just handled is the same press seen
@@ -289,6 +335,7 @@ function Window() {
 
   const shellStyle = {
     "--sidebar-width": `${String(sidebarWidth)}px`,
+    "--preview-width": `${String(previewWidth)}px`,
   } as CSSProperties;
   const toggleLabel = withShortcut(
     "Show the sidebar",
@@ -300,6 +347,7 @@ function Window() {
     <div
       className="app-shell"
       data-sidebar={sidebarVisible ? "visible" : "hidden"}
+      data-preview={preview.visible ? "visible" : "hidden"}
       style={shellStyle}
     >
       {sidebarVisible ? (
@@ -359,6 +407,25 @@ function Window() {
         <Notices />
         <Hint />
       </main>
+      {preview.visible && (
+        <>
+          <EdgeResizer
+            width={previewWidth}
+            min={PREVIEW_MIN_WIDTH}
+            max={PREVIEW_MAX_WIDTH}
+            side="right"
+            label="Resize the preview"
+            className="preview-resizer"
+            testId="preview-resizer"
+            onResize={setPreviewWidth}
+            onCommit={(width) => {
+              setPreviewWidth(width);
+              writePref(PREVIEW_WIDTH_PREF, width);
+            }}
+          />
+          <PreviewPane />
+        </>
+      )}
       <LiveRegion />
       {ui.dialog.kind === "newSession" && <NewSessionDialog />}
       {ui.dialog.kind === "confirmClose" && <ConfirmCloseDialog session={ui.dialog.session} />}

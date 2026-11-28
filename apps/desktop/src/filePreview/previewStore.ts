@@ -10,6 +10,7 @@ import {
   type SessionId,
 } from "../lib/ipc";
 import type { PreviewBackend } from "./backend";
+import { isLocalImageUrl } from "./urls";
 
 /**
  * What the preview pane shows, and the way back to what it showed before.
@@ -58,6 +59,8 @@ export interface PreviewState {
    * changed.
    */
   revision: number;
+  /** Counts the requests to search in the file (Cmd+F, Ctrl+F in the pane). */
+  findRequest: number;
 }
 
 /** How many targets the history keeps. */
@@ -71,6 +74,7 @@ const INITIAL: PreviewState = {
   diff: null,
   changes: null,
   revision: 0,
+  findRequest: 0,
 };
 
 export interface PreviewStoreOptions {
@@ -173,6 +177,42 @@ export class PreviewStore {
     if (current?.kind !== "file" || current.mode === mode) return;
     this.replaceCurrent({ ...current, mode });
     this.load(false);
+  };
+
+  /** Opens the search of the file shown. */
+  requestFind = (): void => {
+    this.set({ visible: true, findRequest: this.state.findRequest + 1 });
+  };
+
+  /**
+   * Where an image of the Markdown file shown, relative to it, can be
+   * loaded from: the asset URL of the file, or `null` when it is not an
+   * image termx may show.
+   */
+  imageUrlFor = async (src: string): Promise<string | null> => {
+    const current = this.current;
+    if (current?.kind !== "file") return null;
+    const path = src.split(/[?#]/, 1)[0] ?? "";
+    if (path === "") return null;
+    let decoded = path;
+    try {
+      decoded = decodeURIComponent(path);
+    } catch {
+      // As written.
+    }
+    const absolute = decoded.startsWith("/")
+      ? decoded
+      : joinPath(parentOf(current.file.path), decoded);
+    const resolved = await this.resolver.first(current.sessionId, [normalise(absolute)]);
+    if (!resolved) return null;
+    try {
+      const content = await this.backend.readPreview({ token: resolved.token });
+      return content.kind === "image" && content.imageUrl && isLocalImageUrl(content.imageUrl)
+        ? content.imageUrl
+        : null;
+    } catch {
+      return null;
+    }
   };
 
   /** Reads what is shown again. */
