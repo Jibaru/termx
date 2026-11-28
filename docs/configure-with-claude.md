@@ -1,0 +1,106 @@
+# Configuring termx with Claude
+
+Once the [Claude Code integration](claude-code.md) is installed, any Claude
+Code session running in termx can change termx for you: ask it to "make the
+font bigger", "use a light theme", "bind Cmd+Shift+K to clear the terminal"
+or "turn off done notifications". **Configure termx with Claude**, at the
+bottom of the sidebar, opens a Claude Code session named "Configure termx"
+in the folder of the configuration (or shows the one already open) for
+exactly that.
+
+Every change goes through termx: it is checked against the schema of the
+configuration before anything is written, applied at once, and Claude is
+told what changed so that it can tell you and offer to put it back. termx
+keeps the comments and order of your `config.toml`.
+
+The integration gives Claude three things, all inside termx's own plugin:
+
+- the **`termx-config` skill**, which explains how termx is configured and
+  how to change it safely;
+- the **`termx` MCP server**, whose tools are listed below;
+- the **`termx` command**, on the `PATH` of Claude's Bash tool.
+
+## What Claude Code asks you
+
+Claude Code starts the MCP server of an enabled plugin by itself, without a
+separate approval. Whether you are asked before a tool runs depends on your
+permission mode: in auto mode (the default since Claude Code 2.1.283) its
+classifier reviews each call; in Manual mode it asks you, and you can allow
+a tool for good from the prompt or with `/permissions`, where the tools are
+named `mcp__plugin_termx_termx__<tool>`. termx adds no permission rules to
+your settings. The skill lets Claude read the configuration, themes and key
+bindings without asking during the turn it is used in; changing anything
+follows your permission mode.
+
+To turn the server off without removing the integration, toggle
+`plugin:termx:termx` off in `/mcp`.
+
+## The `termx` command
+
+Inside a terminal of termx (and in Claude's Bash tool):
+
+| Command                                                                                          | What it does                                                                           |
+| ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `termx config get [key]`                                                                         | The configuration in effect, or one key or table of it.                                |
+| `termx config set <key> <value> [--dry-run]`                                                     | Changes a key; the value is JSON when it reads as JSON (`16`, `true`), text otherwise. |
+| `termx config unset <key> [--dry-run]`                                                           | Removes a key from the file: its default again.                                        |
+| `termx config path`                                                                              | The path of `config.toml`.                                                             |
+| `termx config validate [file]`                                                                   | Checks a file (the one in use by default).                                             |
+| `termx config schema`                                                                            | The JSON Schema of `config.toml`.                                                      |
+| `termx theme list`                                                                               | The themes; the current one is marked with `*`.                                        |
+| `termx theme preview <name> [--seconds N]`                                                       | Shows a theme for a while without saving it.                                           |
+| `termx theme keep` / `termx theme revert`                                                        | Saves the theme previewed, or goes back now.                                           |
+| `termx theme set <name>`                                                                         | Saves a theme.                                                                         |
+| `termx keys list`                                                                                | Actions, their keys, and the reserved keys.                                            |
+| `termx keys set <action> <key>` / `termx keys reset <action>`                                    | Binds a key, or gives the default back.                                                |
+| `termx session list`                                                                             | Sessions: identifier, kind, state, title, folder.                                      |
+| `termx session new [--kind claude\|shell\|background] [--cwd DIR] [--command CMD] [--name NAME]` | Opens a session and shows it.                                                          |
+| `termx open <path[:line[:column]]>`                                                              | Shows a file in the preview pane, next to this session.                                |
+| `termx notify <title> [body]`                                                                    | A notification of the system; a few at once, then one every 10 s.                      |
+
+`--json` prints JSON for programs (errors as `{"error": {"kind",
+"message", "details"}}`), and `--help` works on every command.
+
+| Exit status | Meaning                                                      |
+| ----------- | ------------------------------------------------------------ |
+| 0           | Done.                                                        |
+| 1           | termx refused it or it failed (a theme that does not exist). |
+| 2           | Wrong arguments.                                             |
+| 3           | Not inside termx, or termx cannot be reached.                |
+| 4           | The configuration would not be valid: nothing was written.   |
+| 5           | Asked too often (notifications).                             |
+
+**Outside termx** there is no window to talk to, and nothing outside termx
+may drive it. The configuration commands then work on `config.toml`
+directly, validating every change with the same code termx uses (a running
+termx picks the change up when it reloads the file); the other commands
+explain that they need termx and exit with 3.
+
+The command is the program `termx-cli`, which termx ships next to itself;
+the plugin's `bin/termx` runs its copy of it.
+
+## The MCP tools
+
+| Tool                | What it does                                                                                  |
+| ------------------- | --------------------------------------------------------------------------------------------- |
+| `get_config`        | The configuration in effect, or a key or table, and the file's problems.                      |
+| `get_config_schema` | The JSON Schema of `config.toml`.                                                             |
+| `set_config`        | Changes keys, all or none, after validation; returns before and after. `dry_run` checks only. |
+| `list_themes`       | The themes, their appearance, the current one.                                                |
+| `preview_theme`     | Shows a theme for up to 120 s without saving it.                                              |
+| `end_theme_preview` | Saves the previewed theme (`keep: true`) or goes back.                                        |
+| `set_theme`         | Saves a theme.                                                                                |
+| `list_keybindings`  | Actions, keys, defaults and reserved keys.                                                    |
+| `set_keybinding`    | Binds a key to an action, or the default back (`key: null`).                                  |
+| `list_sessions`     | The sessions, without anything they printed.                                                  |
+| `open_session`      | Opens a Claude Code, shell or background session.                                             |
+| `open_preview`      | Shows a file in the preview pane; nothing of it is returned.                                  |
+| `notify`            | A notification of the system, rate limited.                                                   |
+
+The server speaks MCP over standard input and output, with the
+`initialize` handshake (versions 2024-11-05 to 2025-11-25) and with
+per-request metadata (2026-07-28). Outside termx its tools are listed but
+each answers that it only works inside termx. No tool returns what a
+terminal printed, the content of a file, or a secret.
+
+They all use the [socket protocol](protocol.md), version 2.

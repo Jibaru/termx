@@ -101,6 +101,16 @@ termx says so there and installs nothing.
 - A session whose state termx can no longer vouch for is shown dimmed,
   with when it last reported, and never as waiting.
 
+### Configuring termx with Claude
+
+With the integration installed, any Claude Code session in termx can change
+termx when you ask ("make the font bigger", "use a light theme"), through a
+skill, an MCP server and the `termx` command of the plugin; **Configure
+termx with Claude**, at the bottom of the sidebar, opens a session for it.
+Every change is validated before it is written and applied at once. See
+[Configuring termx with Claude](docs/configure-with-claude.md), and the
+[socket protocol](docs/protocol.md) the command and the server speak.
+
 ## Files and changes
 
 File paths a terminal prints are links once termx has checked that the
@@ -204,7 +214,7 @@ termx is a [Tauri 2](https://v2.tauri.app) application.
 | `e2e`                    | End-to-end tests, which drive the real application.            |
 | `plugin`                 | The Claude Code plugin termx installs, as a template.          |
 | `crates/termx-protocol`  | The wire protocol of the local socket of termx.                |
-| `crates/termx-cli`       | `termx-cli`, the hook sender the plugin runs.                  |
+| `crates/termx-cli`       | `termx-cli`: the hook sender, the `termx` command, MCP server. |
 
 ## Prerequisites
 
