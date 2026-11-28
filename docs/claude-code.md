@@ -86,10 +86,11 @@ after 250 ms reading its input and 300 ms waiting for termx.
 
 When a session starts to wait for you, termx shows a notification of the
 system, once the wait lasted two seconds, and at most one every 30 seconds
-per session. There is none for the session in the pane you are working in
-while the termx window is in front: it is already in front of you. If you
-switch to another application or pane while it still waits, the
-notification comes then. "Done" notifications are off until you turn them
+per session. There is none for a session shown in a pane while the termx
+window is in front: it is already in front of you, and moving to another
+pane changes nothing. If you switch to another application, hide termx, or
+the session leaves every pane while it still waits, the notification comes
+then. "Done" notifications are off until you turn them
 on, at the bottom of the sidebar.
 
 On macOS termx asks the system for permission when you install the
