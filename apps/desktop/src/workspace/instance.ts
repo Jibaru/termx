@@ -1,5 +1,6 @@
 import { TAURI_CLAUDE } from "../claude/backend";
 import { TAURI_CONFIG } from "../config/backend";
+import { TAURI_PREVIEW } from "../filePreview/backend";
 import { sessionStore } from "../terminal/sessionStore";
 import { Workbench } from "./workbench";
 import { WorkspaceStore } from "./workspaceStore";
@@ -11,4 +12,5 @@ import { WorkspaceStore } from "./workspaceStore";
 export const defaultWorkbench = new Workbench(new WorkspaceStore(), sessionStore, {
   claude: TAURI_CLAUDE,
   config: TAURI_CONFIG,
+  preview: TAURI_PREVIEW,
 });

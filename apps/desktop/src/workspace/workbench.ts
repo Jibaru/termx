@@ -6,12 +6,17 @@ import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
 import { type ConfigBackend, NO_CONFIG } from "../config/backend";
 import { ConfigStore } from "../config/configStore";
 import { ClaudeIntegrationStore } from "../claude/integration";
+import { NO_PREVIEW, type PreviewBackend } from "../filePreview/backend";
+import { PreviewStore } from "../filePreview/previewStore";
+import type { LinkAction, LinkHost } from "../links/fileLinkProvider";
+import { PathResolver } from "../links/pathResolver";
 import { reportError } from "../lib/errorReporting";
 import { type FocusSource, windowFocusSource } from "../lib/windowFocus";
 import {
   isCommandError,
   NO_SESSION,
   type NewSession,
+  type ResolvedPath,
   type Session,
   type SessionId,
   type SplitDirection,
@@ -110,6 +115,8 @@ export interface WorkbenchOptions {
   focus?: FocusSource;
   /** The commands of the configuration; none when omitted (the defaults stay). */
   config?: ConfigBackend;
+  /** The commands of links and of the preview pane; none when omitted. */
+  preview?: PreviewBackend;
 }
 
 export class Workbench {
@@ -130,6 +137,10 @@ export class Workbench {
   readonly attention: AttentionMonitor;
   /** Whether the user can be looking at the window. */
   readonly focus: FocusSource;
+  /** What the preview pane shows. */
+  readonly preview: PreviewStore;
+  /** What the file paths of the terminals open. */
+  readonly links: LinkHost;
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -148,6 +159,11 @@ export class Workbench {
       focus: this.focus,
       announce: this.announce,
     });
+    const previewBackend = options.preview ?? NO_PREVIEW;
+    const resolver = new PathResolver(previewBackend.resolvePaths);
+    this.preview = new PreviewStore(previewBackend, resolver, { hint: this.hint });
+    this.links = { resolver, openPath: this.openPath };
+    terminals.setLinkHost(this.links);
   }
 
   private get backend() {
@@ -558,6 +574,42 @@ export class Workbench {
     if (id === NO_SESSION) return;
     if (this.session(id)) void this.activate(id);
     else this.hint("That session was closed.");
+  };
+
+  // --- Links and the preview ---------------------------------------------------
+
+  /** A path of a terminal was clicked: preview it, or open it in the editor. */
+  openPath = (sessionId: SessionId, target: ResolvedPath, action: LinkAction): void => {
+    if (action === "external") void this.preview.openExternally(target);
+    else this.preview.open(sessionId, target);
+  };
+
+  /** Shows or hides the preview pane. */
+  togglePreview = (): void => {
+    this.preview.toggle();
+  };
+
+  /** Shows what changed in the repository of a session, the focused one by default. */
+  openChanges = (id?: SessionId): void => {
+    const session = id === undefined ? this.focusedSession() : this.session(id);
+    if (!session) {
+      this.hint("Show a session in a pane to see what changed in its repository.");
+      return;
+    }
+    this.preview.openChanges(session.id);
+  };
+
+  /** Previews the file path printed last in the focused session. */
+  previewLastPath = async (): Promise<void> => {
+    const session = this.focusedSession();
+    const controller = session ? this.terminals.get(session.id) : undefined;
+    if (!session || !controller) {
+      this.hint("Show a session in a pane to preview the files it printed.");
+      return;
+    }
+    const target = await controller.lastPrintedPath();
+    if (target) this.preview.open(session.id, target);
+    else this.hint("No file path was printed in this session.");
   };
 
   // --- The Claude Code integration ---------------------------------------------

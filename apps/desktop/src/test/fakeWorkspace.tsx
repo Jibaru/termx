@@ -12,6 +12,7 @@ import { Workbench } from "../workspace/workbench";
 import { type WorkspaceBackend, WorkspaceStore } from "../workspace/workspaceStore";
 import { fakeClaude } from "./fakeClaude";
 import { defaultView, fakeConfig } from "./fakeConfig";
+import { fakePreview } from "./fakePreview";
 import { recordIPC } from "./ipcRecorder";
 import { settle } from "./terminalHarness";
 
@@ -124,6 +125,8 @@ export interface FakeController {
   startDetached: ReturnType<typeof vi.fn>;
   reattach: ReturnType<typeof vi.fn>;
   setConfig: ReturnType<typeof vi.fn>;
+  /** What "Preview the last file path" finds: nothing unless a test says. */
+  lastPrintedPath: ReturnType<typeof vi.fn>;
   getStatus: () => TerminalStatus;
 }
 
@@ -147,6 +150,7 @@ export function fakeTerminals() {
         controller.status = { kind: "running", terminal: 99 };
       }),
       setConfig: vi.fn(),
+      lastPrintedPath: vi.fn(() => Promise.resolve(null)),
       getStatus: () => controller.status,
     };
     controllers.push(controller);
@@ -170,6 +174,8 @@ export async function renderApp(
     focus?: FocusSource;
     /** `config.toml`; the defaults, without a file, when omitted. */
     config?: ReturnType<typeof fakeConfig>;
+    /** The preview commands; none when omitted. */
+    preview?: ReturnType<typeof fakePreview>;
   } = {},
 ) {
   const ipc = recordIPC((command) => (command === "core_version" ? "0.0.0" : undefined));
@@ -177,10 +183,12 @@ export async function renderApp(
   const terminals = fakeTerminals();
   const claude = options.claude ?? fakeClaude();
   const config = options.config ?? fakeConfig(defaultView(options.platform ?? "linux"));
+  const preview = options.preview ?? fakePreview();
   const workbench = new Workbench(new WorkspaceStore(fake.backend), terminals.store, {
     claude: claude.backend,
     focus: options.focus ?? manualFocusSource(),
     config: config.backend,
+    preview: preview.backend,
   });
   const view = render(
     <App
@@ -208,7 +216,19 @@ export async function renderApp(
       config.edit(change);
     });
   };
-  return { ...fake, ...terminals, ipc, workbench, view, push, update, claude, config, editConfig };
+  return {
+    ...fake,
+    ...terminals,
+    ipc,
+    workbench,
+    view,
+    push,
+    update,
+    claude,
+    config,
+    editConfig,
+    preview,
+  };
 }
 
 /** Lets the calls in flight finish, inside `act`. */
