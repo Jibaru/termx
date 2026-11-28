@@ -1,12 +1,14 @@
 //! Wires the Claude Code integration of `termx-core` into the application:
-//! the local socket the hooks report to, and the plugin installer.
+//! the local socket the hooks, the `termx` command and its MCP server talk
+//! to, and the plugin installer.
 //!
 //! [`ClaudeState`] starts the socket ([`termx_core::socket`]) when the
-//! application starts, hands what the hooks report to the workspace, and
-//! gives the workspace the address and the ticket of the socket, which every
-//! session started from then on receives in its environment. Without a
-//! socket (it could not be created), termx works as before, without agent
-//! states.
+//! application starts, answers it with a [`Controller`] (the reports of the
+//! hooks go to the workspace, the other operations to the configuration
+//! and the window), and gives the workspace the address and the ticket of
+//! the socket, which every session started from then on receives in its
+//! environment. Without a socket (it could not be created), termx works as
+//! before, without agent states and without the `termx` command.
 //!
 //! It also owns the [`Integration`] behind the commands of the
 //! integration ([`crate::commands::claude`]). Once the application runs,
@@ -15,18 +17,20 @@
 //! [`CHECK_INTERVAL`] for changes made elsewhere.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, PoisonError, Weak};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::claude::{Integration, IntegrationStatus, Paths};
+use termx_core::control::{Controller, Ui, UiError};
 use termx_core::diagnostics::tracing::{info, warn};
 use termx_core::socket::{Server, ServerConfig};
-use termx_core::workspace::{AgentChannel, SessionKey, Workspace, WorkspaceError};
-use termx_protocol::{ErrorKind, Op, Response};
+use termx_core::workspace::{AgentChannel, SessionKey, Workspace};
 
 /// Application state for the Claude Code integration, managed by Tauri.
 pub struct ClaudeState {
     integration: Integration,
+    controller: Arc<Controller>,
+    ui: Arc<WindowUi>,
     server: Mutex<Option<Server>>,
     /// The status the window was last given, to tell it when it changes.
     last: Mutex<Option<IntegrationStatus>>,
@@ -50,9 +54,14 @@ impl ClaudeState {
         }
         let integration = Integration::new(paths);
 
-        let weak = Arc::downgrade(workspace);
+        let ui = Arc::new(WindowUi::default());
+        let controller = Arc::new(Controller::new(
+            workspace,
+            termx_core::control::direct_config(),
+            Arc::clone(&ui) as Arc<dyn Ui>,
+        ));
         let server = match Server::start(
-            Arc::new(move |op| handle(&weak, op)),
+            Arc::clone(&controller) as Arc<dyn termx_core::socket::Handler>,
             ServerConfig::default(),
         ) {
             Ok(server) => {
@@ -71,18 +80,35 @@ impl ClaudeState {
         Self {
             last: Mutex::new(Some(integration.status())),
             integration,
+            controller,
+            ui,
             server: Mutex::new(server),
         }
     }
 
-    /// The integration at `integration`, without a socket: for tests.
+    /// The integration at `integration`, for `workspace`, without a
+    /// socket: for tests.
     #[must_use]
-    pub fn with_integration(integration: Integration) -> Self {
+    pub fn with_integration(integration: Integration, workspace: &Arc<Workspace>) -> Self {
+        let ui = Arc::new(WindowUi::default());
+        // The home directory of the test, never the real one.
+        let home = integration.paths().home.clone();
         Self {
             last: Mutex::new(Some(integration.status())),
+            controller: Arc::new(
+                Controller::new(workspace, None, Arc::clone(&ui) as Arc<dyn Ui>).with_home(home),
+            ),
             integration,
+            ui,
             server: Mutex::new(None),
         }
+    }
+
+    /// What answers the socket, and opens the session that configures
+    /// termx.
+    #[must_use]
+    pub fn controller(&self) -> &Controller {
+        &self.controller
     }
 
     /// The installer.
@@ -124,6 +150,9 @@ impl ClaudeState {
     /// something else changed it (the settings edited by hand, Claude Code
     /// installed), telling the window with [`CHANGED_EVENT`].
     pub fn watch<R: Runtime>(app: &AppHandle<R>) {
+        if let Some(state) = app.try_state::<Self>() {
+            state.ui.attach(app);
+        }
         let app = app.clone();
         let spawned = std::thread::Builder::new()
             .name("termx-claude-watch".to_owned())
@@ -154,26 +183,49 @@ impl ClaudeState {
 /// How often [`ClaudeState::watch`] looks at the integration again.
 pub const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
-/// What the socket does with a request: a report of a hook goes to the
-/// workspace.
-fn handle(workspace: &Weak<Workspace>, op: Op) -> Response {
-    let Some(workspace) = workspace.upgrade() else {
-        return Response::error(ErrorKind::Internal, "termx is quitting");
-    };
-    match op {
-        Op::Ping => Response::pong(termx_core::version()),
-        Op::Hook { session, event } => {
-            let Ok(key) = SessionKey::from_raw(session) else {
-                return Response::error(ErrorKind::UnknownSession, "no such session");
-            };
-            match workspace.report_hook(&key, &event) {
-                Ok(_) => Response::ok(),
-                Err(WorkspaceError::UnknownSession(_)) => {
-                    Response::error(ErrorKind::UnknownSession, "no such session")
-                }
-                Err(_) => Response::error(ErrorKind::Internal, "the report could not be applied"),
-            }
+/// What the operations of the socket do in the window: notifications, and
+/// the preview pane. Until the window runs, nothing.
+#[derive(Default)]
+pub struct WindowUi {
+    notify: OnceLock<Notifier>,
+}
+
+/// Shows a notification about a session.
+type Notifier = Box<dyn Fn(&str, &str, Option<&SessionKey>) + Send + Sync>;
+
+impl WindowUi {
+    /// Lets the operations reach the window of `app`.
+    pub fn attach<R: Runtime>(&self, app: &AppHandle<R>) {
+        let app = app.clone();
+        let _ = self.notify.set(Box::new(move |title, body, session| {
+            crate::notify::show(
+                &app,
+                title,
+                body,
+                session.map(ToString::to_string).unwrap_or_default(),
+            );
+        }));
+    }
+}
+
+impl Ui for WindowUi {
+    fn notify(&self, title: &str, body: &str, session: Option<&SessionKey>) {
+        if let Some(notify) = self.notify.get() {
+            notify(title, body, session);
         }
+    }
+
+    fn open_preview(
+        &self,
+        _session: Option<&SessionKey>,
+        _path: &Path,
+        _line: Option<u32>,
+        _column: Option<u32>,
+    ) -> Result<(), UiError> {
+        // The preview pane is not part of this build yet.
+        Err(UiError::Unavailable(
+            "this version of termx has no preview pane yet".to_owned(),
+        ))
     }
 }
 
@@ -182,7 +234,7 @@ mod tests {
     use termx_core::workspace::{
         AgentStatus, LaunchMode, NewSession, SessionKind, WorkspaceConfig,
     };
-    use termx_protocol::{HookEvent, Request, client};
+    use termx_protocol::{ErrorKind, HookEvent, Op, Request, client};
 
     use super::*;
 

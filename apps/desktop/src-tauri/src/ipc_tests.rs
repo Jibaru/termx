@@ -57,6 +57,7 @@ impl Harness {
             ))
             .manage(crate::claude::ClaudeState::with_integration(
                 termx_core::claude::Integration::new(claude_paths(home)),
+                &workspace,
             ))
             .invoke_handler(command_handlers!())
             .build(mock_context(noop_assets()))

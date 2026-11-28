@@ -21,49 +21,66 @@
 //!
 //! # Messages
 //!
-//! Version [`PROTOCOL_VERSION`]. A client connects, writes one request per
-//! line (a JSON object followed by `\n`), and reads one response line for
-//! each, in order. A line is at most [`MAX_MESSAGE_BYTES`] bytes, newline
-//! included. Every request carries the version and the ticket:
+//! Versions [`SUPPORTED_VERSIONS`]. A client connects, writes one request
+//! per line (a JSON object followed by `\n`), and reads one response line
+//! for each, in order. A request is at most [`MAX_MESSAGE_BYTES`] bytes, a
+//! response at most [`MAX_RESPONSE_BYTES`], newline included. Every request
+//! carries the version and the ticket:
 //!
 //! ```json
 //! {"v":1,"ticket":"<ENV_TICKET>","op":"ping"}
 //! {"v":1,"ticket":"<ENV_TICKET>","op":"hook","session":"s-0123456789abcdef",
 //!  "event":{"name":"PreToolUse","claudeSessionId":"0b9d...",
 //!           "pid":4242,"at":1795716005340123}}
+//! {"v":2,"ticket":"<ENV_TICKET>","caller":"s-0123456789abcdef",
+//!  "op":"configSet","patches":[{"key":"font.size","value":16}]}
 //! ```
 //!
-//! and every response says whether it worked:
+//! and every response says whether it worked, with the version of the
+//! request:
 //!
 //! ```json
 //! {"v":1,"ok":true}
-//! {"v":1,"ok":true,"protocol":1,"app":"termx","version":"0.1.0"}
+//! {"v":1,"ok":true,"protocol":2,"app":"termx","version":"0.1.0"}
+//! {"v":2,"ok":true,"result":{"diff":[...],"warnings":[],"applied":true}}
 //! {"v":1,"ok":false,"error":{"kind":"unauthorized","message":"..."}}
 //! ```
 //!
-//! | `op`   | Fields                       | Answer                              |
-//! | ------ | ---------------------------- | ----------------------------------- |
-//! | `ping` | none                         | `protocol`, `app`, `version`        |
-//! | `hook` | `session`, `event` ([`HookEvent`]) | nothing more                  |
+//! Version 1 has `ping` and `hook`, which is all the hook sender uses (it
+//! keeps sending version 1, so that it works with every termx). Version 2
+//! adds the operations of the command line and of the MCP server
+//! ([`control`]): a version 1 request for one of them is answered
+//! `unknownOp`, and a termx that only speaks version 1 answers a version 2
+//! request `unsupportedVersion`. `caller` is the session the client runs
+//! in ([`ENV_SESSION_ID`]), when it knows it.
 //!
 //! The error kinds are those of [`ErrorKind`]. After `unauthorized`,
 //! `unsupportedVersion`, `tooLarge` or `malformed`, termx closes the
 //! connection. A new version of the protocol only adds operations and
-//! fields; a client must ignore fields it does not know.
+//! fields; a client must ignore fields it does not know. See
+//! `docs/protocol.md` for every operation.
 
 #![warn(missing_docs)]
 
 pub mod client;
+pub mod control;
 pub mod hook;
 pub mod parent;
 
 use serde::{Deserialize, Serialize};
 
-/// The version of the protocol this crate speaks.
-pub const PROTOCOL_VERSION: u32 = 1;
+/// The newest version of the protocol this crate speaks.
+pub const PROTOCOL_VERSION: u32 = 2;
 
-/// The longest line, request or response, newline included.
+/// Every version of the protocol this crate speaks.
+pub const SUPPORTED_VERSIONS: [u32; 2] = [1, 2];
+
+/// The longest request, newline included.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
+
+/// The longest response, newline included: the schema of the configuration
+/// does not fit in a request line.
+pub const MAX_RESPONSE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The session of termx a program runs in.
 pub const ENV_SESSION_ID: &str = "TERMX_SESSION_ID";
@@ -85,41 +102,54 @@ pub const ENV_VARIABLES: [&str; 3] = [ENV_SESSION_ID, ENV_SOCKET, ENV_TICKET];
 pub const TICKET_HEX_LEN: usize = 32;
 
 /// A request, as it is sent.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Request<'a> {
-    /// Always [`PROTOCOL_VERSION`].
+    /// The oldest version that has `op` ([`Op::version`]).
     pub v: u32,
     /// The ticket of the run of termx.
     pub ticket: &'a str,
+    /// The session the client runs in, when it knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub caller: Option<&'a str>,
     /// What is asked.
     #[serde(flatten)]
     pub op: Op,
 }
 
 impl<'a> Request<'a> {
-    /// A request for `op`, with `ticket`.
+    /// A request for `op`, with `ticket`, in the oldest version that has
+    /// `op`: a version 1 termx still understands `ping` and `hook`.
     #[must_use]
     pub fn new(ticket: &'a str, op: Op) -> Self {
         Self {
-            v: PROTOCOL_VERSION,
+            v: op.version(),
             ticket,
+            caller: None,
             op,
         }
+    }
+
+    /// The same request, from the session `caller`.
+    #[must_use]
+    pub fn from_session(mut self, caller: &'a str) -> Self {
+        self.caller = Some(caller);
+        self
     }
 
     /// The request as one line, newline included.
     #[must_use]
     pub fn to_line(&self) -> Vec<u8> {
-        // Only strings and numbers: serializing cannot fail.
+        // Plain data with string keys: serializing cannot fail.
         let mut line = serde_json::to_vec(self).unwrap_or_default();
         line.push(b'\n');
         line
     }
 }
 
-/// The operations of the protocol.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "op", rename_all = "camelCase")]
+/// The operations of the protocol. Those after [`Hook`](Self::Hook) are
+/// version 2: see [`control`] for what they answer.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 // Requests are read one at a time: their size does not matter.
 #[allow(clippy::large_enum_variant)]
 pub enum Op {
@@ -132,6 +162,141 @@ pub enum Op {
         /// What happened.
         event: HookEvent,
     },
+    /// The configuration in effect, or one key of it:
+    /// [`control::ConfigValue`].
+    ConfigGet {
+        /// A dotted key (`font.size`), or a table (`font`). The whole
+        /// configuration when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// The JSON Schema of the configuration file: [`control::Schema`].
+    ConfigSchema,
+    /// Changes keys of the configuration, all or none, once they are
+    /// valid: [`control::ConfigChange`].
+    ConfigSet {
+        /// What to change, in order.
+        patches: Vec<control::ConfigPatch>,
+        /// Only say what would change.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+    },
+    /// Checks the text of a configuration file: [`control::Validation`].
+    ConfigValidate {
+        /// The text of the file.
+        text: String,
+    },
+    /// The themes there are: [`control::Themes`].
+    ThemeList,
+    /// Shows a theme for a while without saving it:
+    /// [`control::ThemePreview`].
+    ThemePreview {
+        /// The name of the theme.
+        name: String,
+        /// How long, at most [`control::MAX_PREVIEW_SECONDS`].
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        seconds: Option<u32>,
+    },
+    /// Ends the preview of a theme: keeps it (saves it, as
+    /// [`ThemeSet`](Self::ThemeSet)) or goes back. A
+    /// [`control::ConfigChange`] when kept, nothing more otherwise.
+    ThemePreviewEnd {
+        /// Save the theme previewed.
+        keep: bool,
+    },
+    /// Saves the theme: [`control::ConfigChange`].
+    ThemeSet {
+        /// The name of the theme.
+        name: String,
+    },
+    /// The key bindings: [`control::Keybindings`].
+    KeybindingList,
+    /// Binds a key to an action, or gives the action its default key back:
+    /// [`control::ConfigChange`].
+    KeybindingSet {
+        /// The action (`session.new`, `terminal.clear`...).
+        action: String,
+        /// The key (`Cmd+Shift+K`); `None` for the default.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        key: Option<String>,
+    },
+    /// The sessions, without anything they printed:
+    /// [`control::Sessions`].
+    SessionList,
+    /// Opens a new session and shows it: [`control::SessionCreated`].
+    SessionNew {
+        /// What it runs.
+        kind: control::SessionKind,
+        /// The folder; that of the caller, else the home directory, when
+        /// absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cwd: Option<String>,
+        /// The command line of a background session.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        command: Option<String>,
+        /// A name for it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Shows a file in the preview pane, next to the caller.
+    Open {
+        /// The path, absolute or relative to the folder of the caller.
+        path: String,
+        /// The line to show, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        line: Option<u32>,
+        /// The column, from 1.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        column: Option<u32>,
+    },
+    /// Shows a notification of the system. Limited in rate.
+    Notify {
+        /// At most [`control::MAX_TITLE_CHARS`] characters.
+        title: String,
+        /// At most [`control::MAX_BODY_CHARS`] characters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        body: Option<String>,
+    },
+}
+
+impl Op {
+    /// The oldest version of the protocol that has this operation.
+    #[must_use]
+    pub fn version(&self) -> u32 {
+        match self {
+            Self::Ping | Self::Hook { .. } => 1,
+            _ => 2,
+        }
+    }
+
+    /// The names of the operations of `version`, as they are sent.
+    #[must_use]
+    pub fn names(version: u32) -> &'static [&'static str] {
+        const V1: &[&str] = &["ping", "hook"];
+        const V2: &[&str] = &[
+            "ping",
+            "hook",
+            "configGet",
+            "configSchema",
+            "configSet",
+            "configValidate",
+            "themeList",
+            "themePreview",
+            "themePreviewEnd",
+            "themeSet",
+            "keybindingList",
+            "keybindingSet",
+            "sessionList",
+            "sessionNew",
+            "open",
+            "notify",
+        ];
+        match version {
+            1 => V1,
+            2 => V2,
+            _ => &[],
+        }
+    }
 }
 
 /// What a hook of Claude Code reports: the name of the event and the few
@@ -177,9 +342,9 @@ pub struct HookEvent {
 }
 
 /// A response.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Response {
-    /// Always [`PROTOCOL_VERSION`].
+    /// The version of the request.
     pub v: u32,
     /// Whether the request was carried out.
     pub ok: bool,
@@ -195,6 +360,12 @@ pub struct Response {
     /// For `ping`: the version of termx.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
+    /// For `ping`: every version of the protocol termx speaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub protocols: Option<Vec<u32>>,
+    /// What a version 2 operation answers: see [`control`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub result: Option<serde_json::Value>,
 }
 
 impl Response {
@@ -202,12 +373,27 @@ impl Response {
     #[must_use]
     pub fn ok() -> Self {
         Self {
-            v: PROTOCOL_VERSION,
+            v: 1,
             ok: true,
             error: None,
             protocol: None,
             app: None,
             version: None,
+            protocols: None,
+            result: None,
+        }
+    }
+
+    /// A request that was carried out, and what it answers.
+    #[must_use]
+    pub fn with_result(result: &impl Serialize) -> Self {
+        match serde_json::to_value(result) {
+            Ok(result) => Self {
+                v: 2,
+                result: Some(result),
+                ..Self::ok()
+            },
+            Err(_) => Self::error(ErrorKind::Internal, "the answer could not be written"),
         }
     }
 
@@ -218,8 +404,25 @@ impl Response {
             protocol: Some(PROTOCOL_VERSION),
             app: Some("termx".to_owned()),
             version: Some(version.to_owned()),
+            protocols: Some(SUPPORTED_VERSIONS.to_vec()),
             ..Self::ok()
         }
+    }
+
+    /// The same response, for a request of version `v`.
+    #[must_use]
+    pub fn in_version(mut self, v: u32) -> Self {
+        self.v = v;
+        self
+    }
+
+    /// The result, read as a `T`.
+    ///
+    /// # Errors
+    ///
+    /// When there is no result, or it is not a `T`.
+    pub fn result_as<T: serde::de::DeserializeOwned>(&self) -> Result<T, serde_json::Error> {
+        T::deserialize(self.result.as_ref().unwrap_or(&serde_json::Value::Null))
     }
 
     /// A request that was refused.
@@ -230,9 +433,25 @@ impl Response {
             error: Some(WireError {
                 kind,
                 message: message.into(),
+                details: None,
             }),
             ..Self::ok()
         }
+    }
+
+    /// A request that was refused, with details a program can act on (the
+    /// problems found in a configuration).
+    #[must_use]
+    pub fn error_with(
+        kind: ErrorKind,
+        message: impl Into<String>,
+        details: &impl Serialize,
+    ) -> Self {
+        let mut response = Self::error(kind, message);
+        if let Some(error) = &mut response.error {
+            error.details = serde_json::to_value(details).ok();
+        }
+        response
     }
 
     /// The response as one line, newline included.
@@ -245,12 +464,17 @@ impl Response {
 }
 
 /// Why a request was refused.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WireError {
     /// What a client can act on.
     pub kind: ErrorKind,
     /// For a person.
     pub message: String,
+    /// For a program, depending on the kind: the problems of an
+    /// `invalid` configuration ([`control::Problem`]s), the seconds to
+    /// wait after `rateLimited`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 /// The kinds of [`WireError`].
@@ -271,6 +495,15 @@ pub enum ErrorKind {
     UnknownSession,
     /// termx could not carry it out.
     Internal,
+    /// The arguments, or the configuration they would make, are not valid
+    /// (version 2). Nothing was changed.
+    Invalid,
+    /// No such theme, action, key or file (version 2).
+    NotFound,
+    /// Asked too often: try again later (version 2).
+    RateLimited,
+    /// This termx cannot do it: no configuration, no window (version 2).
+    Unavailable,
     /// A kind this version of the protocol does not know.
     #[serde(other)]
     Other,
@@ -363,7 +596,7 @@ mod tests {
         );
         assert_eq!(
             json(Response::pong("1.2.3")),
-            serde_json::json!({"v": 1, "ok": true, "protocol": 1, "app": "termx", "version": "1.2.3"})
+            serde_json::json!({"v": 1, "ok": true, "protocol": 2, "app": "termx", "version": "1.2.3", "protocols": [1, 2]})
         );
         assert_eq!(
             json(Response::error(ErrorKind::Unauthorized, "no")),

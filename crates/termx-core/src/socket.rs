@@ -1,5 +1,5 @@
-//! The local socket of termx, which the hooks of Claude Code (and later the
-//! command line and the MCP server of termx) talk to.
+//! The local socket of termx, which the hooks of Claude Code, the `termx`
+//! command and its MCP server talk to.
 //!
 //! The protocol is that of [`termx_protocol`]: one JSON request per line,
 //! one response line for each. This module only listens, authenticates and
@@ -53,7 +53,8 @@ use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
 use termx_protocol::{
-    ErrorKind, MAX_MESSAGE_BYTES, Op, PROTOCOL_VERSION, Response, TICKET_HEX_LEN, tickets_match,
+    ErrorKind, MAX_MESSAGE_BYTES, Op, Response, SUPPORTED_VERSIONS, TICKET_HEX_LEN,
+    is_valid_session_id, tickets_match,
 };
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::{Semaphore, watch};
@@ -76,10 +77,42 @@ pub const MAX_CONNECTIONS: usize = 128;
 pub const IDLE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// What the server does with the requests it accepted: those that carry
-/// the ticket and a known operation.
+/// the ticket and an operation of their version.
 pub trait Handler: Send + Sync + 'static {
     /// Carries out `op` and says how it went.
     fn handle(&self, op: Op) -> Response;
+
+    /// Carries out `request`. By default, [`handle`](Self::handle) of its
+    /// operation; a handler that needs to know who asks overrides it.
+    fn handle_request(&self, request: Incoming) -> Response {
+        self.handle(request.op)
+    }
+}
+
+/// A request the server accepted.
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct Incoming {
+    /// What is asked.
+    pub op: Op,
+    /// The version of the protocol of the request.
+    pub version: u32,
+    /// The session the client says it runs in. Only as trustworthy as the
+    /// ticket: any program with the ticket can name any session.
+    pub caller: Option<String>,
+}
+
+impl Incoming {
+    /// A request for `op` from `caller`, as a version 2 client sends it:
+    /// for handlers and their tests.
+    #[must_use]
+    pub fn new(op: Op, caller: Option<&str>) -> Self {
+        Self {
+            version: op.version().max(2),
+            op,
+            caller: caller.map(str::to_owned),
+        }
+    }
 }
 
 impl<F: Fn(Op) -> Response + Send + Sync + 'static> Handler for F {
@@ -234,7 +267,7 @@ fn new_ticket() -> io::Result<String> {
 
 /// Serves one connection until it ends, goes silent, or sends something
 /// that is not worth answering further.
-async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &Shared) {
+async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &Arc<Shared>) {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -256,7 +289,20 @@ async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &
                 ),
                 true,
             ),
-            Ok(Ok(Line::Complete)) => answer(&line, shared),
+            // On the blocking pool: an operation of version 2 can read and
+            // write files, and the hooks of other connections must not
+            // wait for it.
+            Ok(Ok(Line::Complete)) => {
+                let request = std::mem::take(&mut line);
+                let shared = Arc::clone(shared);
+                match tokio::task::spawn_blocking(move || answer(&request, &shared)).await {
+                    Ok(answered) => answered,
+                    Err(_) => (
+                        Response::error(ErrorKind::Internal, "termx could not carry it out"),
+                        false,
+                    ),
+                }
+            }
         };
         let written = tokio::time::timeout(shared.idle_timeout, async {
             writer.write_all(&response.to_line()).await?;
@@ -348,12 +394,18 @@ fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
         );
         return refuse(ErrorKind::Malformed, "a request is a JSON object");
     };
-    if request.get("v").and_then(serde_json::Value::as_u64) != Some(u64::from(PROTOCOL_VERSION)) {
+    let Some(version) = request
+        .get("v")
+        .and_then(serde_json::Value::as_u64)
+        .and_then(|v| u32::try_from(v).ok())
+        .filter(|v| SUPPORTED_VERSIONS.contains(v))
+    else {
         return refuse(
             ErrorKind::UnsupportedVersion,
-            "this termx speaks version 1 of the protocol",
+            "this termx speaks versions 1 and 2 of the protocol",
         );
-    }
+    };
+    let refuse = |kind, message: &str| (Response::error(kind, message).in_version(version), true);
     let ticket_matches = request
         .get("ticket")
         .and_then(serde_json::Value::as_str)
@@ -373,29 +425,43 @@ fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
     }
     request.remove("v");
     request.remove("ticket");
-    let known = matches!(
-        request.get("op").and_then(serde_json::Value::as_str),
-        Some("ping" | "hook")
-    );
+    let caller = match request.remove("caller") {
+        None | Some(serde_json::Value::Null) => None,
+        Some(serde_json::Value::String(caller)) if is_valid_session_id(&caller) => Some(caller),
+        Some(_) => return refuse(ErrorKind::Malformed, "the caller is not a session"),
+    };
+    let known = request
+        .get("op")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|op| Op::names(version).contains(&op));
     if !known {
         return (
             Response::error(
                 ErrorKind::UnknownOp,
-                "this termx does not know this operation",
-            ),
+                "this termx does not know this operation in this version of the protocol",
+            )
+            .in_version(version),
             false,
         );
     }
     match serde_json::from_value::<Op>(serde_json::Value::Object(request)) {
-        Ok(Op::Ping) => (Response::pong(crate::version()), false),
+        Ok(Op::Ping) => (Response::pong(crate::version()).in_version(version), false),
         Ok(op) => {
             let handler = Arc::clone(&shared.handler);
+            let incoming = Incoming {
+                op,
+                version,
+                caller,
+            };
             // A panic in the handler is a bug; it must not take the
             // server down with it.
-            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| handler.handle(op))) {
-                Ok(response) => (response, false),
+            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                handler.handle_request(incoming)
+            })) {
+                Ok(response) => (response.in_version(version), false),
                 Err(_) => (
-                    Response::error(ErrorKind::Internal, "termx could not carry it out"),
+                    Response::error(ErrorKind::Internal, "termx could not carry it out")
+                        .in_version(version),
                     false,
                 ),
             }
@@ -433,8 +499,22 @@ mod tests {
         assert_eq!(kind("not json"), "malformed");
         assert_eq!(kind("[1]"), "malformed");
         assert_eq!(
-            kind(r#"{"v":2,"ticket":"x","op":"ping"}"#),
+            kind(r#"{"v":3,"ticket":"x","op":"ping"}"#),
             "unsupportedVersion"
+        );
+        assert_eq!(kind(r#"{"ticket":"x","op":"ping"}"#), "unsupportedVersion");
+        // An operation of version 2 in a request of version 1.
+        assert_eq!(
+            kind(&format!(
+                r#"{{"v":1,"ticket":"{TICKET}","op":"sessionList"}}"#
+            )),
+            "unknownOp"
+        );
+        assert_eq!(
+            kind(&format!(
+                r#"{{"v":2,"ticket":"{TICKET}","caller":"../x","op":"sessionList"}}"#
+            )),
+            "malformed"
         );
         assert_eq!(kind(r#"{"v":1,"op":"ping"}"#), "unauthorized");
         assert_eq!(
@@ -453,13 +533,52 @@ mod tests {
         let (pong, close) = answer_to(&format!(r#"{{"v":1,"ticket":"{TICKET}","op":"ping"}}"#));
         assert!(!close);
         assert_eq!(pong["ok"], true);
-        assert_eq!(pong["protocol"], 1);
+        assert_eq!(pong["v"], 1);
+        assert_eq!(pong["protocol"], 2);
+        assert_eq!(pong["protocols"], serde_json::json!([1, 2]));
 
         let (ok, close) = answer_to(&format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         ));
         assert!(!close);
         assert_eq!(ok, serde_json::json!({"v": 1, "ok": true}));
+    }
+
+    #[test]
+    fn version_2_requests_reach_the_handler_with_their_caller() {
+        let seen = Arc::new(std::sync::Mutex::new(None));
+        struct Recorder(Arc<std::sync::Mutex<Option<Incoming>>>);
+        impl Handler for Recorder {
+            fn handle(&self, _: Op) -> Response {
+                unreachable!()
+            }
+            fn handle_request(&self, request: Incoming) -> Response {
+                *self.0.lock().unwrap() = Some(request);
+                Response::with_result(&serde_json::json!({"sessions": []}))
+            }
+        }
+        let shared = shared(Recorder(Arc::clone(&seen)));
+        let line = format!(r#"{{"v":2,"ticket":"{TICKET}","caller":"s-1","op":"sessionList"}}"#);
+
+        let (response, close) = answer(line.as_bytes(), &shared);
+
+        assert!(!close);
+        assert_eq!(response.v, 2);
+        assert_eq!(response.result, Some(serde_json::json!({"sessions": []})));
+        let seen = seen.lock().unwrap().clone().unwrap();
+        assert_eq!(seen.op, Op::SessionList);
+        assert_eq!(seen.caller.as_deref(), Some("s-1"));
+        assert_eq!(seen.version, 2);
+    }
+
+    #[test]
+    fn a_version_1_hook_is_answered_in_version_1() {
+        let shared = shared(|_| Response::with_result(&1));
+        let line = format!(
+            r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
+        );
+        let (response, _) = answer(line.as_bytes(), &shared);
+        assert_eq!(response.v, 1);
     }
 
     #[test]

@@ -121,7 +121,7 @@ fn a_request_with_the_ticket_is_handed_on() {
     assert_eq!(response, Response::ok());
     assert_eq!(*recorded.ops.lock().unwrap(), vec![hook("s-1", "Stop")]);
     let pong = send(server, Request::new(server.ticket(), Op::Ping).to_line());
-    assert_eq!(pong.protocol, Some(1));
+    assert_eq!(pong.protocol, Some(2));
     assert_eq!(pong.app.as_deref(), Some("termx"));
 }
 
@@ -200,7 +200,7 @@ fn several_requests_share_a_connection_in_order() {
         .iter()
         .map(|op| match op {
             Op::Hook { event, .. } => event.name.clone(),
-            Op::Ping => "ping".to_owned(),
+            other => format!("{other:?}"),
         })
         .collect();
     assert_eq!(names, ["UserPromptSubmit", "PreToolUse", "Stop"]);
