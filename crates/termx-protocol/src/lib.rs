@@ -66,6 +66,7 @@ pub mod client;
 pub mod control;
 pub mod hook;
 pub mod parent;
+pub mod service;
 
 use serde::{Deserialize, Serialize};
 

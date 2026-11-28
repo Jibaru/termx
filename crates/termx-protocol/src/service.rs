@@ -1,10 +1,13 @@
-//! The configuration, as the operations of the socket see it: a thin
-//! adapter over the configuration system ([`crate::config`]), so that the
-//! socket, the command line and the MCP server do not depend on how the
-//! file is read, validated and written.
+//! The configuration, as the operations of the protocol see it: a thin
+//! adapter over the configuration system of termx (`termx_core::config`),
+//! so that the socket, the command line and the MCP server do not depend on
+//! how the file is read, validated and written.
 //!
-//! The configuration system implements [`ConfigService`]; tests use
-//! [`MemoryConfig`](super::memory::MemoryConfig). Every change goes through
+//! It is here, in the small protocol crate, so that `termx-cli` can use a
+//! configuration outside termx without linking the rest of termx, which
+//! would slow down the start of its `hook`. The configuration system
+//! implements [`ConfigService`]; tests use
+//! `termx_core::control::memory::MemoryConfig`. Every change goes through
 //! [`ConfigService::apply`], which validates the patches against the schema
 //! of the configuration before it writes anything (all or nothing), and
 //! writes the file in a way that keeps the rest of it as it was (comments,
@@ -13,26 +16,35 @@
 
 use std::path::PathBuf;
 
+use crate::control::{ConfigPatch, DiffEntry, Keybindings, Problem, Theme};
 use serde_json::Value;
-use termx_protocol::control::{ConfigPatch, DiffEntry, Keybindings, Problem, Theme};
 
 /// Why the configuration refused something. Nothing was changed.
-#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum ConfigError {
     /// The patches, or the file they would make, are not valid.
-    #[error("the configuration would not be valid")]
     Invalid(Vec<Problem>),
     /// No such key, theme or action.
-    #[error("{0}")]
     NotFound(String),
     /// The file could not be read or written.
-    #[error("{0}")]
     Io(String),
     /// The configuration cannot do this (no configuration system, or a
     /// read-only one).
-    #[error("{0}")]
     Unavailable(String),
 }
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Invalid(_) => f.write_str("the configuration would not be valid"),
+            Self::NotFound(message) | Self::Io(message) | Self::Unavailable(message) => {
+                f.write_str(message)
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {}
 
 /// What changing the configuration did.
 #[derive(Debug, Clone, PartialEq, Default)]

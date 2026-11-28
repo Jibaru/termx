@@ -71,7 +71,9 @@ fn main() -> ExitCode {
         out: &mut out,
         err: &mut err,
         cwd: std::env::current_dir().ok(),
-        direct: termx_core::control::direct_config(),
+        // No configuration file outside termx yet: the configuration
+        // system of termx is not part of this build.
+        direct: None,
     };
     let outcome = commands::run(cli, &mut io);
     ExitCode::from(outcome.status)

@@ -15,11 +15,11 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use serde_json::{Value, json};
-use termx_core::control::{ConfigError, ConfigService};
 use termx_protocol::control::{
     ConfigChange, ConfigPatch, ConfigValue, Keybindings, Problem, Schema, SessionCreated, Sessions,
     Severity, ThemePreview, Themes, Validation,
 };
+use termx_protocol::service::{ConfigError, ConfigService};
 use termx_protocol::{ErrorKind, Op, Response, WireError};
 
 use crate::cli::{Cli, Command, ConfigCommand, KeysCommand, Kind, SessionCommand, ThemeCommand};

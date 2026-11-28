@@ -30,7 +30,6 @@
 
 pub mod memory;
 pub mod rate;
-pub mod settings;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,13 +45,13 @@ use termx_protocol::control::{
 use termx_protocol::{ErrorKind, Op, Response};
 
 pub use self::rate::RateLimiter;
-pub use self::settings::{Applied, ConfigError, ConfigService};
 use crate::diagnostics::tracing::{debug, info};
 use crate::pty::lock;
 use crate::socket::{Handler, Incoming};
 use crate::workspace::{
     NewSession, Session, SessionKey, SessionKind, SessionState, Workspace, WorkspaceError,
 };
+pub use termx_protocol::service::{Applied, ConfigError, ConfigService};
 
 /// How many notifications may be asked for at once.
 pub const NOTIFY_BURST: u32 = 3;
@@ -681,13 +680,13 @@ impl Handler for Controller {
     }
 }
 
-/// The configuration of this user, read and written in its file without a
-/// running termx: what the `termx` command uses outside termx. It
-/// validates every change as the running termx would, which then picks the
-/// change up with its hot reload. `None` while this build has no
-/// configuration system.
+/// The configuration of this user, in its file: what the application
+/// answers the configuration operations with. It validates every change
+/// before it writes it, and the running termx applies it with its hot
+/// reload. `None` while this build has no configuration system: those
+/// operations are then `unavailable`.
 #[must_use]
-pub fn direct_config() -> Option<Arc<dyn ConfigService>> {
+pub fn user_config() -> Option<Arc<dyn ConfigService>> {
     None
 }
 
