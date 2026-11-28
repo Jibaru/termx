@@ -603,6 +603,29 @@ fn the_claude_code_integration_is_previewed_installed_and_removed() {
 }
 
 #[test]
+fn the_notification_permission_is_read_asked_and_its_settings_opened() {
+    let home = tempfile::tempdir().unwrap();
+    let app = Harness::new(home.path());
+
+    // The test binary runs from `target/`, as `pnpm dev` does.
+    let expected = if cfg!(target_os = "macos") {
+        "unbundled"
+    } else {
+        "granted"
+    };
+    assert_eq!(app.ok("notification_permission", json!({})), expected);
+    assert_eq!(
+        app.ok("request_notification_permission", json!({})),
+        expected
+    );
+    // Under test the page is not really opened.
+    assert_eq!(
+        app.ok("open_notification_settings", json!({})),
+        cfg!(any(target_os = "macos", windows))
+    );
+}
+
+#[test]
 fn the_attention_badge_takes_a_count() {
     let home = tempfile::tempdir().unwrap();
     let app = Harness::new(home.path());

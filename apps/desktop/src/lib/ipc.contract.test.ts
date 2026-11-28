@@ -15,6 +15,7 @@ import {
   type ClaudeIntegrationErrorKind,
   type ClaudePluginStatus,
   type NotificationClicked,
+  type NotificationPermission,
   type AgentStatus,
   applyWorkspaceDelta,
   COMMAND_ERROR_KINDS,
@@ -204,6 +205,13 @@ const NOTIFICATION_CLICKED_KEYS = {
   sessionId: true,
 } satisfies Record<keyof NotificationClicked, true>;
 
+const NOTIFICATION_PERMISSIONS = [
+  "granted",
+  "denied",
+  "prompt",
+  "unbundled",
+] as const satisfies readonly NotificationPermission[];
+
 const PROJECT_KINDS = ["git", "folder"] as const satisfies readonly Project["kind"][];
 const LAUNCH_MODES = ["fresh", "resume"] as const satisfies readonly LaunchMode[];
 const DIRECTIONS = ["row", "column"] as const satisfies readonly SplitDirection[];
@@ -233,7 +241,8 @@ export const EXHAUSTIVE: [
   Exhaustive<ClaudePluginStatus, typeof CLAUDE_PLUGIN_STATUSES>,
   Exhaustive<ClaudeConsent, typeof CLAUDE_CONSENTS>,
   Exhaustive<ClaudeIntegrationErrorKind, typeof CLAUDE_INTEGRATION_ERROR_KINDS>,
-] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true];
+  Exhaustive<NotificationPermission, typeof NOTIFICATION_PERMISSIONS>,
+] = [true, true, true, true, true, true, true, true, true, true, true, true, true, true, true];
 
 type Json = Record<string, unknown>;
 
@@ -403,6 +412,7 @@ describe("the contract with the Rust side", () => {
     expect(typeof preview.note).toBe("string");
     for (const change of preview.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
+    expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
   });
 
   it("describes a started session and the exit of one", () => {

@@ -345,6 +345,12 @@
   "notificationClicked": {
     "sessionId": "s-claude"
   },
+  "notificationPermission": [
+    "granted",
+    "denied",
+    "prompt",
+    "unbundled"
+  ],
   "persistence": [
     {
       "mode": "primary"

@@ -14,6 +14,9 @@ export interface ClaudeBackend {
   setClaudeConsent: typeof ipc.setClaudeConsent;
   notify: typeof ipc.notify;
   setAttentionBadge: typeof ipc.setAttentionBadge;
+  notificationPermission: typeof ipc.notificationPermission;
+  requestNotificationPermission: typeof ipc.requestNotificationPermission;
+  openNotificationSettings: typeof ipc.openNotificationSettings;
   onNotificationClicked: typeof ipc.onNotificationClicked;
   onClaudeIntegrationChanged: typeof ipc.onClaudeIntegrationChanged;
 }
@@ -30,6 +33,9 @@ export const NO_CLAUDE: ClaudeBackend = {
   setClaudeConsent: unavailable,
   notify: unavailable,
   setAttentionBadge: unavailable,
+  notificationPermission: unavailable,
+  requestNotificationPermission: unavailable,
+  openNotificationSettings: unavailable,
   onNotificationClicked: () => Promise.resolve(() => undefined),
   onClaudeIntegrationChanged: () => Promise.resolve(() => undefined),
 };
@@ -55,6 +61,9 @@ export const TAURI_CLAUDE: ClaudeBackend = {
   setClaudeConsent: ipc.setClaudeConsent,
   notify: ipc.notify,
   setAttentionBadge: ipc.setAttentionBadge,
+  notificationPermission: ipc.notificationPermission,
+  requestNotificationPermission: ipc.requestNotificationPermission,
+  openNotificationSettings: ipc.openNotificationSettings,
   onNotificationClicked: ipc.onNotificationClicked,
   onClaudeIntegrationChanged: ipc.onClaudeIntegrationChanged,
 };
