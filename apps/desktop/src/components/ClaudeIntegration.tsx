@@ -1,4 +1,5 @@
 import { describeIntegrationError } from "../claude/integration";
+import type { ClaudeChange } from "../lib/ipc";
 import {
   useClaudeIntegration,
   useNotificationSettings,
@@ -62,6 +63,21 @@ export function ClaudeConsentBanner() {
   );
 }
 
+/**
+ * The changes of a preview, one entry per file, in the order the files
+ * first appear: several changes can touch the same file (settings.json
+ * gets the marketplace and the enabled plugin).
+ */
+function groupByPath(changes: readonly ClaudeChange[]) {
+  const groups = new Map<string, string[]>();
+  for (const { path, description } of changes) {
+    const descriptions = groups.get(path);
+    if (descriptions) descriptions.push(description);
+    else groups.set(path, [description]);
+  }
+  return [...groups].map(([path, descriptions]) => ({ path, descriptions }));
+}
+
 /** What the plugin does and changes, with Install and Not now. */
 export function ClaudeSetupDialog() {
   const workbench = useWorkbench();
@@ -120,10 +136,21 @@ export function ClaudeSetupDialog() {
       )}
       {preview.status === "ready" && (
         <ul className="claude-changes" data-testid="claude-changes">
-          {preview.preview.changes.map((change) => (
-            <li key={change.path} className="claude-change">
-              <code className="claude-change-path">{change.path}</code>
-              <span className="claude-change-description">{change.description}</span>
+          {groupByPath(preview.preview.changes).map(({ path, descriptions }) => (
+            <li key={path} className="claude-change">
+              <code className="claude-change-path">{path}</code>
+              {descriptions.length === 1 ? (
+                <span className="claude-change-description">{descriptions[0]}</span>
+              ) : (
+                <ul className="claude-change-descriptions">
+                  {descriptions.map((description, index) => (
+                    // Two changes to one file may read alike: the position tells them apart.
+                    <li key={index} className="claude-change-description">
+                      {description}
+                    </li>
+                  ))}
+                </ul>
+              )}
             </li>
           ))}
         </ul>
