@@ -4,6 +4,8 @@ import styles from "../styles.css?raw";
 import { DEFAULT_TERMINAL_THEME } from "../terminal/config";
 import {
   applyPalette,
+  CODE_BACKGROUNDS,
+  CODE_TEXT_ROLES,
   contrast,
   cssVariable,
   DEFAULT_PALETTE,
@@ -47,6 +49,33 @@ describe("the palette", () => {
       }
     },
   );
+
+  it.each(CODE_BACKGROUNDS)(
+    "draws code, Markdown and diffs at 4.5:1 or more against --color-%s",
+    (background) => {
+      for (const role of CODE_TEXT_ROLES) {
+        expect(
+          contrast(DEFAULT_PALETTE[role], DEFAULT_PALETTE[background]),
+          `${role} on ${background}`,
+        ).toBeGreaterThanOrEqual(4.5);
+      }
+    },
+  );
+
+  it("marks added and removed lines at 3:1 or more on their backgrounds", () => {
+    expect(contrast(DEFAULT_PALETTE.success, DEFAULT_PALETTE.diffAddBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(DEFAULT_PALETTE.danger, DEFAULT_PALETTE.diffDelBg)).toBeGreaterThanOrEqual(3);
+    // The active match stands out from the others by an outline as well.
+    expect(
+      contrast(DEFAULT_PALETTE.warning, DEFAULT_PALETTE.findMatchActive),
+    ).toBeGreaterThanOrEqual(3);
+    // The bar of a quote is a mark, not text.
+    expect(contrast(DEFAULT_PALETTE.mdQuote, DEFAULT_PALETTE.bg)).toBeGreaterThanOrEqual(3);
+  });
+
+  it("tells added from removed lines without their marks", () => {
+    expect(DEFAULT_PALETTE.diffAddBg).not.toBe(DEFAULT_PALETTE.diffDelBg);
+  });
 
   it("keeps the text of the loud states and of the buttons readable", () => {
     expect(contrast(DEFAULT_PALETTE.attentionText, DEFAULT_PALETTE.attention)).toBeGreaterThan(4.5);

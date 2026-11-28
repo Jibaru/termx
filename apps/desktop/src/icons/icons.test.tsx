@@ -3,6 +3,9 @@ import { describe, expect, it } from "vitest";
 
 import styles from "../styles.css?raw";
 import type { SessionKind } from "../lib/ipc";
+import type { GitChangeStatus } from "../lib/ipc";
+import { ChangeIcon } from "./ChangeIcon";
+import { CHANGE_TEXT } from "./changeText";
 import * as glyphs from "./glyphs";
 import { KindIcon } from "./KindIcon";
 import { StatusIcon } from "./StatusIcon";
@@ -120,5 +123,32 @@ describe("the glyphs of the interface", () => {
 
     render(<glyphs.WarningIcon label="Warning" />);
     expect(screen.getByRole("img", { name: "Warning" })).toBeInTheDocument();
+  });
+});
+
+describe("the icons of changed files", () => {
+  const statuses = Object.keys(CHANGE_TEXT) as GitChangeStatus[];
+
+  it("give every status a shape of its own, a name and a colour", () => {
+    render(
+      <div>
+        {statuses.map((status) => (
+          <ChangeIcon key={status} status={status} />
+        ))}
+      </div>,
+    );
+
+    const icons = screen.getAllByRole("img");
+    expect(new Set(icons.map(shapeOf)).size).toBe(statuses.length);
+    for (const status of statuses) {
+      const icon = screen.getByRole("img", { name: CHANGE_TEXT[status].label });
+      expect(icon.getAttribute("data-tone")).toBe(CHANGE_TEXT[status].tone);
+    }
+  });
+
+  it("draw a status this version does not know as a modification", () => {
+    const { container } = render(<ChangeIcon status={"copied" as GitChangeStatus} />);
+
+    expect(shapeOf(container.querySelector("svg") ?? document.body)).toBe("change-modified");
   });
 });
