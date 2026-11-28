@@ -60,12 +60,21 @@ lead you into opening system files without noticing.
 The changes of a file, and the list of what changed in a repository, come from
 the `git` you have installed, found on the `PATH` of your login shell (the same
 one your terminals have). termx runs it without a shell, with a 10-second
-timeout, and reads at most 2 MiB of a diff (20,000 lines). It runs it so that
-it never takes the lock of the index (`GIT_OPTIONAL_LOCKS=0`), without a pager,
-external diff programs or text conversion filters, and with `core.fsmonitor`
-off, so that a repository someone handed you cannot run a program of its
-choosing when termx looks at it. Clean filters of `.gitattributes` (Git LFS)
-run as they do for your own `git diff`.
+timeout, and reads at most 2 MiB of a diff (20,000 lines). It never takes the
+lock of the index (`GIT_OPTIONAL_LOCKS=0`).
+
+**A repository can never make termx run a program or connect anywhere.** A
+repository's configuration can name programs (filters, hooks, an SSH command,
+a file system monitor), and a folder you preview may come from anywhere, so
+termx turns every one of them off from the command line, where they cannot be
+put back by the repository: every filter it defines, `core.fsmonitor`, hooks,
+pagers, external diff programs and text conversion; no transport at all, no
+lazy fetching of a partial clone, no SSH command, password or credential
+helper; none of the `GIT_*` variables of its environment. One consequence:
+Git LFS does not run either, and its files are compared as the pointer text
+Git stores. The work trees of submodules are not looked into (only their
+commits); a file inside a submodule is compared within the submodule, the same
+way.
 
 The diff of a file is against the last commit, staged and unstaged changes
 together. Linked worktrees and submodules are their own working trees: a file
