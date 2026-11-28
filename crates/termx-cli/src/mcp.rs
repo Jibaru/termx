@@ -242,7 +242,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "set_config",
             "Change the termx configuration",
-            "Changes keys of termx's config.toml. All changes are validated against the schema first and applied together or not at all; on success termx reloads at once (no restart) and the result lists each key's value before and after, plus warnings. The file keeps its comments and order. Only use keys from get_config or get_config_schema; never invent keys. Use dry_run to check first when unsure. Tell the user what changed, and offer to restore the previous values (set them back, or set null to return to the default). Example: changes=[{\"key\":\"font.size\",\"value\":16}]. For themes prefer set_theme, for keys set_keybinding.",
+            "Changes keys of termx's config.toml. All changes are validated against the schema first and applied together or not at all; on success termx reloads at once (no restart) and the result lists each key's value before and after, plus warnings. The file keeps its comments and order. Only use keys from get_config or get_config_schema; never invent keys. Settings that choose a program termx runs (shell.program, shell.args, editor.command) are refused: only the user changes them, in the termx settings; say so instead of trying another way. Use dry_run to check first when unsure. Tell the user what changed, and offer to restore the previous values (set them back, or set null to return to the default). Example: changes=[{\"key\":\"font.size\",\"value\":16}]. For themes prefer set_theme, for keys set_keybinding.",
             json!({
                 "changes": {
                     "type": "array",
@@ -310,7 +310,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "set_keybinding",
             "Set a termx key binding",
-            "Binds a key to a termx action, or gives the action its default key back (key null). Keys are written like \"Cmd+Shift+K\" (macOS) or \"Ctrl+Shift+K\"; reserved keys and keys that are not keys are refused. Use the action names of list_keybindings. Example: action=\"terminal.clear\", key=\"Cmd+Shift+K\".",
+            "Binds a key chord to a termx action, or gives the action its default back (key null); \"none\" removes its key. Chords are modifiers and a key joined by + (\"cmd+shift+t\" on macOS, \"ctrl+shift+t\" on Windows and Linux, \"alt+cmd+left\", \"f2\"). Keys that programs in the terminal need (Ctrl+C, Ctrl+R, Alt+B, Escape, plain letters) are refused with the reason. Use the action names of list_keybindings; if no action does what the user wants, say so. Example: action=\"new_session\", key=\"cmd+t\".",
             json!({
                 "action": { "type": "string", "description": "The action, as list_keybindings names it." },
                 "key": { "type": ["string", "null"], "description": "The key, e.g. \"Cmd+Shift+K\"; null for the default." }
@@ -444,6 +444,10 @@ fn ask<T: serde::de::DeserializeOwned>(
 fn describe_failure(failure: &Failure) -> String {
     let mut message = match failure {
         Failure::OutsideTermx => format!("termx tools are unavailable: {}", connect::OUTSIDE_TERMX),
+        Failure::Refused(error) if error.kind == termx_protocol::ErrorKind::Restricted => format!(
+            "{} (restricted). Tell the user that termx does not let Claude change this setting, and that they can change it themselves in the termx settings or in config.toml. Do not edit config.toml or use another tool to change it.",
+            error.message
+        ),
         other => format!("{} ({})", other.message(), other.kind()),
     };
     if let Failure::Refused(error) = failure

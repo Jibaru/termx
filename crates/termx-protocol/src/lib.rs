@@ -215,9 +215,9 @@ pub enum Op {
     /// Binds a key to an action, or gives the action its default key back:
     /// [`control::ConfigChange`].
     KeybindingSet {
-        /// The action (`session.new`, `terminal.clear`...).
+        /// The action (`new_session`, `toggle_sidebar`...).
         action: String,
-        /// The key (`Cmd+Shift+K`); `None` for the default.
+        /// The chord (`cmd+shift+k`, `none`); `None` for the default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
@@ -505,6 +505,9 @@ pub enum ErrorKind {
     RateLimited,
     /// This termx cannot do it: no configuration, no window (version 2).
     Unavailable,
+    /// The user must do it in the window, not a program: a setting that
+    /// chooses a program termx runs (version 2). Nothing was changed.
+    Restricted,
     /// A kind this version of the protocol does not know.
     #[serde(other)]
     Other,

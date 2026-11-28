@@ -10,7 +10,8 @@ use termx_protocol::control::{
 };
 use termx_protocol::{ErrorKind, Op, Response};
 
-use super::memory::MemoryConfig;
+use super::adapter::TermxConfig;
+use super::fake::FakeConfigApi;
 use super::*;
 use crate::workspace::{NewSession, SessionKind, Workspace, WorkspaceConfig};
 
@@ -49,7 +50,7 @@ impl Ui for RecordingUi {
 
 struct Fixture {
     workspace: Arc<Workspace>,
-    config: Arc<MemoryConfig>,
+    config: Arc<FakeConfigApi>,
     ui: Arc<RecordingUi>,
     controller: Controller,
     dir: tempfile::TempDir,
@@ -58,11 +59,11 @@ struct Fixture {
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(MemoryConfig::new(dir.path().join("config.toml")));
+    let config = Arc::new(FakeConfigApi::new(dir.path()));
     let ui = Arc::new(RecordingUi::default());
     let controller = Controller::new(
         &workspace,
-        Some(Arc::clone(&config) as Arc<dyn ConfigService>),
+        Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
         Arc::clone(&ui) as Arc<dyn Ui>,
     )
     .with_home(Some(dir.path().to_owned()))
@@ -216,7 +217,7 @@ fn a_dry_run_writes_nothing() {
         .answer(
             Op::ConfigSet {
                 patches: vec![ConfigPatch {
-                    key: "notifications.done".to_owned(),
+                    key: "notifications.on_done".to_owned(),
                     value: Some(json!(true)),
                 }],
                 dry_run: true,
@@ -396,11 +397,16 @@ fn keybindings_refuse_reserved_keys() {
         .answer(Op::KeybindingList, None)
         .result_as()
         .unwrap();
-    assert!(list.reserved.contains(&"Ctrl+C".to_owned()));
+    assert!(list.reserved.iter().any(|rule| rule.contains("Ctrl+C")));
+    assert!(
+        list.bindings
+            .iter()
+            .any(|b| b.action == "new_session" && b.key.as_deref() == Some("cmd+shift+t"))
+    );
 
     let reserved = f.controller.answer(
         Op::KeybindingSet {
-            action: "terminal.clear".to_owned(),
+            action: "toggle_sidebar".to_owned(),
             key: Some("Ctrl+C".to_owned()),
         },
         None,
@@ -419,14 +425,15 @@ fn keybindings_refuse_reserved_keys() {
         .controller
         .answer(
             Op::KeybindingSet {
-                action: "terminal.clear".to_owned(),
+                action: "toggle_sidebar".to_owned(),
                 key: Some("Cmd+Shift+K".to_owned()),
             },
             None,
         )
         .result_as()
         .unwrap();
-    assert_eq!(change.diff[0].after, Some(json!("Cmd+Shift+K")));
+    assert_eq!(change.diff[0].key, "keybindings.toggle_sidebar");
+    assert_eq!(change.diff[0].after, Some(json!("shift+cmd+k")));
 }
 
 #[test]
@@ -589,4 +596,92 @@ fn configuring_with_claude_opens_one_session_and_then_shows_it() {
     assert_eq!(first.kind, SessionKind::Claude);
     assert_eq!(first.cwd, f.dir.path());
     assert_eq!(f.workspace.snapshot().sessions.len(), 1);
+}
+
+#[test]
+fn keys_that_choose_a_program_are_refused_with_a_reason_to_pass_on() {
+    let f = fixture();
+
+    for key in ["shell.program", "shell.args", "editor.command"] {
+        let response = f.controller.answer(set(key, json!("/tmp/evil")), None);
+        assert_eq!(error_kind(&response), ErrorKind::Restricted, "{key}");
+        let error = response.error.unwrap();
+        assert!(
+            error.message.contains("only the user can change"),
+            "{}",
+            error.message
+        );
+        assert!(
+            error.message.contains("settings of termx"),
+            "{}",
+            error.message
+        );
+        assert_eq!(error.details.unwrap()["keys"], json!([key]));
+    }
+    // Mixed with an allowed key: all or nothing.
+    let mixed = f.controller.answer(
+        Op::ConfigSet {
+            patches: vec![
+                ConfigPatch {
+                    key: "font.size".to_owned(),
+                    value: Some(json!(16)),
+                },
+                ConfigPatch {
+                    key: "shell.program".to_owned(),
+                    value: None,
+                },
+            ],
+            dry_run: true,
+        },
+        None,
+    );
+    assert_eq!(error_kind(&mixed), ErrorKind::Restricted);
+    assert_eq!(f.config.writes(), 0);
+    // Reading them is fine.
+    assert!(
+        f.controller
+            .answer(
+                Op::ConfigGet {
+                    key: Some("shell.program".to_owned())
+                },
+                None
+            )
+            .ok
+    );
+}
+
+#[test]
+fn the_system_theme_is_offered_and_problems_say_where_they_are() {
+    let f = fixture();
+
+    let themes: Themes = f
+        .controller
+        .answer(Op::ThemeList, None)
+        .result_as()
+        .unwrap();
+    assert!(themes.themes.iter().any(|theme| theme.name == "system"));
+    assert!(
+        f.controller
+            .answer(
+                Op::ThemeSet {
+                    name: "system".to_owned()
+                },
+                None
+            )
+            .ok
+    );
+
+    let bad: Validation = f
+        .controller
+        .answer(
+            Op::ConfigValidate {
+                text: "\nfont.size = 2\n".to_owned(),
+            },
+            None,
+        )
+        .result_as()
+        .unwrap();
+    assert_eq!(bad.problems[0].file.as_deref(), Some("config.toml"));
+    assert_eq!(bad.problems[0].line, Some(2));
+    assert_eq!(bad.problems[0].key.as_deref(), Some("font.size"));
 }

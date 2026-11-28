@@ -33,6 +33,8 @@ pub const EXIT_OUTSIDE: u8 = 3;
 pub const EXIT_INVALID: u8 = 4;
 /// Exit status: asked too often.
 pub const EXIT_RATE_LIMITED: u8 = 5;
+/// Exit status: only the user may change it, in the settings of termx.
+pub const EXIT_RESTRICTED: u8 = 6;
 
 /// What a command printed, and its exit status.
 pub struct Outcome {
@@ -119,6 +121,7 @@ fn print(answer: Answer, json: bool, io: &mut Io<'_>) -> Outcome {
                 Failure::Refused(error) => match error.kind {
                     ErrorKind::Invalid => EXIT_INVALID,
                     ErrorKind::RateLimited => EXIT_RATE_LIMITED,
+                    ErrorKind::Restricted => EXIT_RESTRICTED,
                     _ => EXIT_FAILED,
                 },
             };
@@ -190,6 +193,14 @@ impl From<ConfigError> for Failure {
             ConfigError::NotFound(message) => refused(ErrorKind::NotFound, message, None),
             ConfigError::Io(message) => refused(ErrorKind::Internal, message, None),
             ConfigError::Unavailable(message) => refused(ErrorKind::Unavailable, message, None),
+            ConfigError::Restricted(keys) => refused(
+                ErrorKind::Restricted,
+                format!(
+                    "nothing was changed: {} can only be changed in the settings of termx, or by editing config.toml yourself",
+                    keys.join(", ")
+                ),
+                Some(serde_json::json!({ "keys": keys })),
+            ),
         }
     }
 }
@@ -664,6 +675,12 @@ pub fn describe_problem(problem: &Problem) -> String {
     }
     if problem.severity == Severity::Warning {
         line.push_str("warning: ");
+    }
+    if let Some(key) = &problem.key
+        && !problem.message.starts_with(key.as_str())
+    {
+        line.push_str(key);
+        line.push_str(": ");
     }
     line.push_str(&problem.message);
     line

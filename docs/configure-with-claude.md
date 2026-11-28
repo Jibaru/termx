@@ -35,6 +35,16 @@ follows your permission mode.
 To turn the server off without removing the integration, toggle
 `plugin:termx:termx` off in `/mcp`.
 
+## What Claude cannot change
+
+The settings that choose a program termx runs, `shell.program`,
+`shell.args` and `editor.command`, are refused when a program asks through
+termx (the MCP tools, the `termx` command), whatever the value: a program
+in a terminal, or Claude steered by something it read, could otherwise make
+termx start a program of its choosing in every new session. Claude is told
+to say so; change them yourself in the settings of termx or in
+`config.toml`.
+
 ## The `termx` command
 
 Inside a terminal of termx (and in Claude's Bash tool):
@@ -52,7 +62,7 @@ Inside a terminal of termx (and in Claude's Bash tool):
 | `termx theme keep` / `termx theme revert`                                                        | Saves the theme previewed, or goes back now.                                           |
 | `termx theme set <name>`                                                                         | Saves a theme.                                                                         |
 | `termx keys list`                                                                                | Actions, their keys, and the reserved keys.                                            |
-| `termx keys set <action> <key>` / `termx keys reset <action>`                                    | Binds a key, or gives the default back.                                                |
+| `termx keys set <action> <chord>` / `termx keys reset <action>`                                  | Binds a chord (`cmd+shift+t`, `none`), or gives the default back.                      |
 | `termx session list`                                                                             | Sessions: identifier, kind, state, title, folder.                                      |
 | `termx session new [--kind claude\|shell\|background] [--cwd DIR] [--command CMD] [--name NAME]` | Opens a session and shows it.                                                          |
 | `termx open <path[:line[:column]]>`                                                              | Shows a file in the preview pane, next to this session.                                |
@@ -69,6 +79,7 @@ Inside a terminal of termx (and in Claude's Bash tool):
 | 3           | Not inside termx, or termx cannot be reached.                |
 | 4           | The configuration would not be valid: nothing was written.   |
 | 5           | Asked too often (notifications).                             |
+| 6           | A setting only you can change, in the settings of termx.     |
 
 **Outside termx** there is no window to talk to, and nothing outside termx
 may drive it. The configuration commands then work on `config.toml`
