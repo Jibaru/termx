@@ -12,6 +12,7 @@ export interface ClaudeBackend {
   installClaudeIntegration: typeof ipc.installClaudeIntegration;
   uninstallClaudeIntegration: typeof ipc.uninstallClaudeIntegration;
   setClaudeConsent: typeof ipc.setClaudeConsent;
+  configureWithClaude: typeof ipc.configureWithClaude;
   notify: typeof ipc.notify;
   setAttentionBadge: typeof ipc.setAttentionBadge;
   notificationPermission: typeof ipc.notificationPermission;
@@ -31,6 +32,7 @@ export const NO_CLAUDE: ClaudeBackend = {
   installClaudeIntegration: unavailable,
   uninstallClaudeIntegration: unavailable,
   setClaudeConsent: unavailable,
+  configureWithClaude: unavailable,
   notify: unavailable,
   setAttentionBadge: unavailable,
   notificationPermission: unavailable,
@@ -59,6 +61,7 @@ export const TAURI_CLAUDE: ClaudeBackend = {
   installClaudeIntegration: ipc.installClaudeIntegration,
   uninstallClaudeIntegration: ipc.uninstallClaudeIntegration,
   setClaudeConsent: ipc.setClaudeConsent,
+  configureWithClaude: ipc.configureWithClaude,
   notify: ipc.notify,
   setAttentionBadge: ipc.setAttentionBadge,
   notificationPermission: ipc.notificationPermission,

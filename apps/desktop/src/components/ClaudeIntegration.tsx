@@ -297,6 +297,15 @@ export function ClaudeStatus() {
               Remove
             </button>
           </p>
+          <button
+            type="button"
+            className="link-button"
+            data-testid="claude-configure"
+            title="Opens a Claude Code session in the folder of the termx configuration, where you can ask Claude to change fonts, themes or keys"
+            onClick={() => void workbench.claude.configureWithClaude()}
+          >
+            Configure termx with Claude
+          </button>
           <NotificationToggles />
         </div>
       );

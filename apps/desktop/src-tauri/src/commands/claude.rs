@@ -12,6 +12,9 @@ use termx_core::claude::{
     Change, Consent, IntegrationError, IntegrationErrorKind, IntegrationStatus,
 };
 
+use termx_core::control::ConfigureError;
+use termx_core::workspace::Session;
+
 use super::error::{CommandResult, ErrorKind, Failure, logged, logged_async};
 use crate::claude::ClaudeState;
 use crate::notify::permission::{self, NotificationPermission};
@@ -120,6 +123,27 @@ pub fn uninstall_claude_integration<R: Runtime>(
     });
     state.check(&app);
     result
+}
+
+/// Opens the Claude Code session that configures termx, in the folder of
+/// its configuration, and shows it; shows the one already open instead.
+///
+/// # Errors
+///
+/// `folderMissing` when the folder of the configuration cannot be
+/// created, and those of `session_create`.
+#[tauri::command(async)]
+pub fn configure_with_claude(state: State<'_, ClaudeState>) -> CommandResult<Session> {
+    logged("configure_with_claude", || {
+        state
+            .controller()
+            .configure_with_claude()
+            .map_err(|error| match error {
+                ConfigureError::Workspace(error) => Failure::from(error),
+                ConfigureError::Folder(message) => Failure::new(ErrorKind::FolderMissing, message),
+                ConfigureError::Quitting => Failure::new(ErrorKind::Internal, "termx is quitting"),
+            })
+    })
 }
 
 /// Remembers what the user answered when asked. Installs nothing.

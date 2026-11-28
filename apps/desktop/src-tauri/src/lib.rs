@@ -39,6 +39,7 @@ macro_rules! command_handlers {
             crate::commands::claude::install_claude_integration,
             crate::commands::claude::uninstall_claude_integration,
             crate::commands::claude::set_claude_consent,
+            crate::commands::claude::configure_with_claude,
             crate::commands::claude::notify,
             crate::commands::claude::set_attention_badge,
             crate::commands::claude::notification_permission,
