@@ -49,6 +49,7 @@
 pub mod editor;
 pub mod git;
 mod grants;
+pub mod guard;
 pub mod language;
 pub mod parse;
 pub mod program;
@@ -65,10 +66,10 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 
 pub use grants::{GRANT_TTL, GitChange, Grant, MAX_GRANTS, display_path, is_token};
+pub use guard::{is_refused_path, is_sensitive};
 pub use read::{DirEntry, EntryKind, Preview, PreviewKind, TextEncoding};
 
 use crate::workspace::SessionKey;
-use crate::workspace::project::normalize;
 use git::{ChangeStatus, FileDiff, Git, Unavailable};
 use grants::Grants;
 
@@ -152,8 +153,8 @@ impl Places {
     fn bases(&self) -> Bases {
         let existing = |path: &Option<PathBuf>| {
             path.as_deref()
-                .filter(|path| path.is_absolute() && !is_refused_path(path) && path.is_dir())
-                .map(normalize)
+                .and_then(guard::walk)
+                .filter(|path| std::fs::symlink_metadata(path).is_ok_and(|m| m.is_dir()))
         };
         let mut search: Vec<PathBuf> = Vec::new();
         for place in [
@@ -306,6 +307,10 @@ pub struct PreviewConfig {
     pub session_exists: Box<dyn Fn(&SessionKey) -> bool + Send + Sync>,
     /// Called with the token of a watched preview whose file changed.
     pub on_change: Box<dyn Fn(&str) + Send + Sync>,
+    /// Called with the token of a preview that is no longer watched
+    /// although nobody asked: one more was watched past the bound, or its
+    /// session closed. The frontend says that it no longer follows the file.
+    pub on_unwatched: Box<dyn Fn(&str) + Send + Sync>,
 }
 
 impl std::fmt::Debug for PreviewConfig {
@@ -334,6 +339,7 @@ pub struct Previews {
     watcher: watch::Watcher,
     image_url_base: String,
     session_exists: Box<dyn Fn(&SessionKey) -> bool + Send + Sync>,
+    on_unwatched: Box<dyn Fn(&str) + Send + Sync>,
     search_path: Mutex<Option<OsString>>,
     /// Which VS Code to use instead of looking for one, in tests.
     editor: Mutex<Option<Option<PathBuf>>>,
@@ -363,6 +369,7 @@ impl Previews {
             watcher: watch::Watcher::new(move |token| on_change(token)),
             image_url_base: config.image_url_base,
             session_exists: config.session_exists,
+            on_unwatched: config.on_unwatched,
             search_path: Mutex::new(std::env::var_os("PATH")),
             editor: Mutex::new(None),
             last_sweep: Mutex::new(Instant::now()),
@@ -459,6 +466,7 @@ impl Previews {
                 path: found.path.clone(),
                 display_path: shown.clone(),
                 git: None,
+                identity: guard::FileId::of_path(&found.path),
             },
             Instant::now(),
         );
@@ -466,12 +474,13 @@ impl Previews {
             path: found.path.to_string_lossy().into_owned(),
             display_path: shown,
             kind: found.kind,
-            outside: !bases
-                .search
-                .iter()
-                .chain(&bases.roots)
-                .chain(&bases.home)
-                .any(|root| found.path.starts_with(root)),
+            outside: guard::is_sensitive(&found.path, bases.home.as_deref())
+                || !bases
+                    .search
+                    .iter()
+                    .chain(&bases.roots)
+                    .chain(&bases.home)
+                    .any(|root| found.path.starts_with(root)),
             line: found.line,
             column: found.column,
             token,
@@ -515,7 +524,9 @@ impl Previews {
 
     fn forget(&self, token: &str) {
         lock(&self.grants).remove(token);
-        self.watcher.unwatch(token);
+        if self.watcher.unwatch(token) {
+            (self.on_unwatched)(token);
+        }
     }
 
     /// Removes the tokens of closed sessions and those that expired, at
@@ -535,7 +546,9 @@ impl Previews {
             gone
         };
         for token in gone {
-            self.watcher.unwatch(&token);
+            if self.watcher.unwatch(&token) {
+                (self.on_unwatched)(&token);
+            }
         }
     }
 
@@ -547,7 +560,7 @@ impl Previews {
     /// read.
     pub fn read(&self, token: &str, session: Option<&SessionKey>) -> Result<Preview, PreviewError> {
         let grant = self.grant(token, session)?;
-        let outcome = read::read(&grant.path, grant.display_path)?;
+        let outcome = read::read(&grant.path, grant.display_path, grant.identity)?;
         let mut preview = outcome.preview;
         if outcome.image.is_some() {
             preview.image_url = Some(format!(
@@ -567,7 +580,7 @@ impl Previews {
     /// image that can be shown.
     pub fn image(&self, token: &str) -> Result<(Vec<u8>, &'static str), PreviewError> {
         let grant = self.grant(token, None)?;
-        let (bytes, format) = read::read_image(&grant.path)?;
+        let (bytes, format) = read::read_image(&grant.path, grant.identity)?;
         Ok((bytes, format.mime()))
     }
 
@@ -593,10 +606,10 @@ impl Previews {
                 change.old_relative.as_deref(),
             ));
         }
-        if grant.path.is_dir() {
+        if is_dir(&grant.path) {
             return Ok(FileDiff::unavailable(Unavailable::Directory));
         }
-        let Some(dir) = grant.path.parent().filter(|dir| dir.is_dir()) else {
+        let Some(dir) = grant.path.parent().filter(|dir| is_dir(dir)) else {
             return Ok(FileDiff::unavailable(Unavailable::NotARepository));
         };
         let root = match git.work_tree(dir) {
@@ -619,11 +632,12 @@ impl Previews {
         let folder = [&places.live_cwd, &places.cwd]
             .into_iter()
             .flatten()
-            .find(|folder| !is_refused_path(folder) && folder.is_dir());
+            .filter_map(|folder| guard::walk(folder))
+            .find(|folder| is_dir(folder));
         let Some(folder) = folder else {
             return RepoChanges::unavailable(Unavailable::NotARepository);
         };
-        let root = match git.work_tree(folder) {
+        let root = match git.work_tree(&folder) {
             Ok(root) => root,
             Err(why) => return RepoChanges::unavailable(why),
         };
@@ -638,10 +652,14 @@ impl Previews {
             .into_iter()
             .map(|change| {
                 let path = root.join(&change.path);
+                let identity = guard::walk(&path)
+                    .filter(|walked| *walked == path)
+                    .and_then(|walked| guard::FileId::of_path(&walked));
                 let token = grants.issue(
                     Grant {
                         session: session.clone(),
                         path,
+                        identity,
                         display_path: change.path.clone(),
                         git: Some(GitChange {
                             root: root.clone(),
@@ -687,7 +705,12 @@ impl Previews {
         system: impl FnOnce(&Path, SystemOpen) -> std::io::Result<()>,
     ) -> Result<Opened, PreviewError> {
         let grant = self.grant(token, session)?;
-        let metadata = std::fs::metadata(&grant.path).map_err(PreviewError::from_io)?;
+        if guard::walk(&grant.path).as_deref() != Some(grant.path.as_path()) {
+            return Err(PreviewError::NotPermitted(
+                "the file was moved or replaced since its link was found",
+            ));
+        }
+        let metadata = std::fs::symlink_metadata(&grant.path).map_err(PreviewError::from_io)?;
         if !metadata.is_file() && !metadata.is_dir() {
             return Err(PreviewError::NotPermitted(
                 "termx only opens regular files and folders",
@@ -737,11 +760,27 @@ impl Previews {
     /// to watch the folder.
     pub fn watch(&self, token: &str, session: Option<&SessionKey>) -> Result<(), PreviewError> {
         let grant = self.grant(token, session)?;
-        let is_dir = grant.path.is_dir();
-        self.watcher
+        if guard::walk(&grant.path).as_deref() != Some(grant.path.as_path()) && grant.git.is_none()
+        {
+            return Err(PreviewError::NotPermitted(
+                "the file was moved or replaced since its link was found",
+            ));
+        }
+        let is_dir = is_dir(&grant.path);
+        let evicted = self
+            .watcher
             .watch(token, &grant.path, is_dir)
             .map_err(|error| PreviewError::Io(std::io::Error::other(error.to_string())))?;
-        lock(&self.grants).set_watched(token, true, Instant::now());
+        {
+            let mut grants = lock(&self.grants);
+            grants.set_watched(token, true, Instant::now());
+            if let Some(evicted) = &evicted {
+                grants.set_watched(evicted, false, Instant::now());
+            }
+        }
+        if let Some(evicted) = evicted {
+            (self.on_unwatched)(&evicted);
+        }
         Ok(())
     }
 
@@ -769,6 +808,11 @@ fn open_with_system(
         SystemOpen::Open => Opened::Default,
         SystemOpen::Reveal => Opened::Revealed,
     })
+}
+
+/// Whether `path`, a resolved path, is a folder. Follows no link.
+fn is_dir(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir())
 }
 
 /// `path` relative to `root`, with `/` between its parts, as Git takes it.
@@ -813,7 +857,12 @@ fn locate(text: &str, bases: &Bases) -> Option<(PathBuf, FoundKind)> {
     if path.is_absolute() {
         return examine(&path);
     }
-    if cfg!(windows) && path.has_root() {
+    if path.has_root()
+        || matches!(
+            path.components().next(),
+            Some(std::path::Component::Prefix(_))
+        )
+    {
         // `\x` and `C:x` are relative to a drive, not to a folder.
         return None;
     }
@@ -823,68 +872,12 @@ fn locate(text: &str, bases: &Bases) -> Option<(PathBuf, FoundKind)> {
         .find_map(|base| examine(&base.join(&path)))
 }
 
-/// Whether `path` must never be asked about, not even with a `stat`:
-///
-/// - on Windows, a path on another machine or a device: `\\host\share`,
-///   `//host/share`, `/\host`, `\\?\...`, `\\.\...` (asking about one
-///   opens an SMB connection, which hands the user's NTLM hash to that
-///   machine), and the names of devices (`NUL`, `CON`, `COM1`...) in any
-///   folder;
-/// - on macOS and Linux, the automounter of network shares (`/net`,
-///   `/Network`) and the pseudo file systems `/proc`, `/sys` and `/dev`,
-///   whose files can block or never end;
-/// - anywhere, a path with a NUL in it.
-///
-/// It looks at the text of the path only, so it is checked before any call
-/// to the file system, and again on what the system resolved.
-#[must_use]
-pub fn is_refused_path(path: &Path) -> bool {
-    let text = path.to_string_lossy();
-    if text.contains('\0') {
-        return true;
-    }
-    if cfg!(windows) {
-        let backslashed = text.replace('/', "\\");
-        if backslashed.starts_with("\\\\") {
-            return true;
-        }
-        return backslashed.split('\\').any(is_device_name);
-    }
-    let mut parts = path.components().skip_while(|part| {
-        matches!(
-            part,
-            std::path::Component::RootDir | std::path::Component::CurDir
-        )
-    });
-    path.has_root()
-        && parts.next().is_some_and(|first| {
-            matches!(
-                first.as_os_str().to_str(),
-                Some("net" | "Network" | "proc" | "sys" | "dev")
-            )
-        })
-}
-
-/// Whether a part of a Windows path is the name of a device, which Windows
-/// opens in any folder: `NUL`, `nul.txt`, `COM1`, `CONIN$`...
-fn is_device_name(part: &str) -> bool {
-    let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
-    matches!(
-        upper.as_str(),
-        "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
-    ) || ((upper.starts_with("COM") || upper.starts_with("LPT"))
-        && upper.len() == 4
-        && upper.as_bytes()[3].is_ascii_digit())
-}
-
-/// What `path` is, if it is a regular file or a folder: its resolved path
-/// and its kind.
+/// What `path` is, if it is a regular file or a folder: its path resolved
+/// by [`guard::walk`], which never lets the system follow a link to a
+/// refused place, and its kind.
 fn examine(path: &Path) -> Option<(PathBuf, FoundKind)> {
-    if is_refused_path(path) {
-        return None;
-    }
-    let metadata = std::fs::metadata(path).ok()?;
+    let resolved = guard::walk(path)?;
+    let metadata = std::fs::symlink_metadata(&resolved).ok()?;
     let kind = if metadata.is_file() {
         FoundKind::File
     } else if metadata.is_dir() {
@@ -892,10 +885,6 @@ fn examine(path: &Path) -> Option<(PathBuf, FoundKind)> {
     } else {
         return None;
     };
-    let resolved = normalize(&std::fs::canonicalize(path).ok()?);
-    if is_refused_path(&resolved) {
-        return None;
-    }
     Some((resolved, kind))
 }
 

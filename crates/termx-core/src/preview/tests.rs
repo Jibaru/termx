@@ -9,6 +9,7 @@ use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
 use super::*;
+use crate::workspace::project::normalize;
 
 struct Fixture {
     _dir: tempfile::TempDir,
@@ -16,6 +17,7 @@ struct Fixture {
     previews: Previews,
     alive: Arc<Mutex<HashSet<String>>>,
     changes: mpsc::Receiver<String>,
+    unwatched: Arc<Mutex<Vec<String>>>,
 }
 
 fn key(name: &str) -> SessionKey {
@@ -37,12 +39,17 @@ impl Fixture {
         let (tx, changes) = mpsc::channel();
         let tx = Mutex::new(tx);
         let known = Arc::clone(&alive);
+        let unwatched = Arc::new(Mutex::new(Vec::new()));
+        let stopped = Arc::clone(&unwatched);
         let previews = Previews::new(PreviewConfig {
             grant_ttl: ttl,
             image_url_base: "termx-preview://localhost/".to_owned(),
             session_exists: Box::new(move |key| lock(&known).contains(key.as_str())),
             on_change: Box::new(move |token| {
                 let _ = lock(&tx).send(token.to_owned());
+            }),
+            on_unwatched: Box::new(move |token| {
+                lock(&stopped).push(token.to_owned());
             }),
         });
         previews.set_editor(None);
@@ -52,6 +59,7 @@ impl Fixture {
             previews,
             alive,
             changes,
+            unwatched,
         }
     }
 
@@ -328,6 +336,11 @@ fn network_and_device_paths_are_refused_before_any_file_system_call() {
             "COM1",
             "con",
             "CONOUT$",
+            r"\\host\share\..\..\..\x.md",
+            r"//host/share/../../x.md",
+            r"C:\x\..\NUL",
+            r"%5C%5Chost%5Cshare%5Cx.md",
+            "%2F%2Fhost%2Fshare",
         ]
     } else {
         &[
@@ -339,6 +352,13 @@ fn network_and_device_paths_are_refused_before_any_file_system_call() {
             "/sys/kernel/notes",
             "/dev/null",
             "/dev/stdin",
+            "/tmp/../net/h/x",
+            "/private/../Network/Servers/h",
+            "/x/../dev/fd/0",
+            "/x/./../proc/self/environ",
+            "/a/b/../../net/h",
+            "/%6Eet/h/x",
+            "/tmp/%2E%2E/net/h",
         ]
     };
     for path in refused {
@@ -355,6 +375,8 @@ fn network_and_device_paths_are_refused_before_any_file_system_call() {
             "file:///%5C%5Chost/share/x.md",
             "%5C%5Chost%5Cshare%5Cx.md",
             "%2F%2Fhost%2Fshare",
+            "../../../../../../../../../../net/h/x",
+            "./../../../../../../../../../../dev/fd/0",
         ]
         .map(str::to_owned),
     );
@@ -365,6 +387,76 @@ fn network_and_device_paths_are_refused_before_any_file_system_call() {
     for path in ["src/main.rs", "/home/user/net/x", "/srv/proc/x"] {
         assert!(!is_refused_path(Path::new(path)), "{path:?}");
     }
+}
+
+#[cfg(unix)]
+#[test]
+fn links_in_a_repository_to_network_places_are_never_followed() {
+    let f = Fixture::new();
+    std::os::unix::fs::symlink("/net/host/share", f.root.join("share")).unwrap();
+    std::os::unix::fs::symlink("/Network/Servers/host", f.root.join("servers")).unwrap();
+    std::os::unix::fs::symlink("../../../../../../../../../../net/h", f.root.join("up")).unwrap();
+    for candidate in ["share", "share/x.md", "servers/x", "up", "up/x.md"] {
+        assert_eq!(f.resolve(candidate), None, "{candidate:?}");
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn drive_relative_paths_are_refused() {
+    let f = Fixture::new();
+    f.write("x.md", "");
+    let drive = &f.root.to_string_lossy()[..2];
+    for candidate in [format!("{drive}x.md"), r"\x.md".to_owned()] {
+        assert_eq!(f.resolve(&candidate), None, "{candidate:?}");
+    }
+}
+
+#[test]
+fn secrets_under_home_are_marked_outside() {
+    let f = Fixture::new();
+    f.write("home/.ssh/config", "x");
+    f.write("home/.aws/credentials", "x");
+    f.write("home/notes.md", "x");
+    f.write("project/.env", "SECRET=1");
+    f.write("project/certs/server.pem", "x");
+    f.write("project/src/main.rs", "x");
+    let places = Places {
+        cwd: Some(f.root.join("project")),
+        project_root: Some(f.root.join("project")),
+        home: Some(f.root.join("home")),
+        ..Places::default()
+    };
+    for (candidate, outside) in [
+        ("~/.ssh/config", true),
+        ("~/.aws/credentials", true),
+        ("~/notes.md", false),
+        (".env", true),
+        ("certs/server.pem", true),
+        ("src/main.rs", false),
+    ] {
+        assert_eq!(
+            f.resolve_in(&places, candidate).unwrap().outside,
+            outside,
+            "{candidate:?}"
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_swapped_after_the_token_is_caught_on_the_handle() {
+    let f = Fixture::new();
+    f.write("dir/notes.md", "mine");
+    let token = f.token("dir/notes.md");
+    // The same path, now another file: a folder renamed away and another
+    // put in its place.
+    std::fs::rename(f.root.join("dir"), f.root.join("old")).unwrap();
+    f.write("dir/notes.md", "other");
+    assert!(matches!(
+        f.previews.read(&token, None),
+        Err(PreviewError::NotPermitted(_))
+    ));
 }
 
 #[test]
@@ -661,6 +753,25 @@ fn watches_end_with_their_session() {
     std::thread::sleep(SWEEP_INTERVAL + Duration::from_millis(100));
     let _ = f.previews.resolve(&key("s-2"), &f.places(), &[]);
     assert!(f.previews.watched().is_empty());
+    assert_eq!(*lock(&f.unwatched), [token]);
+}
+
+#[test]
+fn watching_past_the_bound_stops_the_oldest_and_says_so() {
+    let f = Fixture::new();
+    let mut tokens = Vec::new();
+    for i in 0..=watch::MAX_WATCHES {
+        f.write(&format!("w/{i}.md"), "x");
+        let token = f.token(&format!("w/{i}.md"));
+        f.previews.watch(&token, None).unwrap();
+        tokens.push(token);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(*lock(&f.unwatched), [tokens[0].clone()]);
+    assert_eq!(f.previews.watched().len(), watch::MAX_WATCHES);
+    // No longer watched, so it expires again like any other token.
+    assert!(!lock(&f.previews.grants).is_watched(&tokens[0]));
+    assert!(lock(&f.previews.grants).is_watched(&tokens[1]));
 }
 
 #[test]

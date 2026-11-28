@@ -86,10 +86,16 @@ impl Watcher {
         let watcher = if system {
             notify::recommended_watcher(move |event: notify::Result<notify::Event>| match event {
                 Ok(event) => record(&events, &event, debounce),
-                Err(error) => debug!(error = %error, "a file watch reported an error"),
+                Err(error) => debug!(
+                    error = %crate::diagnostics::redact::text(&error.to_string()),
+                    "a file watch reported an error"
+                ),
             })
             .map_err(|error| {
-                warn!(error = %error, "files cannot be watched: previews will not refresh");
+                warn!(
+                    error = %crate::diagnostics::redact::text(&error.to_string()),
+                    "files cannot be watched: previews will not refresh"
+                );
             })
             .ok()
         } else {
@@ -114,65 +120,66 @@ impl Watcher {
     /// # Errors
     ///
     /// When the system refuses to watch the folder.
-    pub fn watch(&self, token: &str, path: &Path, is_dir: bool) -> notify::Result<()> {
+    pub fn watch(&self, token: &str, path: &Path, is_dir: bool) -> notify::Result<Option<String>> {
         let (dir, name) = if is_dir {
             (path.to_owned(), None)
         } else {
             match (path.parent(), path.file_name()) {
                 (Some(dir), Some(name)) => (dir.to_owned(), Some(name.to_owned())),
-                _ => return Ok(()),
+                _ => return Ok(None),
             }
         };
-        let mut evicted = None;
-        {
-            let state = lock(&self.shared.state);
+        // The count, the eviction and the insertion under one lock, so that
+        // two watches at once can never go past the bound.
+        let (evicted, released, first_in_dir) = {
+            let mut state = lock(&self.shared.state);
             if state.targets.contains_key(token) {
-                return Ok(());
+                return Ok(None);
             }
-            if state.targets.len() >= MAX_WATCHES {
-                evicted = state
+            let mut evicted = None;
+            let mut released = None;
+            if state.targets.len() >= MAX_WATCHES
+                && let Some(oldest) = state
                     .targets
                     .iter()
                     .min_by_key(|(_, target)| target.since)
-                    .map(|(token, _)| token.clone());
+                    .map(|(token, _)| token.clone())
+            {
+                released = remove_target(&mut state, &oldest);
+                evicted = Some(oldest);
+            }
+            let first_in_dir = !state.dirs.contains_key(&dir);
+            *state.dirs.entry(dir.clone()).or_insert(0) += 1;
+            state.targets.insert(
+                token.to_owned(),
+                Target {
+                    dir: dir.clone(),
+                    name,
+                    since: Instant::now(),
+                },
+            );
+            (evicted, released, first_in_dir)
+        };
+        if let Some(watcher) = lock(&self.watcher).as_mut() {
+            if let Some(released) = released.filter(|released| *released != dir) {
+                let _ = watcher.unwatch(&released);
+            }
+            if first_in_dir && let Err(error) = watcher.watch(&dir, RecursiveMode::NonRecursive) {
+                drop(remove_target(&mut lock(&self.shared.state), token));
+                return Err(error);
             }
         }
-        if let Some(evicted) = evicted {
-            self.unwatch(&evicted);
-        }
-        let first_in_dir = !lock(&self.shared.state).dirs.contains_key(&dir);
-        if first_in_dir && let Some(watcher) = lock(&self.watcher).as_mut() {
-            watcher.watch(&dir, RecursiveMode::NonRecursive)?;
-        }
-        let mut state = lock(&self.shared.state);
-        *state.dirs.entry(dir.clone()).or_insert(0) += 1;
-        state.targets.insert(
-            token.to_owned(),
-            Target {
-                dir,
-                name,
-                since: Instant::now(),
-            },
-        );
-        Ok(())
+        Ok(evicted)
     }
 
     /// Stops telling about `token`. Returns whether it was watched.
     pub fn unwatch(&self, token: &str) -> bool {
         let released = {
             let mut state = lock(&self.shared.state);
-            let Some(target) = state.targets.remove(token) else {
+            if !state.targets.contains_key(token) {
                 return false;
-            };
-            state.pending.remove(token);
-            let count = state.dirs.entry(target.dir.clone()).or_insert(1);
-            *count -= 1;
-            if *count == 0 {
-                state.dirs.remove(&target.dir);
-                Some(target.dir)
-            } else {
-                None
             }
+            remove_target(&mut state, token)
         };
         if let Some(dir) = released
             && let Some(watcher) = lock(&self.watcher).as_mut()
@@ -210,6 +217,21 @@ impl Drop for Watcher {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+/// Removes the target of `token`, and returns its folder when no other
+/// target is in it any more: that folder is to be unwatched.
+fn remove_target(state: &mut State, token: &str) -> Option<PathBuf> {
+    let target = state.targets.remove(token)?;
+    state.pending.remove(token);
+    let count = state.dirs.entry(target.dir.clone()).or_insert(1);
+    *count -= 1;
+    if *count == 0 {
+        state.dirs.remove(&target.dir);
+        Some(target.dir)
+    } else {
+        None
     }
 }
 
@@ -269,8 +291,10 @@ fn same_path(a: &Path, b: &Path) -> bool {
     {
         return true;
     }
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
+    // Resolved one part at a time, never following a link to a refused
+    // place.
+    match (super::guard::walk(a), super::guard::walk(b)) {
+        (Some(a), Some(b)) => a == b,
         _ => false,
     }
 }
@@ -452,12 +476,18 @@ mod tests {
     fn the_number_of_watches_is_bounded() {
         let dir = tempfile::tempdir().unwrap();
         let (watcher, _rx) = watcher(Duration::from_millis(20));
+        let mut evicted = Vec::new();
         for i in 0..MAX_WATCHES + 5 {
             let file = dir.path().join(format!("{i}.md"));
             std::fs::write(&file, b"").unwrap();
-            watcher.watch(&format!("t{i}"), &file, false).unwrap();
+            evicted.extend(watcher.watch(&format!("t{i}"), &file, false).unwrap());
             std::thread::sleep(Duration::from_millis(1));
         }
+        assert_eq!(
+            evicted,
+            ["t0", "t1", "t2", "t3", "t4"],
+            "told which ones stopped"
+        );
         let watched = watcher.watched();
         assert_eq!(watched.len(), MAX_WATCHES);
         assert!(!watched.contains(&"t0".to_owned()), "the oldest went");

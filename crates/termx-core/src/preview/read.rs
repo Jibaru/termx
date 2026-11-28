@@ -10,6 +10,7 @@ use std::time::UNIX_EPOCH;
 use serde::Serialize;
 
 use super::PreviewError;
+use super::guard::{self, FileId};
 use super::language::{self, ImageFormat};
 
 /// Most of a text file that is shown. A larger file is shown up to there,
@@ -127,7 +128,10 @@ pub(crate) struct ReadOutcome {
 /// Opens `path`, which must still be what was granted: a regular file
 /// with no symbolic link left on the way to it. Never blocks on a pipe or
 /// a device swapped in since.
-pub(crate) fn open_regular(path: &Path) -> Result<(File, Metadata), PreviewError> {
+pub(crate) fn open_regular(
+    path: &Path,
+    identity: Option<FileId>,
+) -> Result<(File, Metadata), PreviewError> {
     check_unchanged(path)?;
     let metadata = fs::symlink_metadata(path).map_err(PreviewError::from_io)?;
     if !metadata.file_type().is_file() {
@@ -142,20 +146,37 @@ pub(crate) fn open_regular(path: &Path) -> Result<(File, Metadata), PreviewError
             "termx only previews regular files and folders",
         ));
     }
+    check_identity(identity, FileId::of_file(&file))?;
     Ok((file, metadata))
 }
 
-/// Fails unless `path` still resolves to itself: a folder on the way that
-/// was replaced by a symbolic link since the path was granted points
-/// somewhere that was not.
+/// Fails unless `path` still resolves to itself, walked one component at
+/// a time ([`guard::walk`]): a folder on the way that was replaced by a
+/// symbolic link since the path was granted points somewhere that was not,
+/// and a link to a refused place is never followed.
 fn check_unchanged(path: &Path) -> Result<(), PreviewError> {
-    let now = fs::canonicalize(path).map_err(PreviewError::from_io)?;
-    if crate::workspace::project::normalize(&now) == path {
-        Ok(())
-    } else {
-        Err(PreviewError::NotPermitted(
+    match guard::walk(path) {
+        Some(now) if now == path => Ok(()),
+        Some(_) => Err(PreviewError::NotPermitted(
             "the file was moved or replaced since its link was found",
-        ))
+        )),
+        None if fs::symlink_metadata(path).is_err() && !guard::is_refused_path(path) => {
+            Err(PreviewError::NotFound)
+        }
+        None => Err(PreviewError::NotPermitted(
+            "the file was moved or replaced since its link was found",
+        )),
+    }
+}
+
+/// Fails when the file opened is not the one that was granted: something
+/// on the way to it was swapped since.
+fn check_identity(granted: Option<FileId>, now: Option<FileId>) -> Result<(), PreviewError> {
+    match granted {
+        Some(granted) if now != Some(granted) => Err(PreviewError::NotPermitted(
+            "the file was replaced since its link was found",
+        )),
+        _ => Ok(()),
     }
 }
 
@@ -186,16 +207,21 @@ fn open_no_follow(path: &Path) -> io::Result<File> {
 }
 
 /// Reads the preview of `path`, a granted path.
-pub(crate) fn read(path: &Path, display_path: String) -> Result<ReadOutcome, PreviewError> {
+pub(crate) fn read(
+    path: &Path,
+    display_path: String,
+    identity: Option<FileId>,
+) -> Result<ReadOutcome, PreviewError> {
+    check_unchanged(path)?;
     let metadata = fs::symlink_metadata(path).map_err(PreviewError::from_io)?;
     if metadata.is_dir() {
-        check_unchanged(path)?;
+        check_identity(identity, FileId::of_path(path))?;
         return Ok(ReadOutcome {
             preview: read_dir(path, display_path, &metadata)?,
             image: None,
         });
     }
-    let (file, metadata) = open_regular(path)?;
+    let (file, metadata) = open_regular(path, identity)?;
     let size = metadata.len();
     let modified_at = modified_ms(&metadata);
     let mut preview = Preview {
@@ -269,8 +295,11 @@ pub(crate) fn read(path: &Path, display_path: String) -> Result<ReadOutcome, Pre
 
 /// Reads an image for the webview: its bytes, if it is still an image the
 /// preview shows and not larger than [`MAX_IMAGE_BYTES`].
-pub(crate) fn read_image(path: &Path) -> Result<(Vec<u8>, ImageFormat), PreviewError> {
-    let (file, metadata) = open_regular(path)?;
+pub(crate) fn read_image(
+    path: &Path,
+    identity: Option<FileId>,
+) -> Result<(Vec<u8>, ImageFormat), PreviewError> {
+    let (file, metadata) = open_regular(path, identity)?;
     if metadata.len() > MAX_IMAGE_BYTES {
         return Err(PreviewError::TooLarge {
             size: metadata.len(),
