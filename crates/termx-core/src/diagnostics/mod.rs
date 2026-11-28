@@ -216,7 +216,12 @@ pub struct Diagnostics {
 #[derive(Debug)]
 struct Inner {
     dir: PathBuf,
-    level: LogLevel,
+    level: std::sync::Mutex<LogLevel>,
+    /// Changes the level of the running subscriber.
+    filter: tracing_subscriber::reload::Handle<
+        tracing_subscriber::filter::LevelFilter,
+        tracing_subscriber::Registry,
+    >,
     system: SystemInfo,
     context: Arc<LineContext>,
     writer: Arc<LogWriter>,
@@ -276,8 +281,9 @@ impl Diagnostics {
         let stderr = config
             .stderr
             .then(|| tracing_subscriber::fmt::layer().with_writer(io::stderr));
+        let (filter, handle) = tracing_subscriber::reload::Layer::new(config.level.filter());
         let subscriber = tracing_subscriber::registry()
-            .with(config.level.filter())
+            .with(filter)
             .with(JsonLinesLayer::new(
                 Arc::clone(&writer),
                 Arc::clone(&context),
@@ -287,7 +293,8 @@ impl Diagnostics {
         let diagnostics = Self {
             inner: Arc::new(Inner {
                 dir: config.dir,
-                level: config.level,
+                level: std::sync::Mutex::new(config.level),
+                filter: handle,
                 system: SystemInfo::collect(&config.app_version, config.webview_version),
                 context,
                 writer,
@@ -324,7 +331,7 @@ impl Diagnostics {
             webview_version = system.webview_version.as_deref().unwrap_or("unknown"),
             locale = system.locale.as_deref().unwrap_or("unknown"),
             debug_build = system.debug_build,
-            log_level = %self.inner.level,
+            log_level = %self.level(),
             "termx started"
         );
     }
@@ -344,7 +351,27 @@ impl Diagnostics {
     /// The level in effect.
     #[must_use]
     pub fn level(&self) -> LogLevel {
-        self.inner.level
+        *self
+            .inner
+            .level
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Changes what is written from now on. Panics are always written.
+    pub fn set_level(&self, level: LogLevel) {
+        let mut current = self
+            .inner
+            .level
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if *current == level {
+            return;
+        }
+        // Fails only when the subscriber is gone, and then nothing logs.
+        if self.inner.filter.reload(level.filter()).is_ok() {
+            *current = level;
+        }
     }
 
     /// Versions and platform, as written to the startup record.
@@ -368,7 +395,7 @@ impl Diagnostics {
             dest_dir,
             bundle::BundleContext {
                 run_id: self.run_id(),
-                log_level: self.inner.level,
+                log_level: self.level(),
                 system: &self.inner.system,
             },
         )

@@ -551,6 +551,9 @@ struct Shared {
     /// Where the hooks of Claude Code report to, given to every session
     /// started from then on. See [`Workspace::set_agent_channel`].
     channel: Mutex<Option<AgentChannel>>,
+    /// Builds the commands of the sessions: [`WorkspaceConfig::launcher`]
+    /// until [`Workspace::set_launcher`] replaces it.
+    launcher: Mutex<Launcher>,
 }
 
 /// Where the hooks of Claude Code report: the address and the ticket of
@@ -1058,6 +1061,7 @@ impl Workspace {
             state: Mutex::new(state),
             hub: ChangeHub::default(),
             store,
+            launcher: Mutex::new(config.launcher.clone()),
             config,
             signals,
             detecting: Mutex::default(),
@@ -1102,8 +1106,15 @@ impl Workspace {
 
     /// Builds the commands of the sessions.
     #[must_use]
-    pub fn launcher(&self) -> &Launcher {
-        &self.shared.config.launcher
+    pub fn launcher(&self) -> Launcher {
+        lock(&self.shared.launcher).clone()
+    }
+
+    /// Builds the commands of the sessions started from now on with
+    /// `launcher`: the configuration changed the shell or the grace period.
+    /// Sessions that run keep theirs.
+    pub fn set_launcher(&self, launcher: Launcher) {
+        *lock(&self.shared.launcher) = launcher;
     }
 
     /// Everything a frontend needs to draw the workspace.
@@ -1645,7 +1656,7 @@ impl Workspace {
         let session = self
             .session(key)
             .ok_or_else(|| WorkspaceError::UnknownSession(key.clone()))?;
-        let launcher = &self.shared.config.launcher;
+        let launcher = self.launcher();
         let token = launcher
             .uses_markers(session.kind)
             .then(LaunchToken::generate);
@@ -1749,7 +1760,7 @@ impl Workspace {
             }
             let failure = match entry.launch.take() {
                 Some(launch) if launch.claude_missing => Some(LaunchFailure::claude_not_found(
-                    self.shared.config.launcher.claude_program_name(),
+                    lock(&self.shared.launcher).claude_program_name(),
                 )),
                 // The script ended without getting to the command.
                 Some(launch) if !launch.confirmed => Some(LaunchFailure::launch_unconfirmed()),

@@ -538,6 +538,10 @@ pub struct LaunchRequest<'a> {
 pub struct Launcher {
     shell: Shell,
     claude_program: String,
+    /// The arguments of the shell of a [`SessionKind::Shell`] session.
+    shell_args: Vec<String>,
+    /// How long a program has to end once its session is closed.
+    kill_grace: Duration,
 }
 
 impl Default for Launcher {
@@ -554,7 +558,25 @@ impl Launcher {
         Self {
             shell,
             claude_program: CLAUDE_PROGRAM.to_owned(),
+            shell_args: Vec::new(),
+            kill_grace: crate::pty::DEFAULT_KILL_GRACE,
         }
+    }
+
+    /// Starts the shell of a shell session with `args` (after it is made a
+    /// login shell, on Unix). Empty by default.
+    #[must_use]
+    pub fn shell_args(mut self, args: Vec<String>) -> Self {
+        self.shell_args = args;
+        self
+    }
+
+    /// Gives every program `grace` to end once its session is closed,
+    /// before it is killed. [`crate::pty::DEFAULT_KILL_GRACE`] by default.
+    #[must_use]
+    pub fn kill_grace(mut self, grace: Duration) -> Self {
+        self.kill_grace = grace;
+        self
     }
 
     /// Runs another program in place of `claude`. Meant for tests, which
@@ -593,7 +615,9 @@ impl Launcher {
             return Err(LaunchFailure::folder_missing());
         }
         let command = match request.kind {
-            SessionKind::Shell => PtyCommand::login_shell(&self.shell.program),
+            SessionKind::Shell => {
+                PtyCommand::login_shell(&self.shell.program).args(&self.shell_args)
+            }
             SessionKind::Claude => self.shell.run(&self.claude_script(request))?,
             SessionKind::Background => {
                 let line = request.command.map(str::trim).unwrap_or_default();
@@ -614,7 +638,7 @@ impl Launcher {
             SessionKind::Shell => command,
             SessionKind::Claude | SessionKind::Background => command.end_leftovers_on_exit(true),
         };
-        Ok(command.cwd(request.cwd))
+        Ok(command.cwd(request.cwd).kill_grace(self.kill_grace))
     }
 
     /// The name of the program that runs as Claude Code.
@@ -937,6 +961,34 @@ mod tests {
             .unwrap();
 
         assert_eq!(command, PtyCommand::login_shell("/bin/zsh").cwd(dir.path()));
+    }
+
+    #[test]
+    fn the_configuration_gives_the_shell_its_arguments_and_every_program_its_grace() {
+        let dir = tempfile::tempdir().unwrap();
+        let grace = Duration::from_millis(40);
+        let launcher = launcher("/bin/zsh")
+            .shell_args(vec!["-o".to_owned(), "vi".to_owned()])
+            .kill_grace(grace);
+
+        let shell = launcher
+            .command(&request(SessionKind::Shell, dir.path()))
+            .unwrap();
+        assert_eq!(
+            shell,
+            PtyCommand::login_shell("/bin/zsh")
+                .args(["-o", "vi"])
+                .cwd(dir.path())
+                .kill_grace(grace)
+        );
+        // The scripts of Claude Code keep their own arguments.
+        let claude = launcher
+            .command(&request(SessionKind::Claude, dir.path()))
+            .unwrap();
+        let plain = self::launcher("/bin/zsh")
+            .command(&request(SessionKind::Claude, dir.path()))
+            .unwrap();
+        assert_eq!(claude, plain.kill_grace(grace));
     }
 
     #[test]

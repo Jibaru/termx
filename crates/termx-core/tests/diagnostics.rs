@@ -211,6 +211,22 @@ fn the_level_decides_what_is_recorded() {
 }
 
 #[test]
+fn the_level_can_be_changed_while_logging() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = logged(config(dir.path()), |diagnostics| {
+        debug!("hidden");
+        diagnostics.set_level(LogLevel::Debug);
+        assert_eq!(diagnostics.level(), LogLevel::Debug);
+        debug!("shown");
+        diagnostics.set_level(LogLevel::Error);
+        info!("hidden again");
+        error!("broken");
+    });
+    let messages: Vec<&str> = records.iter().filter_map(|r| r["msg"].as_str()).collect();
+    assert_eq!(messages, ["shown", "broken"]);
+}
+
+#[test]
 fn the_home_directory_never_reaches_the_file() {
     let dir = tempfile::tempdir().unwrap();
     let path = PathBuf::from("/home/ana/projects/termx/config.toml");
