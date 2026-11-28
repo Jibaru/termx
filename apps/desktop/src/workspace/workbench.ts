@@ -1,5 +1,6 @@
 import { attentionQueue } from "../attention/agent";
 import { AttentionMonitor } from "../attention/monitor";
+import { NotificationPermissionStore } from "../attention/notificationPermission";
 import { NotificationPrefs } from "../attention/notificationPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
 import { ClaudeIntegrationStore } from "../claude/integration";
@@ -7,6 +8,7 @@ import { reportError } from "../lib/errorReporting";
 import { type FocusSource, windowFocusSource } from "../lib/windowFocus";
 import {
   isCommandError,
+  NO_SESSION,
   type NewSession,
   type Session,
   type SessionId,
@@ -114,6 +116,8 @@ export class Workbench {
   readonly claude: ClaudeIntegrationStore;
   /** When to send OS notifications. */
   readonly notificationPrefs = new NotificationPrefs();
+  /** Whether the system shows them. */
+  readonly notificationPermission: NotificationPermissionStore;
   /** Notifications, the badge and announcements about sessions that wait. */
   readonly attention: AttentionMonitor;
   /** Whether the user can be looking at the window. */
@@ -126,12 +130,14 @@ export class Workbench {
   ) {
     this.claude = new ClaudeIntegrationStore(options.claude ?? NO_CLAUDE);
     this.focus = options.focus ?? windowFocusSource();
+    this.notificationPermission = new NotificationPermissionStore(this.claude.backend);
     this.attention = new AttentionMonitor({
       workspace,
       claude: this.claude,
       prefs: this.notificationPrefs,
       focus: this.focus,
       announce: this.announce,
+      permission: this.notificationPermission,
     });
   }
 
@@ -515,6 +521,8 @@ export class Workbench {
 
   /** The user clicked a notification about `id`: show it, or say it is gone. */
   openFromNotification = (id: SessionId): void => {
+    // The test notification: the window is in front, nothing to show.
+    if (id === NO_SESSION) return;
     if (this.session(id)) void this.activate(id);
     else this.hint("That session was closed.");
   };
@@ -534,6 +542,9 @@ export class Workbench {
     if (!installed) return;
     if (this.ui.dialog.kind === "claudeSetup") this.closeDialog();
     this.hint("Claude Code integration installed: sessions now show what their agent does.");
+    // The user just said yes to being called back: the moment the system
+    // asks whether termx may show notifications.
+    void this.notificationPermission.request();
   };
 
   /** Not now: closes the setup dialog, and termx stops asking. */

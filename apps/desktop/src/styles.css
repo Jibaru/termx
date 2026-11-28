@@ -1279,6 +1279,13 @@ body {
   gap: 2px;
 }
 
+.notification-toggle-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 8px;
+}
+
 .toggle {
   display: inline-flex;
   align-items: center;

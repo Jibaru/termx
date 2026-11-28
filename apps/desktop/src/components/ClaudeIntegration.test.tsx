@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import { NO_CLAUDE } from "../claude/backend";
 import type { ClaudeIntegration, CommandError } from "../lib/ipc";
+import { TEST_NOTIFICATION } from "../attention/notificationPermission";
+import { manualFocusSource } from "../lib/windowFocus";
 import { fakeClaude, INSTALLED, PREVIEW } from "../test/fakeClaude";
 import { flush, renderApp } from "../test/fakeWorkspace";
 import { session, workspace } from "../test/workspaceFixtures";
@@ -85,6 +87,35 @@ describe("the first launch with Claude Code", () => {
     );
     expect(screen.getByTestId("hint")).toHaveTextContent("Claude Code integration installed");
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
+  });
+
+  it("asks the system for notifications once the user said yes", async () => {
+    const fake = fakeClaude(FIRST_LAUNCH, {}, { permission: "prompt", answer: "granted" });
+    await renderApp(shell(), { claude: fake });
+    expect(fake.callsOf("requestNotificationPermission")).toEqual([]);
+
+    const dialog = await openSetupFromBanner();
+    fireEvent.click(within(dialog).getByTestId("claude-install"));
+    await flush();
+
+    const order = fake.calls.map((call) => call.command);
+    expect(order.indexOf("requestNotificationPermission")).toBeGreaterThan(
+      order.indexOf("installClaudeIntegration"),
+    );
+    expect(screen.queryByTestId("notify-denied")).toBeNull();
+  });
+
+  it("says where to turn notifications on when the user said no to the system", async () => {
+    const fake = fakeClaude(FIRST_LAUNCH, {}, { permission: "prompt", answer: "denied" });
+    await renderApp(shell(), { claude: fake });
+
+    const dialog = await openSetupFromBanner();
+    fireEvent.click(within(dialog).getByTestId("claude-install"));
+    await flush();
+
+    expect(screen.getByTestId("notify-denied")).toHaveTextContent(
+      "Notifications are off in System Settings — Open settings",
+    );
   });
 
   it("shows progress while it installs", async () => {
@@ -381,5 +412,83 @@ describe("the integration in the sidebar footer", () => {
 
     expect(screen.queryByTestId("claude-status")).toBeNull();
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
+  });
+});
+
+describe("notifications in the sidebar footer", () => {
+  it("says they are off in the system, and opens its settings", async () => {
+    const fake = fakeClaude(INSTALLED, {}, { permission: "denied" });
+    await renderApp(shell(), { claude: fake });
+
+    expect(screen.getByTestId("notify-denied")).toHaveTextContent(
+      "Notifications are off in System Settings — Open settings",
+    );
+    fireEvent.click(screen.getByTestId("notify-open-settings"));
+    await flush();
+    expect(fake.callsOf("openNotificationSettings")).toHaveLength(1);
+  });
+
+  it("reads the settings again when the user comes back to the window", async () => {
+    const fake = fakeClaude(INSTALLED, {}, { permission: "denied" });
+    const focus = manualFocusSource();
+    await renderApp(shell(), { claude: fake, focus });
+    expect(screen.getByTestId("notify-denied")).toBeInTheDocument();
+
+    // Turned on in System Settings meanwhile.
+    act(() => {
+      focus.set(false);
+    });
+    fake.setPermission("granted");
+    act(() => {
+      focus.set(true);
+    });
+    await flush();
+
+    expect(screen.queryByTestId("notify-denied")).toBeNull();
+  });
+
+  it("says when a development build cannot show them as termx", async () => {
+    await renderApp(shell(), { claude: fakeClaude(INSTALLED, {}, { permission: "unbundled" }) });
+
+    expect(screen.getByTestId("notify-unbundled")).toHaveTextContent(
+      "Development build: macOS shows its notifications on behalf of Terminal",
+    );
+    expect(screen.queryByTestId("notify-denied")).toBeNull();
+  });
+
+  it("sends a test notification, asking the system first", async () => {
+    const fake = fakeClaude(INSTALLED, {}, { permission: "prompt", answer: "granted" });
+    await renderApp(shell(), { claude: fake });
+
+    fireEvent.click(screen.getByTestId("notify-test"));
+    await flush();
+
+    expect(fake.callsOf("requestNotificationPermission")).toHaveLength(1);
+    expect(fake.callsOf("notify")).toEqual([[TEST_NOTIFICATION]]);
+    expect(screen.getByTestId("notify-test-status")).toHaveTextContent("Test notification sent.");
+  });
+
+  it("sends no test notification while they are off, and points to the settings", async () => {
+    const fake = fakeClaude(INSTALLED, {}, { permission: "denied" });
+    await renderApp(shell(), { claude: fake });
+
+    fireEvent.click(screen.getByTestId("notify-test"));
+    await flush();
+
+    expect(fake.callsOf("notify")).toEqual([]);
+    expect(screen.getByTestId("notify-denied")).toBeInTheDocument();
+    expect(screen.getByTestId("notify-test-status")).toHaveTextContent("");
+  });
+
+  it("does nothing on a click on the test notification", async () => {
+    const fake = fakeClaude(INSTALLED);
+    await renderApp(shell(), { claude: fake });
+
+    act(() => {
+      fake.click(TEST_NOTIFICATION.sessionId);
+    });
+    await flush();
+
+    expect(screen.queryByTestId("hint")).toBeNull();
   });
 });
