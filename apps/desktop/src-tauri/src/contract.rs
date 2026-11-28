@@ -34,6 +34,7 @@ use crate::commands::claude::ClaudePreview;
 use crate::commands::error::{CommandError, ErrorKind};
 use crate::commands::session::{CreateSessionRequest, StartSessionRequest, StartedSession};
 use crate::notify::NotificationClicked;
+use crate::notify::permission::NotificationPermission;
 use crate::terminal::SessionEvent;
 
 /// Where the contract is kept, next to the types it guards.
@@ -356,6 +357,12 @@ fn contract() -> Value {
         "notificationClicked": NotificationClicked {
             session_id: "s-claude".to_owned(),
         },
+        "notificationPermission": [
+            NotificationPermission::Granted,
+            NotificationPermission::Denied,
+            NotificationPermission::Prompt,
+            NotificationPermission::Unbundled,
+        ],
         "startedSession": StartedSession {
             terminal: 7,
             ack_batch_bytes: 8192,

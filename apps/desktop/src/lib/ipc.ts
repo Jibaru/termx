@@ -973,6 +973,20 @@ export interface AttentionNotification {
   sessionId: SessionId;
 }
 
+/**
+ * Whether the system shows the notifications of termx:
+ *
+ * - `granted`: yes.
+ * - `denied`: the user turned them off (System Settings on macOS).
+ * - `prompt`: never asked; `requestNotificationPermission` asks.
+ * - `unbundled`: macOS, not started from `termx.app` (`pnpm dev`): macOS
+ *   cannot ask, and shows the notifications on behalf of Terminal, if at all.
+ */
+export type NotificationPermission = "granted" | "denied" | "prompt" | "unbundled";
+
+/** The `sessionId` of a notification about no session, such as a test. */
+export const NO_SESSION: SessionId = "";
+
 /** The payload of the `notification-clicked` event. */
 export interface NotificationClicked {
   sessionId: SessionId;
@@ -1012,6 +1026,28 @@ export function setClaudeConsent(consent: "accepted" | "declined"): Promise<void
  */
 export function notify(notification: AttentionNotification): Promise<void> {
   return call("notify", { ...notification });
+}
+
+/** Whether the system shows the notifications of termx. Never asks the user. */
+export function notificationPermission(): Promise<NotificationPermission> {
+  return call("notification_permission");
+}
+
+/**
+ * Asks the user whether termx may show notifications (a prompt of the
+ * system on macOS), if they were never asked. Resolves with the answer, or
+ * with what the system says when there was nothing to ask.
+ */
+export function requestNotificationPermission(): Promise<NotificationPermission> {
+  return call("request_notification_permission");
+}
+
+/**
+ * Opens the page of the system settings where the notifications of termx
+ * are turned on and off. Resolves with whether the platform has one.
+ */
+export function openNotificationSettings(): Promise<boolean> {
+  return call("open_notification_settings");
 }
 
 /**

@@ -1,5 +1,10 @@
 import type { ClaudeBackend } from "../claude/backend";
-import type { ClaudeIntegration, ClaudeIntegrationPreview, SessionId } from "../lib/ipc";
+import type {
+  ClaudeIntegration,
+  ClaudeIntegrationPreview,
+  NotificationPermission,
+  SessionId,
+} from "../lib/ipc";
 
 /**
  * The Claude Code integration on the Rust side, as far as the interface can
@@ -37,9 +42,19 @@ export const PREVIEW: ClaudeIntegrationPreview = {
   ],
 };
 
-export function fakeClaude(initial: ClaudeIntegration = INSTALLED, responders: Responders = {}) {
+export function fakeClaude(
+  initial: ClaudeIntegration = INSTALLED,
+  responders: Responders = {},
+  options: {
+    /** What the system says about notifications; `granted` when omitted. */
+    permission?: NotificationPermission;
+    /** What the user answers when asked; `granted` when omitted. */
+    answer?: "granted" | "denied";
+  } = {},
+) {
   const calls: ClaudeCall[] = [];
   let state: ClaudeIntegration = { ...initial };
+  let permission: NotificationPermission = options.permission ?? "granted";
   let clicked: ((id: SessionId) => void) | null = null;
   let changed: (() => void) | null = null;
 
@@ -74,6 +89,13 @@ export function fakeClaude(initial: ClaudeIntegration = INSTALLED, responders: R
     notify: (notification) => answer("notify", [notification], () => undefined),
     // Whether the platform shows a badge.
     setAttentionBadge: (count) => answer("setAttentionBadge", [count], () => true),
+    notificationPermission: () => answer("notificationPermission", [], () => permission),
+    requestNotificationPermission: () =>
+      answer("requestNotificationPermission", [], () => {
+        if (permission === "prompt") permission = options.answer ?? "granted";
+        return permission;
+      }),
+    openNotificationSettings: () => answer("openNotificationSettings", [], () => true),
     onClaudeIntegrationChanged: (handler) => {
       changed = handler;
       return Promise.resolve(() => {
@@ -109,6 +131,10 @@ export function fakeClaude(initial: ClaudeIntegration = INSTALLED, responders: R
     calls,
     callsOf,
     click,
+    /** Changes what the system says, as if the user changed System Settings. */
+    setPermission: (value: NotificationPermission) => {
+      permission = value;
+    },
     /** Changes what the Rust side says, as if Claude Code had changed. */
     setState: (change: Partial<ClaudeIntegration>) => {
       state = { ...state, ...change };

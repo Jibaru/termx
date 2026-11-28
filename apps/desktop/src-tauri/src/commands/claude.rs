@@ -12,8 +12,9 @@ use termx_core::claude::{
     Change, Consent, IntegrationError, IntegrationErrorKind, IntegrationStatus,
 };
 
-use super::error::{CommandResult, ErrorKind, Failure, logged};
+use super::error::{CommandResult, ErrorKind, Failure, logged, logged_async};
 use crate::claude::ClaudeState;
+use crate::notify::permission::{self, NotificationPermission};
 
 impl From<IntegrationError> for Failure {
     fn from(error: IntegrationError) -> Self {
@@ -148,6 +149,62 @@ pub fn set_claude_consent<R: Runtime>(
 #[tauri::command]
 pub fn notify<R: Runtime>(app: AppHandle<R>, title: String, body: String, session_id: String) {
     crate::notify::show(&app, &title, &body, session_id);
+}
+
+/// Whether the system shows the notifications of termx. Never asks.
+#[tauri::command]
+pub async fn notification_permission() -> CommandResult<NotificationPermission> {
+    logged_async("notification_permission", blocking(permission::state)).await
+}
+
+/// Asks the user whether termx may show notifications, if they were never
+/// asked, and resolves with the answer; otherwise with what the system
+/// says. On macOS the system shows its prompt.
+#[tauri::command]
+pub async fn request_notification_permission() -> CommandResult<NotificationPermission> {
+    logged_async(
+        "request_notification_permission",
+        blocking(permission::request),
+    )
+    .await
+}
+
+/// Opens the page of the system settings where the notifications of termx
+/// are turned on and off. Resolves with whether the platform has one.
+#[tauri::command]
+pub fn open_notification_settings<R: Runtime>(app: AppHandle<R>) -> CommandResult<bool> {
+    logged("open_notification_settings", || {
+        let Some(url) = permission::settings_url(&app.config().identifier) else {
+            return Ok(false);
+        };
+        open_url(&app, &url).map(|()| true)
+    })
+}
+
+#[cfg(not(test))]
+fn open_url<R: Runtime>(app: &AppHandle<R>, url: &str) -> Result<(), Failure> {
+    use tauri_plugin_opener::OpenerExt;
+    app.opener()
+        .open_url(url, None::<&str>)
+        .map_err(|error| Failure::new(ErrorKind::Internal, error.to_string()))
+}
+
+/// The tests call the command as the webview does, without opening System
+/// Settings on the machine that runs them.
+#[cfg(test)]
+#[expect(
+    clippy::unnecessary_wraps,
+    reason = "the same signature as the real one"
+)]
+fn open_url<R: Runtime>(_app: &AppHandle<R>, _url: &str) -> Result<(), Failure> {
+    Ok(())
+}
+
+/// Runs `body`, which blocks, off the threads of the async runtime.
+async fn blocking<T: Send + 'static>(body: fn() -> T) -> Result<T, Failure> {
+    tauri::async_runtime::spawn_blocking(body)
+        .await
+        .map_err(|error| Failure::new(ErrorKind::Internal, error.to_string()))
 }
 
 /// Shows `count` (the sessions waiting) on the icon of the application, or

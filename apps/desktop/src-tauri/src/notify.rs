@@ -10,14 +10,23 @@
 //! and on launchers that support it on Linux. Windows has no such badge:
 //! there it does nothing.
 //!
+//! Before each notification termx checks that the system shows it
+//! ([`permission`]): one it would drop is logged as a warning instead, so
+//! that a missing notification can be told from one never sent.
+//!
 //! Nothing here logs the title or the body of a notification: they can
 //! name a project or quote a session.
 
+pub mod permission;
+
+use std::sync::Once;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::diagnostics::tracing::{debug, warn};
+
+use self::permission::NotificationPermission;
 
 /// The event the window receives when a notification is clicked.
 pub const CLICKED_EVENT: &str = "notification-clicked";
@@ -75,6 +84,9 @@ fn deliver<R: Runtime>(
     session_id: &str,
     watch: bool,
 ) {
+    if !allowed(permission::request()) {
+        return;
+    }
     let mut notification = notify_rust::Notification::new();
     notification.summary(title).body(body).appname("termx");
     #[cfg(target_os = "macos")]
@@ -110,6 +122,32 @@ fn deliver<R: Runtime>(
         debug!("a notification was clicked");
         focus(app, session_id);
     });
+}
+
+/// Whether a notification is worth showing with `permission`. Logs why
+/// one is not, or may not be, shown.
+fn allowed(permission: NotificationPermission) -> bool {
+    match permission {
+        NotificationPermission::Granted => true,
+        NotificationPermission::Denied => {
+            warn!("notifications are turned off for termx in the system settings: not shown");
+            false
+        }
+        NotificationPermission::Prompt => {
+            warn!("the user did not answer whether termx may show notifications: not shown");
+            false
+        }
+        NotificationPermission::Unbundled => {
+            static ONCE: Once = Once::new();
+            ONCE.call_once(|| {
+                warn!(
+                    "termx does not run from its app bundle: macOS shows its notifications on \
+                     behalf of Terminal, if at all"
+                );
+            });
+            true
+        }
+    }
 }
 
 /// Brings the window to the front and tells it which session to show.
@@ -162,6 +200,15 @@ mod tests {
     fn texts_are_cleaned_and_cut() {
         assert_eq!(shorten("a\u{1b}[31mb\nc"), "a[31mb\nc");
         assert_eq!(shorten(&"x".repeat(1000)).chars().count(), MAX_TEXT_CHARS);
+    }
+
+    #[test]
+    fn only_a_notification_the_system_would_drop_is_held_back() {
+        assert!(allowed(NotificationPermission::Granted));
+        // Shown on behalf of Terminal, maybe: still worth trying.
+        assert!(allowed(NotificationPermission::Unbundled));
+        assert!(!allowed(NotificationPermission::Denied));
+        assert!(!allowed(NotificationPermission::Prompt));
     }
 
     #[test]
