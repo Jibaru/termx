@@ -82,6 +82,22 @@ termx's variables and exit at once, silently. They never block Claude
 Code: all but `SessionEnd` run asynchronously, and the program gives up
 after 250 ms reading its input and 300 ms waiting for termx.
 
+## Notifications
+
+When a session starts to wait for you, termx shows a notification of the
+system, once the wait lasted two seconds, and at most one every 30 seconds
+per session. There is none for the session in the pane you are working in
+while the termx window is in front: it is already in front of you. If you
+switch to another application or pane while it still waits, the
+notification comes then. "Done" notifications are off until you turn them
+on, at the bottom of the sidebar.
+
+On macOS termx asks the system for permission when you install the
+integration (or before its first notification). If you said no, or turned
+termx off in System Settings › Notifications, the bottom of the sidebar
+says so, with a link to those settings. **Send test notification** there
+shows one at once, to check.
+
 ## When termx does not know
 
 While Claude asks for permission, the row says so until the tool runs,

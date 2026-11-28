@@ -19,6 +19,30 @@ expect things to move quickly.
    pnpm dev
    ```
 
+### Testing notifications on macOS
+
+`pnpm dev` runs `target/debug/termx-desktop`, a bare binary that is not
+inside an application bundle. macOS gives such a program no identity of
+its own: it cannot ask whether termx may show notifications, and shows
+them on behalf of Terminal, if at all (Terminal's notification settings
+and Focus then decide). The sidebar footer says so ("Development build:
+…"), and the log has one `WARN` at the first notification.
+
+To test notifications, build the bundle and open it:
+
+```sh
+pnpm tauri build --debug --bundles app
+open target/debug/bundle/macos/termx.app
+```
+
+That bundle has the identifier of termx (`io.github.jibaru.termx`), so
+macOS asks once whether termx may send notifications, lists it in System
+Settings › Notifications, and shows them as termx. **Send test notification**,
+next to the notification settings at the bottom of the sidebar, shows one
+at once. The bundle uses the same state directory as `pnpm dev`
+(`TERMX_STATE_DIR` changes it), so quit any other termx first. After the
+first answer, change it in System Settings › Notifications › termx.
+
 ## Repository layout
 
 ```text
