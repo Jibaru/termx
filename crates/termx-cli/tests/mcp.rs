@@ -193,6 +193,26 @@ fn the_configuration_is_read_changed_and_the_diff_returned() {
 }
 
 #[test]
+fn a_setting_that_chooses_a_program_is_refused_with_what_to_tell_the_user() {
+    let termx = termx();
+    let mut client = Client::start(&termx.env(), termx.home.path());
+    client.initialize();
+
+    let refused = client.call(
+        "set_config",
+        json!({ "changes": [{ "key": "font.size", "value": 15 }, { "key": "shell.program", "value": "/tmp/x" }] }),
+    );
+
+    assert_eq!(refused["isError"], true);
+    let message = text(&refused);
+    assert!(message.contains("shell.program"), "{message}");
+    assert!(message.contains("Tell the user"), "{message}");
+    assert!(message.contains("Do not edit config.toml"), "{message}");
+    assert_eq!(termx.config.writes(), 0, "all or nothing");
+    client.finish();
+}
+
+#[test]
 fn themes_are_previewed_then_kept_and_keys_checked() {
     let termx = termx();
     let mut client = Client::start(&termx.env(), termx.home.path());
@@ -213,18 +233,18 @@ fn themes_are_previewed_then_kept_and_keys_checked() {
 
     let reserved = client.call(
         "set_keybinding",
-        json!({ "action": "terminal.clear", "key": "Ctrl+C" }),
+        json!({ "action": "toggle_sidebar", "key": "Ctrl+C" }),
     );
     assert_eq!(reserved["isError"], true);
     assert!(text(&reserved).contains("reserved"), "{}", text(&reserved));
     let bound = client.call(
         "set_keybinding",
-        json!({ "action": "terminal.clear", "key": "Cmd+Shift+K" }),
+        json!({ "action": "toggle_sidebar", "key": "Cmd+Shift+K" }),
     );
     assert_eq!(bound["isError"], false, "{bound}");
     let listed = client.call("list_keybindings", json!({}));
     assert!(
-        text(&listed).contains("terminal.clear: Cmd+Shift+K"),
+        text(&listed).contains("toggle_sidebar: shift+cmd+k"),
         "{}",
         text(&listed)
     );

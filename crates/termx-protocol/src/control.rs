@@ -110,9 +110,16 @@ pub struct Problem {
     /// The dotted key it is about, when there is one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    /// The file, relative to the configuration folder (`config.toml`,
+    /// `themes/x.toml`), when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
     /// The line of the file, from 1, when it is known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+    /// The column, from 1, when it is known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
     /// For the user.
     pub message: String,
     /// Whether termx ignores the file for it (`error`) or uses it anyway
@@ -256,6 +263,13 @@ pub struct SessionInfo {
     /// Whether it is the session that asked.
     #[serde(default)]
     pub caller: bool,
+}
+
+/// The details of `restricted`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RestrictedKeys {
+    /// The keys only the user may change.
+    pub keys: Vec<String>,
 }
 
 /// The details of `rateLimited`.

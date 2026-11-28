@@ -14,7 +14,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     version,
     propagate_version = true,
     after_help = "Exit status: 0 done, 1 refused or failed, 2 wrong arguments, 3 not inside termx \
-(or termx unreachable), 4 the configuration would not be valid, 5 asked too often."
+(or termx unreachable), 4 the configuration would not be valid, 5 asked too often, 6 a setting only \
+you can change, in the settings of termx (the shell, the editor command)."
 )]
 pub struct Cli {
     /// Print JSON instead of text, for programs.
@@ -74,7 +75,7 @@ pub enum ConfigCommand {
     /// Change one key. The value is read as JSON when it is (16, true,
     /// "x", [..]), else as text.
     #[command(
-        after_help = "Examples:\n  termx config set font.size 16\n  termx config set theme \"Solarized Light\"\n  termx config set notifications.done false"
+        after_help = "Examples:\n  termx config set font.size 16\n  termx config set theme termx-light\n  termx config set notifications.on_done true"
     )]
     Set {
         /// The dotted key.
@@ -133,11 +134,11 @@ pub enum KeysCommand {
     /// List the actions, their keys, and the keys that cannot be bound.
     List,
     /// Bind a key to an action.
-    #[command(after_help = "Example:\n  termx keys set terminal.clear Cmd+Shift+K")]
+    #[command(after_help = "Example:\n  termx keys set new_session cmd+t")]
     Set {
         /// The action, as `termx keys list` names it.
         action: String,
-        /// The key, such as Cmd+Shift+K or Ctrl+Shift+K.
+        /// The chord, such as cmd+shift+k or ctrl+shift+k, or `none`.
         key: String,
     },
     /// Give an action its default key back.

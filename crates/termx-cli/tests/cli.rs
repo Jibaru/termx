@@ -60,7 +60,7 @@ fn an_invalid_value_changes_nothing_exits_4_and_says_why() {
 
     assert_eq!(output.status.code(), Some(4));
     assert!(
-        stderr(&output).contains("font.size is a whole number"),
+        stderr(&output).contains("font.size: a whole number"),
         "{}",
         stderr(&output)
     );
@@ -71,6 +71,30 @@ fn an_invalid_value_changes_nothing_exits_4_and_says_why() {
     .unwrap();
     assert_eq!(json["error"]["kind"], "invalid");
     assert!(json["error"]["details"].is_array());
+}
+
+#[test]
+fn a_setting_that_chooses_a_program_is_refused_with_exit_6() {
+    let termx = termx();
+
+    let output = termx.run(&["config", "set", "shell.program", "/bin/zsh"]);
+
+    assert_eq!(output.status.code(), Some(6));
+    assert!(
+        stderr(&output).contains("only the user can change"),
+        "{}",
+        stderr(&output)
+    );
+    let json: Value = serde_json::from_str(&stdout(&termx.run(&[
+        "--json",
+        "config",
+        "unset",
+        "editor.command",
+    ])))
+    .unwrap();
+    assert_eq!(json["error"]["kind"], "restricted");
+    assert_eq!(json["error"]["details"]["keys"], json!(["editor.command"]));
+    assert_eq!(termx.config.writes(), 0);
 }
 
 #[test]
@@ -151,16 +175,31 @@ fn keys_are_listed_and_reserved_keys_refused() {
     let termx = termx();
 
     let list = termx.run(&["keys", "list"]);
-    assert!(stdout(&list).contains("terminal.clear"));
-    assert!(stdout(&list).contains("Reserved: Ctrl+C"));
-
-    let reserved = termx.run(&["keys", "set", "terminal.clear", "Ctrl+C"]);
-    assert_eq!(reserved.status.code(), Some(4));
-    let set = termx.run(&["keys", "set", "terminal.clear", "Cmd+Shift+K"]);
-    assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
-    let reset = termx.run(&["keys", "reset", "terminal.clear"]);
     assert!(
-        stdout(&reset).contains("-> \"Cmd+K\""),
+        stdout(&list).contains("toggle_sidebar"),
+        "{}",
+        stdout(&list)
+    );
+    assert!(stdout(&list).contains("Reserved:"));
+    assert!(stdout(&list).contains("Ctrl+C"));
+
+    let reserved = termx.run(&["keys", "set", "toggle_sidebar", "Ctrl+C"]);
+    assert_eq!(reserved.status.code(), Some(4));
+    assert!(
+        stderr(&reserved).contains("cannot be bound"),
+        "{}",
+        stderr(&reserved)
+    );
+    let set = termx.run(&["keys", "set", "toggle_sidebar", "Cmd+Shift+K"]);
+    assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
+    assert!(
+        stdout(&set).contains("-> \"shift+cmd+k\""),
+        "{}",
+        stdout(&set)
+    );
+    let reset = termx.run(&["keys", "reset", "toggle_sidebar"]);
+    assert!(
+        stdout(&reset).contains("\"shift+cmd+k\" -> (none)"),
         "{}",
         stdout(&reset)
     );

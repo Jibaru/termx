@@ -7,7 +7,8 @@
 //! configuration outside termx without linking the rest of termx, which
 //! would slow down the start of its `hook`. The configuration system
 //! implements [`ConfigService`]; tests use
-//! `termx_core::control::memory::MemoryConfig`. Every change goes through
+//! `termx_core::control::adapter::TermxConfig` over
+//! `termx_core::control::fake::FakeConfigApi`. Every change goes through
 //! [`ConfigService::apply`], which validates the patches against the schema
 //! of the configuration before it writes anything (all or nothing), and
 //! writes the file in a way that keeps the rest of it as it was (comments,
@@ -31,6 +32,9 @@ pub enum ConfigError {
     /// The configuration cannot do this (no configuration system, or a
     /// read-only one).
     Unavailable(String),
+    /// These keys choose a program termx runs: only the user changes them,
+    /// in the window, never a program through the socket.
+    Restricted(Vec<String>),
 }
 
 impl std::fmt::Display for ConfigError {
@@ -40,6 +44,11 @@ impl std::fmt::Display for ConfigError {
             Self::NotFound(message) | Self::Io(message) | Self::Unavailable(message) => {
                 f.write_str(message)
             }
+            Self::Restricted(keys) => write!(
+                f,
+                "{} can only be changed by the user, in the settings of termx",
+                keys.join(", ")
+            ),
         }
     }
 }

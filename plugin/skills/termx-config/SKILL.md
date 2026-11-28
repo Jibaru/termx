@@ -33,7 +33,12 @@ errors is not used; its last good version stays in effect.
    and nothing was written.
 3. **Do not edit `config.toml` by hand** unless the user asks you to. If you
    must, keep to keys of the schema and run `termx config validate` after.
-4. **Tell the user** what changed: each key, before and after (the tools
+4. **Settings that choose a program termx runs** (`shell.program`,
+   `shell.args`, `editor.command`) are refused through the tools and the
+   command (`restricted`, exit status 6). Tell the user they can change it
+   themselves in the termx settings or in `config.toml`; never work around
+   it.
+5. **Tell the user** what changed: each key, before and after (the tools
    return it). **Offer to put it back**: set the previous value again, or
    `null` (`termx config unset <key>`) for the default.
 
@@ -49,10 +54,10 @@ tell the user to run Claude Code in a termx terminal.
   appearance is light, `preview_theme`, ask, `end_theme_preview keep=true`.
   If the schema has a setting that follows the system appearance, offer it;
   termx has no clock-based switching unless the schema says so.
-- "Bind Cmd+Shift+K to clear": `list_keybindings`, find the action whose
-  description is clearing the terminal, then
-  `set_keybinding action=<that action> key="Cmd+Shift+K"`. On Windows and
-  Linux the same shortcut is usually `Ctrl+Shift+K`.
-- "Turn off done notifications": find the notification keys in
-  `get_config key=notifications` (or the schema), set the "done" one to
-  `false`.
+- "Bind Cmd+Shift+K to clear": `list_keybindings`, look for an action
+  that clears the terminal; if there is none, say termx has no such action
+  rather than binding another one. Otherwise
+  `set_keybinding action=<that action> key="cmd+shift+k"` (`ctrl+shift+k`
+  on Windows and Linux).
+- "Turn off done notifications": `get_config key=notifications` shows
+  `on_done`; `set_config changes=[{key: "notifications.on_done", value: false}]`.

@@ -7,7 +7,8 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 
-use termx_core::control::memory::MemoryConfig;
+use termx_core::control::adapter::TermxConfig;
+use termx_core::control::fake::FakeConfigApi;
 use termx_core::control::{ConfigService, Controller, NoUi};
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{NewSession, Session, SessionKind, Workspace, WorkspaceConfig};
@@ -17,7 +18,7 @@ pub const BINARY: &str = env!("CARGO_BIN_EXE_termx-cli");
 pub struct Termx {
     pub server: Server,
     pub workspace: Arc<Workspace>,
-    pub config: Arc<MemoryConfig>,
+    pub config: Arc<FakeConfigApi>,
     pub session: Session,
     pub home: tempfile::TempDir,
 }
@@ -31,15 +32,12 @@ pub fn termx() -> Termx {
     #[cfg(not(unix))]
     let home = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(MemoryConfig::new(
-        home.path()
-            .join(".config")
-            .join("termx")
-            .join("config.toml"),
+    let config = Arc::new(FakeConfigApi::new(
+        home.path().join(".config").join("termx"),
     ));
     let controller = Controller::new(
         &workspace,
-        Some(Arc::clone(&config) as Arc<dyn ConfigService>),
+        Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
         Arc::new(NoUi),
     )
     .with_home(Some(home.path().to_owned()));

@@ -9,7 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
-use termx_core::control::memory::MemoryConfig;
+use termx_core::control::adapter::TermxConfig;
+use termx_core::control::fake::FakeConfigApi;
 use termx_core::control::{ConfigService, Controller, NoUi};
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{NewSession, SessionKind, Workspace, WorkspaceConfig};
@@ -21,7 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 struct Running {
     server: Server,
     workspace: Arc<Workspace>,
-    config: Arc<MemoryConfig>,
+    config: Arc<FakeConfigApi>,
     dir: tempfile::TempDir,
 }
 
@@ -34,10 +35,10 @@ fn start() -> Running {
     #[cfg(not(unix))]
     let dir = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(MemoryConfig::new(dir.path().join("config.toml")));
+    let config = Arc::new(FakeConfigApi::new(dir.path()));
     let controller = Controller::new(
         &workspace,
-        Some(Arc::clone(&config) as Arc<dyn ConfigService>),
+        Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
         Arc::new(NoUi),
     )
     .with_home(Some(dir.path().to_owned()));
