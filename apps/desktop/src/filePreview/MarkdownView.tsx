@@ -39,22 +39,35 @@ export default function MarkdownView({
   resolveImage,
 }: MarkdownViewProps) {
   const components: Components = {
-    a: ({ href, children }) => {
+    // `id`, `aria-*` and `data-*` of footnotes are kept: the links point at them.
+    a: ({ href, children, className, ...props }) => {
+      const attributes = linkAttributes(props);
       const kind = classifyUrl(href ?? "");
       if (kind === "blocked" || href === undefined) {
         return <span className="md-link-blocked">{children}</span>;
       }
-      const onClick = (event: MouseEvent) => {
-        if (kind === "anchor") return;
+      const onClick = (event: MouseEvent<HTMLAnchorElement>) => {
+        // Never the page's own navigation: an anchor would change the
+        // location of the window, a link would leave it.
         event.preventDefault();
-        if (kind === "relative") onOpenRelative(href);
+        if (kind === "anchor") {
+          const root = event.currentTarget.closest(".markdown-view");
+          if (root) anchorTarget(root, href.slice(1))?.scrollIntoView({ block: "start" });
+        } else if (kind === "relative") onOpenRelative(href);
         else onOpenExternal(href);
       };
+      const title =
+        kind === "anchor"
+          ? undefined
+          : kind === "relative"
+            ? `Preview ${href}`
+            : `Open ${href} in the browser`;
       return (
         <a
+          {...attributes}
           href={href}
-          className="md-link"
-          title={kind === "relative" ? `Preview ${href}` : `Open ${href} in the browser`}
+          className={className ? `md-link ${className}` : "md-link"}
+          title={title}
           onClick={onClick}
         >
           {children}
@@ -78,6 +91,47 @@ export default function MarkdownView({
       </Markdown>
     </div>
   );
+}
+
+/** The `id`, `aria-*` and `data-*` attributes of a link, and nothing else. */
+function linkAttributes(props: Record<string, unknown>): Record<string, string> {
+  const kept: Record<string, string> = {};
+  for (const [name, value] of Object.entries(props)) {
+    if (name !== "id" && !/^(aria|data)-/.test(name)) continue;
+    if (typeof value === "string") kept[name] = value;
+    else if (typeof value === "number" || typeof value === "boolean") kept[name] = String(value);
+  }
+  return kept;
+}
+
+/**
+ * What an anchor of the file points at, inside the file: an element with
+ * that id (footnotes carry the `user-content-` prefix react-markdown gives
+ * them), else a heading whose text makes that slug, as GitHub writes it.
+ */
+function anchorTarget(root: Element, fragment: string): Element | null {
+  let id = fragment;
+  try {
+    id = decodeURIComponent(fragment);
+  } catch {
+    // As written.
+  }
+  if (id === "") return null;
+  for (const element of root.querySelectorAll("[id]")) {
+    if (element.id === id || element.id === `user-content-${id}`) return element;
+  }
+  for (const heading of root.querySelectorAll("h1, h2, h3, h4, h5, h6")) {
+    if (slug(heading.textContent) === id.toLowerCase()) return heading;
+  }
+  return null;
+}
+
+function slug(text: string): string {
+  return text
+    .trim()
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s_-]/gu, "")
+    .replace(/\s/g, "-");
 }
 
 function MarkdownImage({

@@ -80,6 +80,34 @@ describe("Markdown in the preview", () => {
     expect(onOpenRelative).toHaveBeenCalledTimes(1);
   });
 
+  it("scrolls to anchors and footnotes inside the preview, never changing the window's location", () => {
+    const scrolled: Element[] = [];
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    const hash = window.location.hash;
+    const { container, onOpenExternal, onOpenRelative } = show(
+      "See [the setup](#getting-started) and a note[^1].\n\n## Getting Started\n\nText.\n\n[^1]: The note.\n",
+    );
+
+    const toHeading = screen.getByText("the setup");
+    expect(toHeading).not.toHaveAttribute("title");
+    const event = new MouseEvent("click", { bubbles: true, cancelable: true });
+    toHeading.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+    expect(scrolled.at(-1)).toBe(screen.getByRole("heading", { name: "Getting Started" }));
+
+    const footnote = container.querySelector("a[data-footnote-ref]");
+    expect(footnote).not.toBeNull();
+    expect(footnote).not.toHaveAttribute("title");
+    fireEvent.click(footnote ?? document.body);
+    expect(scrolled.at(-1)?.textContent).toContain("The note.");
+
+    expect(window.location.hash).toBe(hash);
+    expect(onOpenExternal).not.toHaveBeenCalled();
+    expect(onOpenRelative).not.toHaveBeenCalled();
+  });
+
   it("fetches no image from the network: a remote image is a placeholder", () => {
     const resolveImage = vi.fn(() => Promise.resolve("http://asset.localhost/x.png"));
     const { container } = show(
