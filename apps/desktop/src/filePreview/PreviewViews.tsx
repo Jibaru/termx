@@ -1,7 +1,7 @@
 import { type KeyboardEvent, useRef, useState } from "react";
 
 import { ChangeIcon } from "../icons/ChangeIcon";
-import { CHANGE_TEXT } from "../icons/changeText";
+import { changeText } from "../icons/changeText";
 import { ActualSizeIcon, FileIcon, FolderIcon } from "../icons/glyphs";
 import type { GitChangedFile, DiffLine, GitFileDiff, FilePreview, GitRepoChanges } from "../lib/ipc";
 import { isLocalImageUrl } from "./urls";
@@ -172,7 +172,7 @@ export function ChangesView({
             type="button"
             className="change-item"
             data-status={file.status}
-            aria-label={`${CHANGE_TEXT[file.status].label}: ${file.path}${file.oldPath ? `, from ${file.oldPath}` : ""}`}
+            aria-label={`${changeText(file.status).label}: ${file.path}${file.oldPath ? `, from ${file.oldPath}` : ""}`}
             onClick={() => {
               onOpen(file);
             }}
