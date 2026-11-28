@@ -122,3 +122,117 @@ export function MoreIcon(props: GlyphProps) {
     </Glyph>
   );
 }
+
+/** A file: a page with a folded corner. */
+export function FileIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="file" {...props}>
+      <path d="M3.75 1.75h5.5l3 3v9.5h-8.5Z" />
+      <path d="M9.25 1.75v3h3" />
+    </Glyph>
+  );
+}
+
+/** The preview pane: a window with a panel on its right. */
+export function PreviewPaneIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="preview-pane" {...props}>
+      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
+      <path d="M10 2.75v10.5" />
+      <path d="M11.75 5.5h.75M11.75 8h.75" />
+    </Glyph>
+  );
+}
+
+/** What changed in a repository: a page with a plus over a minus. */
+export function ChangesIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="changes" {...props}>
+      <path d="M3.75 1.75h8.5v12.5h-8.5Z" />
+      <path d="M8 4.5v3.5M6.25 6.25h3.5M6.25 10.75h3.5" />
+    </Glyph>
+  );
+}
+
+/** The diff of a file: two arrows, one each way. */
+export function DiffIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="diff" {...props}>
+      <path d="M2.5 5h9M9 2.5 11.5 5 9 7.5" />
+      <path d="M13.5 11h-9M7 8.5 4.5 11 7 13.5" />
+    </Glyph>
+  );
+}
+
+export function BackIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="back" {...props}>
+      <path d="M13 8H3.5M7.5 4 3.5 8l4 4" />
+    </Glyph>
+  );
+}
+
+export function ForwardIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="forward" {...props}>
+      <path d="M3 8h9.5M8.5 4l4 4-4 4" />
+    </Glyph>
+  );
+}
+
+/** Open somewhere else: an arrow out of a box. */
+export function ExternalIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="external" {...props}>
+      <path d="M12.25 9v3.25a1.5 1.5 0 0 1-1.5 1.5h-7a1.5 1.5 0 0 1-1.5-1.5v-7a1.5 1.5 0 0 1 1.5-1.5H7" />
+      <path d="M9.5 2.25h4.25V6.5M13.5 2.5 7.75 8.25" />
+    </Glyph>
+  );
+}
+
+export function CopyIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="copy" {...props}>
+      <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.5" />
+      <path d="M10.75 5.25v-1.5a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5" />
+    </Glyph>
+  );
+}
+
+/** Read again: a circular arrow. */
+export function RefreshIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="refresh" {...props}>
+      <path d="M13 8a5 5 0 1 1-1.5-3.55" />
+      <path d="M12 1.75v3h-3" />
+    </Glyph>
+  );
+}
+
+export function SearchIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="search" {...props}>
+      <circle cx="7" cy="7" r="4.5" />
+      <path d="m10.5 10.5 3.25 3.25" />
+    </Glyph>
+  );
+}
+
+/** Soft wrap: a line that turns back under itself. */
+export function WrapIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="wrap" {...props}>
+      <path d="M2.25 4h11.5M2.25 12h4" />
+      <path d="M2.25 8h9.25a2 2 0 0 1 0 4H9.5M11 10.5 9.5 12l1.5 1.5" />
+    </Glyph>
+  );
+}
+
+/** An image at its own size, not fitted: arrows out to the corners. */
+export function ActualSizeIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="actual-size" {...props}>
+      <path d="M2.25 6V2.25H6M10 2.25h3.75V6M13.75 10v3.75H10M6 13.75H2.25V10" />
+    </Glyph>
+  );
+}

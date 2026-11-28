@@ -69,6 +69,34 @@ export interface Palette {
   warningText: string;
   dangerBg: string;
   dangerText: string;
+
+  /** The preview pane: the line a link pointed at. */
+  lineHighlight: string;
+  /** A match of the search in a file, and the one the search is on. */
+  findMatch: string;
+  findMatchActive: string;
+  /** Lines that just changed on disk, for a moment. */
+  flash: string;
+  /** Behind the added and the removed lines of a diff. */
+  diffAddBg: string;
+  diffDelBg: string;
+
+  /** Markdown: headings, inline code and its background, the bar of a quote. */
+  mdHeading: string;
+  mdCode: string;
+  mdCodeBg: string;
+  mdQuote: string;
+
+  /** Code, by what each piece of it is. */
+  syntaxKeyword: string;
+  syntaxString: string;
+  syntaxComment: string;
+  syntaxNumber: string;
+  syntaxFunction: string;
+  syntaxType: string;
+  syntaxConstant: string;
+  syntaxTag: string;
+  syntaxAttribute: string;
 }
 
 export const DEFAULT_PALETTE: Palette = {
@@ -112,6 +140,31 @@ export const DEFAULT_PALETTE: Palette = {
   warningText: "#ffe2a0",
   dangerBg: "#4a0f0f",
   dangerText: "#ffd2d2",
+
+  // Dark tints, so that every colour of code stays readable on them.
+  lineHighlight: "#132536",
+  findMatch: "#2e2600",
+  findMatchActive: "#3d3200",
+  flash: "#182a10",
+  diffAddBg: "#0e2a12",
+  diffDelBg: "#3a1418",
+
+  // xterm 117 and 222.
+  mdHeading: "#87d7ff",
+  mdCode: "#ffd787",
+  mdCodeBg: "#151515",
+  mdQuote: "#5f5f5f",
+
+  // xterm 177, 114, 247, 215, 81, 115, 210, 75 and 221.
+  syntaxKeyword: "#d787ff",
+  syntaxString: "#87d787",
+  syntaxComment: "#9e9e9e",
+  syntaxNumber: "#ffaf5f",
+  syntaxFunction: "#5fd7ff",
+  syntaxType: "#87d7af",
+  syntaxConstant: "#ff8787",
+  syntaxTag: "#5fafff",
+  syntaxAttribute: "#ffd75f",
 };
 
 export type PaletteRole = keyof Palette;
@@ -173,4 +226,36 @@ export const ICON_BACKGROUNDS: readonly PaletteRole[] = [
   "hover",
   "bg",
   "attentionBg",
+];
+
+/** The colours text of the preview is drawn in: code, Markdown, diffs. */
+export const CODE_TEXT_ROLES: readonly PaletteRole[] = [
+  "text",
+  "textMuted",
+  "accent",
+  "mdHeading",
+  "mdCode",
+  "syntaxKeyword",
+  "syntaxString",
+  "syntaxComment",
+  "syntaxNumber",
+  "syntaxFunction",
+  "syntaxType",
+  "syntaxConstant",
+  "syntaxTag",
+  "syntaxAttribute",
+];
+
+/** The backgrounds that text is drawn on. */
+export const CODE_BACKGROUNDS: readonly PaletteRole[] = [
+  "bg",
+  "surface",
+  "surfaceRaised",
+  "mdCodeBg",
+  "lineHighlight",
+  "findMatch",
+  "findMatchActive",
+  "flash",
+  "diffAddBg",
+  "diffDelBg",
 ];
