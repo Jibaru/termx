@@ -1,8 +1,13 @@
-//! User configuration: `config.toml` and its themes.
+//! User configuration of termx: `config.toml` and its themes.
 //!
 //! One TOML file is the source of truth, edited by hand, by the settings
 //! screen and by tools. Everything works without it. See
 //! `docs/configuration.md` for the user's side.
+//!
+//! This crate stands on its own (serde, `toml_edit`, schemars, tracing), so
+//! that a small program such as `termx-cli` can read and change the
+//! configuration without linking the rest of termx. `termx-core`
+//! re-exports it as `termx_core::config`.
 //!
 //! # Layout
 //!
@@ -19,10 +24,10 @@
 //!
 //! A program that reads or changes the configuration (the `termx` command
 //! line, an MCP server) needs only these, and never the desktop
-//! application:
+//! application (`termx_core::config` is the same thing):
 //!
 //! ```no_run
-//! use termx_core::config::{self, ConfigPaths, PatchOp, Platform};
+//! use termx_config::{self as config, ConfigPaths, PatchOp, Platform};
 //!
 //! let paths = ConfigPaths::new(config::paths::config_dir().unwrap());
 //! // What is in effect, and what is wrong with the files.
@@ -43,7 +48,10 @@
 //! ```
 //!
 //! [`get_value`] reads one key of the effective configuration, by its
-//! dotted name.
+//! dotted name. [`ConfigService::preview`] shows changes without writing
+//! them (a theme tried out), until [`ConfigService::end_preview`].
+
+#![warn(missing_docs)]
 
 pub mod edit;
 mod generate;
@@ -60,10 +68,12 @@ mod tests;
 
 use serde_json::Value as Json;
 
-pub use self::edit::{Applied, PatchError, PatchOp, apply_patch, apply_to_text};
+pub use self::edit::{Applied, PatchError, PatchOp, apply_patch, apply_to_text, checked_text};
 pub use self::generate::{default_file, reference_markdown};
 pub use self::keys::{KeyChord, Platform};
-pub use self::load::{Effective, Outcome, ThemeListing, Themes, list_themes, load, parse_config};
+pub use self::load::{
+    Effective, Outcome, ThemeListing, Themes, list_themes, load, load_text, parse_config,
+};
 pub use self::paths::ConfigPaths;
 pub use self::schema::{CURRENT_VERSION, Config};
 pub use self::service::{ConfigService, Snapshot};

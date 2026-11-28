@@ -521,8 +521,16 @@ pub fn load(paths: &ConfigPaths, platform: Platform) -> Outcome {
             };
         }
     };
+    load_text(paths, text.as_deref(), platform)
+}
+
+/// [`load`] with `text` as the content of `config.toml` (`None`: no file),
+/// and the themes read from `paths`. What a preview shows.
+#[must_use]
+pub fn load_text(paths: &ConfigPaths, text: Option<&str>, platform: Platform) -> Outcome {
+    let file = paths.file();
     let file_exists = text.is_some();
-    let parsed = parse_config(text.as_deref().unwrap_or(""), platform);
+    let parsed = parse_config(text.unwrap_or(""), platform);
     let mut diagnostics = parsed.diagnostics;
     let mut files = vec![file];
     let Some(config) = parsed.config else {

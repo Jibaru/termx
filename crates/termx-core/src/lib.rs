@@ -15,13 +15,13 @@
 //!   read-only preview: reading, Git diffs, the external editor, watching.
 //! - [`claude`]: the termx plugin of Claude Code: installing and removing it.
 //! - [`socket`]: the local socket that the hooks of Claude Code talk to.
-//! - [`config`]: user configuration.
+//! - [`config`]: user configuration (the `termx-config` crate).
 //! - [`diagnostics`]: persistent logging and the diagnostics bundle.
 
 #![warn(missing_docs)]
 
 pub mod claude;
-pub mod config;
+pub use termx_config as config;
 pub mod diagnostics;
 pub mod preview;
 pub mod pty;

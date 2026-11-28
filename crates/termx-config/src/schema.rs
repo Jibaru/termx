@@ -306,22 +306,6 @@ pub enum LogLevelSetting {
     Trace,
 }
 
-impl LogLevelSetting {
-    /// The level of the log it means.
-    #[must_use]
-    pub fn level(self) -> crate::diagnostics::LogLevel {
-        use crate::diagnostics::LogLevel;
-        match self {
-            Self::Off => LogLevel::Off,
-            Self::Error => LogLevel::Error,
-            Self::Warn => LogLevel::Warn,
-            Self::Info => LogLevel::Info,
-            Self::Debug => LogLevel::Debug,
-            Self::Trace => LogLevel::Trace,
-        }
-    }
-}
-
 /// The log file.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
@@ -348,8 +332,8 @@ pub struct Sessions {
 impl Default for Sessions {
     fn default() -> Self {
         Self {
-            kill_grace_ms: u32::try_from(crate::pty::DEFAULT_KILL_GRACE.as_millis())
-                .unwrap_or(3000),
+            // `termx_core::pty::DEFAULT_KILL_GRACE`; a test there keeps the two equal.
+            kill_grace_ms: 3000,
         }
     }
 }

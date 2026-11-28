@@ -4735,6 +4735,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "termx-config"
+version = "0.0.0"
+dependencies = [
+ "schemars 1.2.3",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml_edit 0.25.21+spec-1.1.0",
+ "tracing",
+]
+
+[[package]]
 name = "termx-core"
 version = "0.0.0"
 dependencies = [
@@ -4748,16 +4760,15 @@ dependencies = [
  "rlimit",
  "rustix",
  "same-file",
- "schemars 1.2.3",
  "serde",
  "serde_json",
  "sys-locale",
  "tempfile",
+ "termx-config",
  "termx-protocol",
  "thiserror 2.0.21",
  "time",
  "tokio",
- "toml_edit 0.25.21+spec-1.1.0",
  "tracing",
  "tracing-log",
  "tracing-subscriber",

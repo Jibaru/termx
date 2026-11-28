@@ -107,8 +107,8 @@ foreground = "#dcdcdc"
 ```
 
 The roles are those of the built-in themes:
-[termx-dark](../crates/termx-core/src/config/themes/termx-dark.toml) and
-[termx-light](../crates/termx-core/src/config/themes/termx-light.toml) list them
+[termx-dark](../crates/termx-config/src/themes/termx-dark.toml) and
+[termx-light](../crates/termx-config/src/themes/termx-light.toml) list them
 all, and [theme.schema.json](theme.schema.json) describes each. A theme whose
 text is below 4.5:1 against its background, or a mark below 3:1, is used with a
 warning that names the roles.
@@ -120,7 +120,7 @@ generated from the code of termx; editors with a TOML language server use it
 for completion with `#:schema
 https://raw.githubusercontent.com/Jibaru/termx/main/docs/config.schema.json` as
 the first line of the file. Programs change the file through
-`termx_core::config` (`load`, `schema_json`, `apply_patch`), which checks a
+the `termx-config` crate (`load`, `schema_json`, `apply_patch`), which checks a
 change and keeps the rest of the file as it is; a running termx picks the
 change up within half a second.
 
@@ -130,7 +130,7 @@ change up within half a second.
 `sessions.kill_grace_ms` apply to the sessions started afterwards; every other
 option applies at once.
 
-<!-- BEGIN GENERATED REFERENCE: do not edit, see crates/termx-core/src/config/generate.rs -->
+<!-- BEGIN GENERATED REFERENCE: do not edit, see crates/termx-config/src/generate.rs -->
 <!-- prettier-ignore-start -->
 ### Top level
 

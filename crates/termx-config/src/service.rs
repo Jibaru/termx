@@ -24,10 +24,10 @@ use serde::Serialize;
 
 use super::edit::{self, Applied, PatchError, PatchOp};
 use super::keys::Platform;
-use super::load::{Effective, load};
+use super::load::{Effective, load, load_text};
 use super::paths::ConfigPaths;
 use super::validate::{Diagnostic, Severity};
-use crate::diagnostics::tracing::{info, warn};
+use tracing::{info, warn};
 
 /// How often the files are checked.
 pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -52,6 +52,10 @@ pub struct Snapshot {
     pub file_exists: bool,
     /// Counts the reads that changed something.
     pub generation: u64,
+    /// Whether a preview ([`ConfigService::preview`]) is shown: the
+    /// configuration in effect is the file with changes that are not
+    /// written.
+    pub previewing: bool,
 }
 
 type Listener = Box<dyn Fn(&Snapshot) + Send + Sync>;
@@ -62,6 +66,8 @@ struct State {
     fingerprint: u64,
     files: Vec<PathBuf>,
     stopped: bool,
+    /// The changes shown over the file and not written, if any.
+    preview: Option<Vec<PatchOp>>,
 }
 
 struct Shared {
@@ -180,6 +186,7 @@ impl ConfigService {
             set_keys: Vec::new(),
             file_exists: false,
             generation: 0,
+            previewing: false,
         };
         let service = Self {
             shared: Arc::new(Shared {
@@ -190,6 +197,7 @@ impl ConfigService {
                     fingerprint: 0,
                     files: Vec::new(),
                     stopped: false,
+                    preview: None,
                 }),
                 wake: Condvar::new(),
                 listeners: Mutex::new(Vec::new()),
@@ -227,8 +235,29 @@ impl ConfigService {
     /// Reads the files again now, and tells the listeners if anything
     /// changed. Returns the snapshot.
     pub fn reload(&self) -> Snapshot {
-        let outcome = load(&self.shared.paths, self.shared.platform);
-        let text = std::fs::read_to_string(self.shared.paths.file()).unwrap_or_default();
+        let preview = lock(&self.shared.state).preview.clone();
+        let read = std::fs::read_to_string(self.shared.paths.file()).ok();
+        let shown = preview.as_ref().and_then(|ops| {
+            // A preview the file no longer takes (it was edited meanwhile)
+            // ends: the file wins.
+            edit::checked_text(
+                &self.shared.paths,
+                read.as_deref().unwrap_or(""),
+                ops,
+                self.shared.platform,
+            )
+            .ok()
+        });
+        let previewing = shown.is_some();
+        if preview.is_some() && !previewing {
+            lock(&self.shared.state).preview = None;
+        }
+        let outcome = match &shown {
+            Some(text) => load_text(&self.shared.paths, Some(text), self.shared.platform),
+            None => load(&self.shared.paths, self.shared.platform),
+        };
+        let read_exists = read.is_some();
+        let text = read.unwrap_or_default();
         let print = fingerprint(&outcome.files);
         let (errors, warnings): (Vec<Diagnostic>, Vec<Diagnostic>) = outcome
             .diagnostics
@@ -247,12 +276,18 @@ impl ConfigService {
             }
             next.errors = errors;
             next.warnings = warnings;
-            next.file_exists = outcome.file_exists;
+            next.file_exists = if previewing {
+                read_exists
+            } else {
+                outcome.file_exists
+            };
+            next.previewing = previewing;
             changed = *next.effective != *previous.effective
                 || next.errors != previous.errors
                 || next.warnings != previous.warnings
                 || next.set_keys != previous.set_keys
-                || next.file_exists != previous.file_exists;
+                || next.file_exists != previous.file_exists
+                || next.previewing != previous.previewing;
             if changed {
                 next.generation = previous.generation + 1;
                 state.snapshot = next;
@@ -278,9 +313,33 @@ impl ConfigService {
             let _writing = lock(&self.shared.writing);
             edit::apply_patch(&self.shared.paths, ops, self.shared.platform)?
         };
+        // What is written is what is shown.
+        lock(&self.shared.state).preview = None;
         let keys: Vec<&str> = ops.iter().map(PatchOp::key).collect();
         info!(keys = ?keys, created = applied.created, "configuration changed from termx");
         Ok((applied, self.reload()))
+    }
+
+    /// Shows the configuration as if `ops` were applied to the file, without
+    /// writing anything: a theme tried out, for instance. The listeners get
+    /// it as any other change; [`end_preview`](Self::end_preview), a change
+    /// written with [`apply`](Self::apply), or an edit of the file that no
+    /// longer takes `ops` ends it. A new preview replaces the previous one.
+    ///
+    /// # Errors
+    ///
+    /// The problems the file would have with `ops`: nothing is shown then.
+    pub fn preview(&self, ops: &[PatchOp]) -> Result<Snapshot, Vec<Diagnostic>> {
+        let text = std::fs::read_to_string(self.shared.paths.file()).unwrap_or_default();
+        edit::checked_text(&self.shared.paths, &text, ops, self.shared.platform)?;
+        lock(&self.shared.state).preview = Some(ops.to_vec());
+        Ok(self.reload())
+    }
+
+    /// Ends a preview: the configuration is the file again.
+    pub fn end_preview(&self) -> Snapshot {
+        lock(&self.shared.state).preview = None;
+        self.reload()
     }
 
     /// Creates `config.toml` with the commented default if it does not

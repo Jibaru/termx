@@ -758,6 +758,12 @@ mod tests {
     }
 
     #[test]
+    fn the_configuration_documents_the_default_grace_period() {
+        let documented = crate::config::Config::default().sessions.kill_grace_ms;
+        assert_eq!(u128::from(documented), DEFAULT_KILL_GRACE.as_millis());
+    }
+
+    #[test]
     fn kill_grace_defaults_to_a_generous_value_and_can_be_set() {
         use std::time::Duration;
 

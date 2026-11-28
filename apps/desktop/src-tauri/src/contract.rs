@@ -114,6 +114,7 @@ fn config_view() -> ConfigView {
             set_keys: vec!["version".to_owned(), "font.size".to_owned()],
             file_exists: true,
             generation: 3,
+            previewing: false,
         },
         path: "~/.config/termx/config.toml".to_owned(),
         available: true,

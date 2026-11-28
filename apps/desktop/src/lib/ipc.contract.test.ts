@@ -399,6 +399,7 @@ const CONFIG_VIEW_KEYS = {
   setKeys: true,
   fileExists: true,
   generation: true,
+  previewing: true,
   path: true,
   available: true,
 } satisfies Record<keyof ConfigView, true>;

@@ -96,6 +96,7 @@ impl ConfigState {
                     set_keys: Vec::new(),
                     file_exists: false,
                     generation: 0,
+                    previewing: false,
                 },
                 path: String::new(),
                 available: false,
@@ -187,7 +188,7 @@ fn apply_to_backend<R: Runtime>(app: &AppHandle<R>, config: &Config) {
         && let Some(logging) = app.try_state::<crate::logging::DiagnosticsState>()
         && let Some(diagnostics) = logging.diagnostics()
     {
-        diagnostics.set_level(config.log.level.level());
+        diagnostics.set_level(LogLevel::from(config.log.level));
     }
 }
 
