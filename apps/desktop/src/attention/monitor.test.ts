@@ -34,6 +34,31 @@ const claudeSession = (id: string, overrides: Partial<Session> = {}) =>
 /** `s-1` on screen; `s-2` and `s-3` are not. */
 const shown: Layout = singlePane("s-1");
 
+/** Four panes, two by two, showing `ids` in reading order; the first focused. */
+function grid(ids: [string, string, string, string]): Layout {
+  const pane = (id: number) => ({ type: "pane" as const, id, session: ids[id - 1] ?? null });
+  const row = (id: number, left: number, right: number) => ({
+    type: "split" as const,
+    id,
+    direction: "row" as const,
+    ratio: 0.5,
+    first: pane(left),
+    second: pane(right),
+  });
+  return {
+    root: {
+      type: "split",
+      id: 7,
+      direction: "column",
+      ratio: 0.5,
+      first: row(5, 1, 2),
+      second: row(6, 3, 4),
+    },
+    focused: 1,
+    nextId: 8,
+  };
+}
+
 async function setup(
   options: {
     focused?: boolean;
@@ -137,29 +162,48 @@ describe("notifications", () => {
     ]);
   });
 
-  it("notify a session in another pane of a split: the user works in the focused one", async () => {
-    const split: Layout = {
-      root: {
-        type: "split",
-        id: 3,
-        direction: "row",
-        ratio: 0.5,
-        first: { type: "pane", id: 1, session: "s-1" },
-        second: { type: "pane", id: 2, session: "s-2" },
-      },
-      focused: 1,
-      nextId: 4,
-    };
-    const view = await setup({ layout: split });
+  it("stay quiet for every session of a 2×2 grid while the window is focused", async () => {
+    const view = await setup({
+      layout: grid(["s-1", "s-2", "s-3", "s-4"]),
+      sessions: ["s-1", "s-2", "s-3", "s-4"].map((id) => claudeSession(id)),
+    });
+
+    for (const id of ["s-2", "s-3", "s-4"]) view.update(waitingFor(id));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 2);
+
+    expect(view.notifications()).toEqual([]);
+    expect(view.announced).toHaveLength(1);
+  });
+
+  it("stay quiet when the focus moves to another pane of the same window", async () => {
+    const layout = grid(["s-1", "s-2", "s-3", "s-4"]);
+    const view = await setup({
+      layout,
+      sessions: ["s-1", "s-2", "s-3", "s-4"].map((id) => claudeSession(id)),
+    });
+
+    // The focused pane's session waits, the user sees it, then clicks into
+    // another pane while it still waits.
+    view.update(waitingFor("s-1"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    view.push({ layout: { ...layout, focused: 2 } });
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+
+    expect(view.notifications()).toEqual([]);
+  });
+
+  it("notify a seen wait once the session leaves every pane while it still waits", async () => {
+    const view = await setup();
 
     view.update(waitingFor("s-1"));
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(view.notifications()).toEqual([]);
 
-    view.update(waitingFor("s-2"));
-    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    view.push({ layout: singlePane("s-3") });
+    await vi.advanceTimersByTimeAsync(0);
+
     expect(view.notifications()).toEqual([
-      { title: "Task s-2", body: "Waiting for permission · app", sessionId: "s-2" },
+      { title: "Task s-1", body: "Waiting for permission · app", sessionId: "s-1" },
     ]);
   });
 
