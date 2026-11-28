@@ -1,0 +1,66 @@
+# termx-dark: the default theme of termx.
+#
+# Dark, neutral and high contrast, on an opaque near-black background. The
+# accents come from the xterm 256-colour palette, which is what programs in
+# the terminal draw with. Copy this file into the `themes` folder next to
+# `config.toml`, under another name, to make a theme of your own: every key
+# you leave out keeps the value of the built-in theme of the same
+# appearance.
+
+name = "termx-dark"
+appearance = "dark"
+
+[ui]
+bg = "#0a0a0a"
+surface = "#111111"
+surface_raised = "#1a1a1a"
+hover = "#1c1c1c"
+selected = "#16273d"
+border = "#2a2a2a"
+border_strong = "#404040"
+indicator = "#737373"
+text = "#f5f5f5"
+text_muted = "#a3a3a3"
+accent = "#00afff"
+accent_strong = "#005f87"
+info = "#0087af"
+success = "#5fd700"
+danger = "#ff5f5f"
+danger_strong = "#d70000"
+warning = "#ffaf00"
+attention = "#ff5fff"
+attention_text = "#0a0a0a"
+attention_bg = "#2a0f2a"
+muted = "#8a8a8a"
+kind_claude = "#ffaf5f"
+kind_shell = "#b2b2b2"
+kind_background = "#af87ff"
+info_bg = "#10213a"
+warning_bg = "#3a2a00"
+warning_text = "#ffe2a0"
+danger_bg = "#4a0f0f"
+danger_text = "#ffd2d2"
+
+[terminal]
+background = "#0a0a0a"
+foreground = "#f5f5f5"
+cursor = "#f5f5f5"
+cursor_accent = "#0a0a0a"
+selection_background = "#005f87"
+selection_inactive_background = "#3a3a3a"
+black = "#262626"
+red = "#ff0000"
+green = "#5fd700"
+yellow = "#d7af00"
+blue = "#0087af"
+magenta = "#af5fd7"
+cyan = "#00afaf"
+white = "#d0d0d0"
+bright_black = "#808080"
+bright_red = "#ff5f5f"
+bright_green = "#87ff5f"
+bright_yellow = "#ffd75f"
+bright_blue = "#00afff"
+bright_magenta = "#d787ff"
+bright_cyan = "#5fd7d7"
+bright_white = "#ffffff"

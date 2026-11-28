@@ -8,3 +8,6 @@ apps/desktop/src-tauri/gen/
 CHANGELOG.md
 # Written by a Rust test: see apps/desktop/src-tauri/src/contract.rs.
 apps/desktop/src/lib/ipc.contract.json
+# Written by a Rust test: see crates/termx-core/src/config/tests.rs.
+docs/config.schema.json
+docs/theme.schema.json

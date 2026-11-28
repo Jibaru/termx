@@ -1,0 +1,478 @@
+{
+  "$defs": {
+    "Appearance": {
+      "description": "Whether a theme is light or dark.",
+      "oneOf": [
+        {
+          "const": "dark",
+          "description": "Light text on a dark background.",
+          "type": "string"
+        },
+        {
+          "const": "light",
+          "description": "Dark text on a light background.",
+          "type": "string"
+        }
+      ]
+    },
+    "TerminalColors": {
+      "description": "The colours of the terminal: its surfaces and the 16 ANSI colours.",
+      "properties": {
+        "background": {
+          "title": "Behind the text",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "black": {
+          "title": "ANSI colour 0",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "blue": {
+          "title": "ANSI colour 4",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_black": {
+          "title": "ANSI colour 8",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_blue": {
+          "title": "ANSI colour 12",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_cyan": {
+          "title": "ANSI colour 14",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_green": {
+          "title": "ANSI colour 10",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_magenta": {
+          "title": "ANSI colour 13",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_red": {
+          "title": "ANSI colour 9",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_white": {
+          "title": "ANSI colour 15",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bright_yellow": {
+          "title": "ANSI colour 11",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cursor": {
+          "title": "The cursor",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cursor_accent": {
+          "title": "The character under a block cursor",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "cyan": {
+          "title": "ANSI colour 6",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "foreground": {
+          "title": "Text that has no colour of its own",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "green": {
+          "title": "ANSI colour 2",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "magenta": {
+          "title": "ANSI colour 5",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "red": {
+          "title": "ANSI colour 1",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selection_background": {
+          "title": "Behind selected text",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selection_inactive_background": {
+          "title": "Behind selected text while the terminal does not have the focus",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "white": {
+          "title": "ANSI colour 7",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "yellow": {
+          "title": "ANSI colour 3",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "background",
+        "foreground",
+        "cursor",
+        "cursor_accent",
+        "selection_background",
+        "selection_inactive_background",
+        "black",
+        "red",
+        "green",
+        "yellow",
+        "blue",
+        "magenta",
+        "cyan",
+        "white",
+        "bright_black",
+        "bright_red",
+        "bright_green",
+        "bright_yellow",
+        "bright_blue",
+        "bright_magenta",
+        "bright_cyan",
+        "bright_white"
+      ]
+    },
+    "UiColors": {
+      "description": "The colours of the window. Each key is a role; see the documentation of each.",
+      "properties": {
+        "accent": {
+          "title": "Links, focus, selection, the primary button",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accent_strong": {
+          "title": "Behind white text: the primary button",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attention": {
+          "title": "It cannot go on without the user: the loudest colour",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attention_bg": {
+          "title": "Behind a row that waits for the user: a tint of `attention`",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "attention_text": {
+          "title": "Text on `attention`",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "bg": {
+          "title": "Behind everything: the main area and the terminal",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "border": {
+          "title": "Lines between areas",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "border_strong": {
+          "title": "Lines that must be seen: fields, focused outlines",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "danger": {
+          "title": "It went wrong: an error code, a failure",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "danger_bg": {
+          "title": "Behind an error banner",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "danger_strong": {
+          "title": "Behind white text: the destructive button",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "danger_text": {
+          "title": "Text on `danger_bg`",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "hover": {
+          "title": "A row under the pointer",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "indicator": {
+          "title": "Marks that carry meaning without a colour of their own",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "info": {
+          "title": "Something is on its way: starting, working",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "info_bg": {
+          "title": "Behind an informative banner",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind_background": {
+          "title": "The icon of a background command",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind_claude": {
+          "title": "The icon of a Claude Code session",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "kind_shell": {
+          "title": "The icon of a shell session",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "muted": {
+          "title": "Nothing to report: dormant, unknown",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "selected": {
+          "title": "The row of the session in the focused pane",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "success": {
+          "title": "It went well: running, exited cleanly, done",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "surface": {
+          "title": "The sidebar and the pane headers",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "surface_raised": {
+          "title": "Menus and dialogs",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text": {
+          "title": "Text",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "text_muted": {
+          "title": "Secondary text",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning": {
+          "title": "It runs, but something is off",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning_bg": {
+          "title": "Behind a warning banner",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "warning_text": {
+          "title": "Text on `warning_bg`",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "bg",
+        "surface",
+        "surface_raised",
+        "hover",
+        "selected",
+        "border",
+        "border_strong",
+        "indicator",
+        "text",
+        "text_muted",
+        "accent",
+        "accent_strong",
+        "info",
+        "success",
+        "danger",
+        "danger_strong",
+        "warning",
+        "attention",
+        "attention_text",
+        "attention_bg",
+        "muted",
+        "kind_claude",
+        "kind_shell",
+        "kind_background",
+        "info_bg",
+        "warning_bg",
+        "warning_text",
+        "danger_bg",
+        "danger_text"
+      ]
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "description": "A theme file, as written.",
+  "properties": {
+    "appearance": {
+      "$ref": "#/$defs/Appearance",
+      "default": "dark",
+      "description": "Every colour the theme leaves out is taken from the built-in theme of the same appearance: termx-dark or termx-light.",
+      "title": "Whether the theme is dark or light"
+    },
+    "name": {
+      "title": "The name of the theme, for the settings. Defaults to the name of\nthe file",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "terminal": {
+      "$ref": "#/$defs/TerminalColors",
+      "default": {},
+      "title": "The colours of the terminal"
+    },
+    "ui": {
+      "$ref": "#/$defs/UiColors",
+      "default": {},
+      "title": "The colours of the window"
+    }
+  },
+  "title": "termx theme",
+  "type": "object",
+  "x-termx-order": [
+    "name",
+    "appearance",
+    "ui",
+    "terminal"
+  ]
+}

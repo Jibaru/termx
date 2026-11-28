@@ -1,0 +1,372 @@
+//! The configuration of a running termx: read once at start, read again
+//! whenever its files change, and never lost to a bad edit.
+//!
+//! - **Hot reload.** A thread checks `config.toml` and the theme files in
+//!   use every [`POLL_INTERVAL`], by their content. A change is read once
+//!   the files have stayed the same for [`DEBOUNCE`], so that an editor
+//!   that saves in several writes is read once, complete. Polling one small
+//!   file costs nothing, sees an editor that saves by renaming a new file
+//!   over the old one, and works on every file system.
+//! - **Last good.** A file with an error is not used: the configuration in
+//!   effect stays the one of the last good read (the defaults if there was
+//!   none), and the snapshot carries the errors, so that the window can
+//!   show them. A `WARN` record says so, with where the first error is and
+//!   never what the file says.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
+use std::sync::{Arc, Condvar, Mutex, PoisonError};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+
+use super::edit::{self, Applied, PatchError, PatchOp};
+use super::keys::Platform;
+use super::load::{Effective, load};
+use super::paths::ConfigPaths;
+use super::validate::{Diagnostic, Severity};
+use crate::diagnostics::tracing::{info, warn};
+
+/// How often the files are checked.
+pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
+
+/// How long the files must stay the same before a change is read.
+pub const DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// The configuration, and what is wrong with its files.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Snapshot {
+    /// What is in effect: the last good read.
+    pub effective: Arc<Effective>,
+    /// The errors of the latest read, which was then not used. Empty when
+    /// it was.
+    pub errors: Vec<Diagnostic>,
+    /// The warnings of the latest read.
+    pub warnings: Vec<Diagnostic>,
+    /// The keys `config.toml` sets, dotted, in the last good read.
+    pub set_keys: Vec<String>,
+    /// Whether `config.toml` exists.
+    pub file_exists: bool,
+    /// Counts the reads that changed something.
+    pub generation: u64,
+}
+
+type Listener = Box<dyn Fn(&Snapshot) + Send + Sync>;
+
+struct State {
+    snapshot: Snapshot,
+    /// The content the latest read saw.
+    fingerprint: u64,
+    files: Vec<PathBuf>,
+    stopped: bool,
+}
+
+struct Shared {
+    paths: ConfigPaths,
+    platform: Platform,
+    state: Mutex<State>,
+    wake: Condvar,
+    listeners: Mutex<Vec<Listener>>,
+    /// One change at a time.
+    writing: Mutex<()>,
+}
+
+/// The configuration of a running termx. Cheap to clone.
+#[derive(Clone)]
+pub struct ConfigService {
+    shared: Arc<Shared>,
+    thread: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+impl std::fmt::Debug for ConfigService {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ConfigService")
+            .field("dir", &self.shared.paths.dir())
+            .finish_non_exhaustive()
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the files hold now, as one number.
+fn fingerprint(files: &[PathBuf]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    for file in files {
+        file.hash(&mut hasher);
+        match std::fs::read(file) {
+            Ok(bytes) => bytes.hash(&mut hasher),
+            Err(error) => error.kind().hash(&mut hasher),
+        }
+    }
+    hasher.finish()
+}
+
+/// The dotted keys `text` sets.
+fn set_keys(text: &str) -> Vec<String> {
+    fn walk(table: &dyn toml_edit::TableLike, path: &str, depth: usize, out: &mut Vec<String>) {
+        for (key, item) in table.iter() {
+            let full = super::validate::join(path, key);
+            match item.as_table_like() {
+                Some(inner) if depth == 0 => walk(inner, &full, depth + 1, out),
+                _ => out.push(full),
+            }
+        }
+    }
+    let mut out = Vec::new();
+    if let Ok(doc) = text.parse::<toml_edit::DocumentMut>() {
+        walk(doc.as_table(), "", 0, &mut out);
+    }
+    out
+}
+
+/// Decides when a change of the files is read: once they have stayed the
+/// same for the debounce.
+#[derive(Debug, Clone)]
+pub struct Debouncer {
+    debounce: Duration,
+    /// The content seen last, and since when.
+    seen: Option<(u64, Instant)>,
+}
+
+impl Debouncer {
+    /// A debouncer that waits `debounce`.
+    #[must_use]
+    pub fn new(debounce: Duration) -> Self {
+        Self {
+            debounce,
+            seen: None,
+        }
+    }
+
+    /// Takes in what the files hold at `now`, `read` being what the last
+    /// read saw. Returns whether to read them now.
+    pub fn observe(&mut self, current: u64, read: u64, now: Instant) -> bool {
+        if current == read {
+            self.seen = None;
+            return false;
+        }
+        match self.seen {
+            Some((seen, since)) if seen == current => {
+                if now.duration_since(since) >= self.debounce {
+                    self.seen = None;
+                    true
+                } else {
+                    false
+                }
+            }
+            _ => {
+                self.seen = Some((current, now));
+                self.debounce.is_zero()
+            }
+        }
+    }
+}
+
+impl ConfigService {
+    /// Reads the configuration in `paths` for `platform`. Never fails: a
+    /// missing file is the defaults, an invalid one the defaults with its
+    /// errors.
+    #[must_use]
+    pub fn open(paths: ConfigPaths, platform: Platform) -> Self {
+        let defaults = Snapshot {
+            effective: Arc::new(Effective::defaults(platform)),
+            errors: Vec::new(),
+            warnings: Vec::new(),
+            set_keys: Vec::new(),
+            file_exists: false,
+            generation: 0,
+        };
+        let service = Self {
+            shared: Arc::new(Shared {
+                paths,
+                platform,
+                state: Mutex::new(State {
+                    snapshot: defaults,
+                    fingerprint: 0,
+                    files: Vec::new(),
+                    stopped: false,
+                }),
+                wake: Condvar::new(),
+                listeners: Mutex::new(Vec::new()),
+                writing: Mutex::new(()),
+            }),
+            thread: Arc::new(Mutex::new(None)),
+        };
+        service.reload();
+        service
+    }
+
+    /// The folder of the configuration.
+    #[must_use]
+    pub fn paths(&self) -> &ConfigPaths {
+        &self.shared.paths
+    }
+
+    /// The platform the key bindings are resolved for.
+    #[must_use]
+    pub fn platform(&self) -> Platform {
+        self.shared.platform
+    }
+
+    /// The configuration now.
+    #[must_use]
+    pub fn snapshot(&self) -> Snapshot {
+        lock(&self.shared.state).snapshot.clone()
+    }
+
+    /// Calls `listener` with every new snapshot, on the thread that read it.
+    pub fn subscribe(&self, listener: impl Fn(&Snapshot) + Send + Sync + 'static) {
+        lock(&self.shared.listeners).push(Box::new(listener));
+    }
+
+    /// Reads the files again now, and tells the listeners if anything
+    /// changed. Returns the snapshot.
+    pub fn reload(&self) -> Snapshot {
+        let outcome = load(&self.shared.paths, self.shared.platform);
+        let text = std::fs::read_to_string(self.shared.paths.file()).unwrap_or_default();
+        let print = fingerprint(&outcome.files);
+        let (errors, warnings): (Vec<Diagnostic>, Vec<Diagnostic>) = outcome
+            .diagnostics
+            .into_iter()
+            .partition(|d| d.severity == Severity::Error);
+        let changed;
+        let snapshot = {
+            let mut state = lock(&self.shared.state);
+            state.fingerprint = print;
+            state.files.clone_from(&outcome.files);
+            let previous = &state.snapshot;
+            let mut next = previous.clone();
+            if let Some(effective) = outcome.effective {
+                next.effective = Arc::new(effective);
+                next.set_keys = set_keys(&text);
+            }
+            next.errors = errors;
+            next.warnings = warnings;
+            next.file_exists = outcome.file_exists;
+            changed = *next.effective != *previous.effective
+                || next.errors != previous.errors
+                || next.warnings != previous.warnings
+                || next.set_keys != previous.set_keys
+                || next.file_exists != previous.file_exists;
+            if changed {
+                next.generation = previous.generation + 1;
+                state.snapshot = next;
+            }
+            state.snapshot.clone()
+        };
+        if changed {
+            log_outcome(&snapshot);
+            for listener in lock(&self.shared.listeners).iter() {
+                listener(&snapshot);
+            }
+        }
+        snapshot
+    }
+
+    /// Applies `ops` to `config.toml`, then reads it again.
+    ///
+    /// # Errors
+    ///
+    /// See [`edit::apply_patch`]: nothing is written then.
+    pub fn apply(&self, ops: &[PatchOp]) -> Result<(Applied, Snapshot), PatchError> {
+        let applied = {
+            let _writing = lock(&self.shared.writing);
+            edit::apply_patch(&self.shared.paths, ops, self.shared.platform)?
+        };
+        let keys: Vec<&str> = ops.iter().map(PatchOp::key).collect();
+        info!(keys = ?keys, created = applied.created, "configuration changed from termx");
+        Ok((applied, self.reload()))
+    }
+
+    /// Creates `config.toml` with the commented default if it does not
+    /// exist. Returns its path.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be written.
+    pub fn ensure_file(&self) -> std::io::Result<PathBuf> {
+        let path = self.shared.paths.file();
+        let _writing = lock(&self.shared.writing);
+        if !path.exists() {
+            edit::write_atomic(&path, &super::default_file(self.shared.platform))?;
+            drop(_writing);
+            self.reload();
+        }
+        Ok(path)
+    }
+
+    /// Starts watching the files: every change is read once they have
+    /// stayed the same for `debounce`.
+    ///
+    /// # Errors
+    ///
+    /// When the thread cannot be started.
+    pub fn watch(&self, poll: Duration, debounce: Duration) -> std::io::Result<()> {
+        let mut thread = lock(&self.thread);
+        if thread.is_some() {
+            return Ok(());
+        }
+        let service = self.clone();
+        *thread = Some(
+            std::thread::Builder::new()
+                .name("termx-config-watch".to_owned())
+                .spawn(move || service.watch_loop(poll, debounce))?,
+        );
+        Ok(())
+    }
+
+    fn watch_loop(&self, poll: Duration, debounce: Duration) {
+        let mut debouncer = Debouncer::new(debounce);
+        loop {
+            let (files, read) = {
+                let state = lock(&self.shared.state);
+                let (state, _) = self
+                    .shared
+                    .wake
+                    .wait_timeout_while(state, poll, |state| !state.stopped)
+                    .unwrap_or_else(PoisonError::into_inner);
+                if state.stopped {
+                    return;
+                }
+                (state.files.clone(), state.fingerprint)
+            };
+            if debouncer.observe(fingerprint(&files), read, Instant::now()) {
+                self.reload();
+            }
+        }
+    }
+
+    /// Stops watching. Waits for the thread.
+    pub fn shutdown(&self) {
+        lock(&self.shared.state).stopped = true;
+        self.shared.wake.notify_all();
+        if let Some(thread) = lock(&self.thread).take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+fn log_outcome(snapshot: &Snapshot) {
+    if let Some(first) = snapshot.errors.first() {
+        // Where, and what kind: never the message, which can quote the file.
+        warn!(
+            errors = snapshot.errors.len(),
+            file = %first.file,
+            line = first.line,
+            column = first.column,
+            kind = ?first.kind,
+            "the configuration has an error; the last good configuration stays in effect"
+        );
+    } else {
+        info!(
+            warnings = snapshot.warnings.len(),
+            file_exists = snapshot.file_exists,
+            "configuration read"
+        );
+    }
+}

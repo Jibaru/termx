@@ -1,0 +1,436 @@
+//! The options of `config.toml`, with their defaults and their
+//! documentation.
+//!
+//! These types are the schema: the JSON Schema (`docs/config.schema.json`),
+//! the commented default file, the reference in `docs/configuration.md` and
+//! the settings screen are all generated from them. The first line of the
+//! documentation of a field is its label, the rest its description.
+
+use std::borrow::Cow;
+use std::collections::BTreeMap;
+
+use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
+use serde::{Deserialize, Serialize};
+
+use super::keys::{ACTIONS, KeyBinding, Platform};
+
+/// The version of the format this termx writes and reads.
+pub const CURRENT_VERSION: u32 = 1;
+
+/// The configuration of termx.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+#[schemars(title = "termx configuration")]
+pub struct Config {
+    /// Format version.
+    ///
+    /// The version of the format of this file. termx writes it and updates
+    /// files of an older version; leave it as it is.
+    #[schemars(range(min = 1))]
+    pub version: u32,
+    /// Theme.
+    ///
+    /// The colours of the window and of the terminal: `"system"` follows
+    /// the appearance of the system (termx-dark or termx-light), any other
+    /// value names a theme: a built-in one (`termx-dark`, `termx-light`) or
+    /// a file in the `themes` folder next to this file, without `.toml`.
+    pub theme: String,
+    /// Font.
+    pub font: Font,
+    /// Terminal.
+    pub terminal: Terminal,
+    /// Shell.
+    pub shell: Shell,
+    /// Editor.
+    pub editor: Editor,
+    /// Notifications.
+    pub notifications: Notifications,
+    /// Sidebar.
+    pub sidebar: Sidebar,
+    /// Key bindings.
+    ///
+    /// A key chord for any action of the window, which replaces its
+    /// default. Write the chord as modifiers and a key joined by `+`
+    /// (`cmd+shift+t`, `ctrl+shift+d`, `alt+cmd+left`, `f2`), `"none"` to
+    /// remove the default, or a table with a chord per platform (`{ macos =
+    /// "cmd+t", windows = "ctrl+shift+t", linux = "ctrl+shift+t" }`; a
+    /// platform left out keeps its default). Keys that programs in the
+    /// terminal need (Ctrl+C, Ctrl+R, Alt+B, Escape, plain letters...) are
+    /// refused.
+    pub keybindings: Keybindings,
+    /// Log.
+    pub log: Log,
+    /// Sessions.
+    pub sessions: Sessions,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            version: CURRENT_VERSION,
+            theme: super::theme::DEFAULT_DARK.to_owned(),
+            font: Font::default(),
+            terminal: Terminal::default(),
+            shell: Shell::default(),
+            editor: Editor::default(),
+            notifications: Notifications::default(),
+            sidebar: Sidebar::default(),
+            keybindings: Keybindings::default(),
+            log: Log::default(),
+            sessions: Sessions::default(),
+        }
+    }
+}
+
+/// The font of the terminal.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Font {
+    /// Font family.
+    ///
+    /// The font of the terminal. When it is not installed, termx falls back
+    /// to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace
+    /// font. A CSS font list (`"Iosevka", monospace`) is used as it is.
+    pub family: String,
+    /// Font size.
+    ///
+    /// In points (CSS pixels).
+    #[schemars(range(min = 6, max = 72))]
+    pub size: f64,
+    /// Line height.
+    ///
+    /// The height of a line, as a multiple of the height of the font.
+    #[schemars(range(min = 0.8, max = 3))]
+    pub line_height: f64,
+}
+
+impl Default for Font {
+    fn default() -> Self {
+        Self {
+            family: "MesloLGS NF".to_owned(),
+            size: 14.0,
+            line_height: 1.0,
+        }
+    }
+}
+
+/// What draws the terminal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum Renderer {
+    /// WebGL, and the DOM renderer when WebGL is unavailable or its context
+    /// is lost.
+    #[default]
+    Auto,
+    /// WebGL, started again when its context is lost.
+    Webgl,
+    /// Never WebGL: slower, but right where WebGL draws garbled text.
+    Dom,
+}
+
+/// Which Option keys are Meta, on macOS.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum OptionAsMeta {
+    /// The left Option key is Meta, the right one types characters.
+    #[default]
+    Left,
+    /// Both are Meta: Option cannot type characters.
+    Both,
+    /// Both type characters: Meta shortcuts need Escape.
+    None,
+}
+
+/// The shape of the cursor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum CursorStyle {
+    /// A block over the character.
+    #[default]
+    Block,
+    /// A line under the character.
+    Underline,
+    /// A thin line before the character.
+    Bar,
+}
+
+/// How the terminal behaves.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Terminal {
+    /// Scrollback.
+    ///
+    /// How many lines each terminal keeps above the screen.
+    #[schemars(range(min = 0, max = 1_000_000))]
+    pub scrollback: u32,
+    /// Renderer.
+    ///
+    /// What draws the terminal. Choose `dom` if WebGL draws garbled text on
+    /// a machine.
+    pub renderer: Renderer,
+    /// Option as Meta (macOS).
+    ///
+    /// Which Option keys send Meta (Escape and the key), as Claude Code and
+    /// shells expect for shortcuts such as Option+B, instead of typing the
+    /// characters of the keyboard layout. Option+Enter is a new line in
+    /// Claude Code with every setting. Only macOS has it.
+    pub option_as_meta: OptionAsMeta,
+    /// Cursor style.
+    pub cursor_style: CursorStyle,
+    /// Blinking cursor.
+    pub cursor_blink: bool,
+    /// Copy on select.
+    ///
+    /// Copy text to the clipboard as soon as it is selected.
+    pub copy_on_select: bool,
+    /// Programs may copy (OSC 52).
+    ///
+    /// Whether programs may put text on the clipboard with the OSC 52
+    /// escape sequence, as Claude Code's `/copy` and tmux do. They can never
+    /// read it.
+    pub osc52_write: bool,
+}
+
+impl Default for Terminal {
+    fn default() -> Self {
+        Self {
+            scrollback: 10_000,
+            renderer: Renderer::Auto,
+            option_as_meta: OptionAsMeta::Left,
+            cursor_style: CursorStyle::Block,
+            cursor_blink: false,
+            copy_on_select: false,
+            osc52_write: true,
+        }
+    }
+}
+
+/// The shell of the sessions.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Shell {
+    /// Shell program.
+    ///
+    /// The absolute path of the shell of shell sessions, which also starts
+    /// Claude Code and background commands. Empty: your login shell
+    /// (`$SHELL`, or PowerShell on Windows). Applies to sessions started
+    /// afterwards.
+    pub program: String,
+    /// Shell arguments.
+    ///
+    /// The arguments of the shell of shell sessions. Empty: started as a
+    /// login shell.
+    pub args: Vec<String>,
+}
+
+/// The editor files are opened in.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Editor {
+    /// Editor command.
+    ///
+    /// The program, then its arguments, that opens a file of a link
+    /// (Cmd+Shift+click, Ctrl+Shift+click elsewhere). `{file}`, `{line}`
+    /// and `{column}` are replaced: `["zed", "{file}:{line}:{column}"]`.
+    /// Empty: Visual Studio Code when it is installed, else the application
+    /// of the system.
+    pub command: Vec<String>,
+}
+
+/// When termx sends a notification.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Notifications {
+    /// Notify when a session needs me.
+    ///
+    /// A notification when a Claude Code session waits for your permission
+    /// or your answer and you are not looking at it.
+    pub enabled: bool,
+    /// Also when a session is done.
+    ///
+    /// A notification when a Claude Code session finishes and you are not
+    /// looking at it.
+    pub on_done: bool,
+}
+
+impl Default for Notifications {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            on_done: false,
+        }
+    }
+}
+
+/// The sidebar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Sidebar {
+    /// Width.
+    ///
+    /// In pixels. Dragging the edge of the sidebar changes it.
+    #[schemars(range(min = 200, max = 520))]
+    pub width: u32,
+    /// Shown at start.
+    ///
+    /// Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B)
+    /// shows or hides it until termx quits.
+    pub visible: bool,
+}
+
+impl Default for Sidebar {
+    fn default() -> Self {
+        Self {
+            width: 280,
+            visible: true,
+        }
+    }
+}
+
+/// The levels of the log.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum LogLevelSetting {
+    /// Nothing but panics.
+    Off,
+    /// Failures only.
+    Error,
+    /// Failures and what termx recovered from.
+    Warn,
+    /// Lifecycle events as well.
+    #[default]
+    Info,
+    /// Details for investigating a problem.
+    Debug,
+    /// Everything.
+    Trace,
+}
+
+impl LogLevelSetting {
+    /// The level of the log it means.
+    #[must_use]
+    pub fn level(self) -> crate::diagnostics::LogLevel {
+        use crate::diagnostics::LogLevel;
+        match self {
+            Self::Off => LogLevel::Off,
+            Self::Error => LogLevel::Error,
+            Self::Warn => LogLevel::Warn,
+            Self::Info => LogLevel::Info,
+            Self::Debug => LogLevel::Debug,
+            Self::Trace => LogLevel::Trace,
+        }
+    }
+}
+
+/// The log file.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Log {
+    /// Log level.
+    ///
+    /// How much termx writes to its log file. The `TERMX_LOG` environment
+    /// variable, when set, wins.
+    pub level: LogLevelSetting,
+}
+
+/// Sessions.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Sessions {
+    /// Kill grace period.
+    ///
+    /// In milliseconds: how long a program has to end once its session is
+    /// closed, before it is killed. Applies to sessions started afterwards.
+    #[schemars(range(min = 0, max = 60_000))]
+    pub kill_grace_ms: u32,
+}
+
+impl Default for Sessions {
+    fn default() -> Self {
+        Self {
+            kill_grace_ms: u32::try_from(crate::pty::DEFAULT_KILL_GRACE.as_millis())
+                .unwrap_or(3000),
+        }
+    }
+}
+
+/// The `[keybindings]` table: action → chord. Only what differs from the
+/// defaults.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct Keybindings(pub BTreeMap<String, KeyBinding>);
+
+impl JsonSchema for Keybindings {
+    fn schema_name() -> Cow<'static, str> {
+        "Keybindings".into()
+    }
+
+    fn json_schema(generator: &mut SchemaGenerator) -> Schema {
+        let binding = generator.subschema_for::<KeyBinding>();
+        let mut properties = serde_json::Map::new();
+        for action in ACTIONS {
+            let mut schema = binding.clone();
+            let describe = |platform| action.default_on(platform).unwrap_or("none");
+            let object = schema.ensure_object();
+            object.insert("title".into(), action.label.into());
+            object.insert(
+                "description".into(),
+                format!(
+                    "{}. Default: {} on macOS, {} on Windows and Linux.",
+                    action.label,
+                    describe(Platform::Macos),
+                    describe(Platform::Linux),
+                )
+                .into(),
+            );
+            let defaults: serde_json::Map<String, serde_json::Value> = Platform::ALL
+                .iter()
+                .map(|platform| {
+                    (
+                        platform.key().to_owned(),
+                        action
+                            .default_on(*platform)
+                            .map_or(serde_json::Value::Null, Into::into),
+                    )
+                })
+                .collect();
+            object.insert("x-termx-defaults".into(), defaults.into());
+            object.insert("x-termx-command".into(), action.command.into());
+            object.insert(
+                "x-termx-scope".into(),
+                serde_json::to_value(action.scope).unwrap_or_default(),
+            );
+            properties.insert(action.key.to_owned(), schema.into());
+        }
+        let order: Vec<serde_json::Value> = ACTIONS.iter().map(|a| a.key.into()).collect();
+        json_schema!({
+            "type": "object",
+            "properties": properties,
+            "x-termx-order": order,
+        })
+    }
+}
+
+impl JsonSchema for KeyBinding {
+    fn schema_name() -> Cow<'static, str> {
+        "KeyBinding".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "anyOf": [
+                { "type": "string", "description": "A key chord for every platform, or \"none\"." },
+                {
+                    "type": "object",
+                    "description": "A key chord per platform.",
+                    "properties": {
+                        "macos": { "type": "string" },
+                        "windows": { "type": "string" },
+                        "linux": { "type": "string" }
+                    },
+                    "additionalProperties": false
+                }
+            ]
+        })
+    }
+}
