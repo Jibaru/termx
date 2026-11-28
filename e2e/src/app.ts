@@ -113,6 +113,13 @@ export interface LaunchOptions {
    * Ctrl+C does, which the application inherits.
    */
   ignoringCtrlC?: boolean;
+  /** The text of `config.toml`, written before the application starts. */
+  config?: string;
+}
+
+/** The configuration folder of a run (`TERMX_CONFIG_DIR`), inside `home`. */
+export function configDir(home: string): string {
+  return join(home, "termx-config");
 }
 
 export interface ExitInfo {
@@ -172,6 +179,7 @@ function environment(home: string, logDir: string, port: number): NodeJS.Process
     // Every directory termx keeps something in, set explicitly rather than
     // derived from the home directory.
     TERMX_STATE_DIR: join(home, "termx-state"),
+    TERMX_CONFIG_DIR: configDir(home),
     TERMX_LOG_DIR: logDir,
     TERMX_LOG: "debug",
     TERMX_E2E_SHELL: SHELL.command.join("\n"),
@@ -284,6 +292,10 @@ export class App {
     mkdirSync(logDir, { recursive: true });
     const ownsHome = options.home === undefined;
     const home = options.home ?? (await createHome());
+    if (options.config !== undefined) {
+      mkdirSync(configDir(home), { recursive: true });
+      writeFileSync(join(configDir(home), "config.toml"), options.config);
+    }
     const port = await freePort();
 
     // Everything the application prints, which in a debug build includes
