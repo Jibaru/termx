@@ -140,6 +140,43 @@ describe("default key bindings", () => {
   });
 });
 
+describe("the bindings of the preview", () => {
+  it.each(PLATFORMS)("toggle it, show the changes and preview the last path (%s)", (platform) => {
+    const bindings = defaultBindings(platform);
+    const mac = platform === "macos";
+    const primary = mac ? { meta: true, shift: true } : { ctrl: true, shift: true };
+    expect(chordOf(bindings, "togglePreview")).toEqual({ code: "KeyP", ...primary });
+    expect(chordOf(bindings, "openChanges")).toEqual({ code: "KeyG", ...primary });
+    expect(chordOf(bindings, "previewLastPath")).toEqual({ code: "KeyO", ...primary });
+  });
+
+  it.each(PLATFORMS)("search the file only while the preview has the focus (%s)", (platform) => {
+    const bindings = defaultBindings(platform);
+    const find = event(
+      platform === "macos" ? { code: "KeyF", meta: true } : { code: "KeyF", ctrl: true },
+    );
+    expect(matchBinding(bindings, find, false, true)).toBe("findInPreview");
+    // In the terminal Ctrl+F is the program's, and elsewhere it does nothing.
+    expect(matchBinding(bindings, find, true, false)).toBeNull();
+    expect(matchBinding(bindings, find, false, false)).toBeNull();
+  });
+
+  it("are in the View menu, except the search, which keeps its key out of the menu", () => {
+    const shortcuts = new Map(
+      menuShortcuts(defaultBindings("macos")).map((each) => [each.command, each.accelerator]),
+    );
+    expect(shortcuts.get("togglePreview")).toBe("Shift+Cmd+KeyP");
+    expect(shortcuts.get("openChanges")).toBe("Shift+Cmd+KeyG");
+    expect(shortcuts.get("previewLastPath")).toBe("Shift+Cmd+KeyO");
+    expect(shortcuts.has("findInPreview")).toBe(false);
+    expect(
+      MENU_ENTRIES.filter(
+        (entry) => entry.command.includes("review") || entry.command === "openChanges",
+      ).every((entry) => entry.menu === "View"),
+    ).toBe(true);
+  });
+});
+
 describe("matching", () => {
   const bindings = defaultBindings("linux");
 
