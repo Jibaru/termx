@@ -270,6 +270,21 @@ export class ClaudeIntegrationStore {
     }
   };
 
+  /**
+   * Opens (or shows) the Claude Code session that configures termx: the
+   * workspace then shows it like any new session. Resolves with whether
+   * it worked.
+   */
+  configureWithClaude = async (): Promise<boolean> => {
+    try {
+      await this.backend.configureWithClaude();
+      return true;
+    } catch (error) {
+      if (!isCommandError(error)) reportError("claude-configure", error);
+      return false;
+    }
+  };
+
   /** Forgets the error of the last install or removal. */
   clearError = (): void => {
     if (this.snapshot.operation.kind === "failed") this.set({ operation: { kind: "idle" } });

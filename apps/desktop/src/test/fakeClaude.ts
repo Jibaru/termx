@@ -1,4 +1,5 @@
 import type { ClaudeBackend } from "../claude/backend";
+import { session } from "./workspaceFixtures";
 import type {
   ClaudeIntegration,
   ClaudeIntegrationPreview,
@@ -86,6 +87,8 @@ export function fakeClaude(
       answer("setClaudeConsent", [consent], () => {
         state = { ...state, consent };
       }),
+    configureWithClaude: () =>
+      answer("configureWithClaude", [], () => session("s-configure", { kind: "claude" })),
     notify: (notification) => answer("notify", [notification], () => undefined),
     // Whether the platform shows a badge.
     setAttentionBadge: (count) => answer("setAttentionBadge", [count], () => true),

@@ -377,6 +377,22 @@ describe("the integration in the sidebar footer", () => {
     expect(screen.getByTestId("claude-enable")).toBeInTheDocument();
   });
 
+  it("opens a Claude Code session to configure termx, once installed", async () => {
+    const fake = fakeClaude();
+    await renderApp(shell(), { claude: fake });
+
+    fireEvent.click(screen.getByTestId("claude-configure"));
+    await flush();
+
+    expect(fake.callsOf("configureWithClaude")).toEqual([[]]);
+  });
+
+  it("offers to configure termx with Claude only once the plugin is installed", async () => {
+    await renderApp(shell(), { claude: fakeClaude(FIRST_LAUNCH) });
+
+    expect(screen.queryByTestId("claude-configure")).toBeNull();
+  });
+
   it("offers a repair when the plugin is broken", async () => {
     await renderApp(shell(), {
       claude: fakeClaude({

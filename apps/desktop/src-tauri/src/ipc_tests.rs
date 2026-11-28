@@ -814,3 +814,22 @@ fn preferences_the_file_cannot_take_are_reported_and_not_lost() {
         "[font\n"
     );
 }
+
+#[test]
+fn configuring_with_claude_opens_one_session_then_shows_it() {
+    if std::env::var_os("TERMX_CONFIG_DIR").is_some() {
+        // The folder would be that one, outside the test.
+        return;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let app = Harness::new(home.path());
+
+    let first = app.ok("configure_with_claude", json!({}));
+    let second = app.ok("configure_with_claude", json!({}));
+
+    assert_eq!(first["kind"], "claude");
+    assert_eq!(first["name"], "Configure termx");
+    assert_eq!(first["id"], second["id"]);
+    assert!(home.path().join(".config").join("termx").is_dir());
+    assert_eq!(app.workspace.snapshot().sessions.len(), 1);
+}

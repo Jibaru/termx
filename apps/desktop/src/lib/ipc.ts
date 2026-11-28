@@ -1025,6 +1025,15 @@ export function uninstallClaudeIntegration(): Promise<void> {
   return call("uninstall_claude_integration");
 }
 
+/**
+ * Opens a Claude Code session in the folder of the configuration of termx,
+ * named "Configure termx", and shows it; shows the one already open
+ * instead of opening another. Resolves with that session.
+ */
+export function configureWithClaude(): Promise<Session> {
+  return call<Session>("configure_with_claude");
+}
+
 /** Records what the user answered. Installs nothing. */
 export function setClaudeConsent(consent: "accepted" | "declined"): Promise<void> {
   return call("set_claude_consent", { consent });
