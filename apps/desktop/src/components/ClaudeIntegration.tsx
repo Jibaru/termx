@@ -1,7 +1,10 @@
+import { useEffect } from "react";
+
 import { describeIntegrationError } from "../claude/integration";
 import type { ClaudeChange } from "../lib/ipc";
 import {
   useClaudeIntegration,
+  useNotificationPermission,
   useNotificationSettings,
   useUi,
   useWorkbench,
@@ -412,23 +415,46 @@ export function ClaudeStatus() {
   }
 }
 
-/** When to send OS notifications. */
+/** When to send OS notifications, whether the system shows them, and a test. */
 function NotificationToggles() {
   const workbench = useWorkbench();
   const settings = useNotificationSettings();
+  const { permission, test } = useNotificationPermission();
+  const store = workbench.notificationPermission;
+
+  // The user can change the settings of the system at any time: read them
+  // again whenever they come back to the window.
+  useEffect(() => {
+    void store.refresh();
+    return workbench.focus.subscribe(() => {
+      if (workbench.focus.focused()) void store.refresh();
+    });
+  }, [store, workbench.focus]);
+
   return (
     <div className="notification-toggles">
-      <label className="toggle">
-        <input
-          type="checkbox"
-          data-testid="notify-waiting"
-          checked={settings.waiting}
-          onChange={(event) => {
-            workbench.notificationPrefs.set({ waiting: event.target.checked });
-          }}
-        />
-        Notify me when a session needs me
-      </label>
+      <div className="notification-toggle-row">
+        <label className="toggle">
+          <input
+            type="checkbox"
+            data-testid="notify-waiting"
+            checked={settings.waiting}
+            onChange={(event) => {
+              workbench.notificationPrefs.set({ waiting: event.target.checked });
+            }}
+          />
+          Notify me when a session needs me
+        </label>
+        <button
+          type="button"
+          className="link-button"
+          data-testid="notify-test"
+          disabled={test === "sending"}
+          onClick={() => void store.sendTest()}
+        >
+          Send test notification
+        </button>
+      </div>
       <label className="toggle">
         <input
           type="checkbox"
@@ -440,6 +466,32 @@ function NotificationToggles() {
         />
         Also when a session is done
       </label>
+      {permission === "denied" && (
+        <p className="claude-status-text" data-tone="warn" data-testid="notify-denied">
+          Notifications are off in System Settings —{" "}
+          <button
+            type="button"
+            className="link-button"
+            data-testid="notify-open-settings"
+            onClick={() => void store.openSettings()}
+          >
+            Open settings
+          </button>
+        </p>
+      )}
+      {permission === "unbundled" && (
+        <p className="claude-status-text" data-tone="warn" data-testid="notify-unbundled">
+          Development build: macOS shows its notifications on behalf of Terminal, if at all. Build
+          termx.app to test them (see CONTRIBUTING.md).
+        </p>
+      )}
+      <p className="claude-status-text" role="status" data-testid="notify-test-status">
+        {test === "sent" && permission !== "denied"
+          ? "Test notification sent. Nothing showed? Check Focus and the notification settings of the system."
+          : test === "failed" && permission !== "denied"
+            ? "The test notification could not be sent."
+            : ""}
+      </p>
     </div>
   );
 }

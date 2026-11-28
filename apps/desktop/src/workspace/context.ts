@@ -1,5 +1,6 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 
+import type { PermissionSnapshot } from "../attention/notificationPermission";
 import type { NotificationSettings } from "../attention/notificationPrefs";
 import type { IntegrationSnapshot } from "../claude/integration";
 import type { Binding, CommandId } from "../keybindings/keybindings";
@@ -61,6 +62,12 @@ export function useAgentsReported(): boolean {
 export function useNotificationSettings(): NotificationSettings {
   const { notificationPrefs } = useWorkbench();
   return useSyncExternalStore(notificationPrefs.subscribe, notificationPrefs.get);
+}
+
+/** Whether the system shows the notifications of termx, and the test one. */
+export function useNotificationPermission(): PermissionSnapshot {
+  const { notificationPermission } = useWorkbench();
+  return useSyncExternalStore(notificationPermission.subscribe, notificationPermission.getSnapshot);
 }
 
 /** The shortcut of a command as the user types it, or `null`. */
