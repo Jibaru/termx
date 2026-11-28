@@ -11,8 +11,13 @@ termx asks once and shows the list below before changing anything.
 
 1. It writes the plugin into its state directory (see
    [What termx remembers](state.md)), in `claude-plugin/`: a manifest, a
-   `hooks/hooks.json` and a copy of `termx-cli`, the program the hooks
-   run.
+   `hooks/hooks.json`, a copy of `termx-cli` (the program the hooks run),
+   and what lets Claude [configure termx](configure-with-claude.md): the
+   `termx-config` skill, an MCP server named `termx` (`.mcp.json`, which
+   runs `termx-cli mcp`) and the `termx` command in `bin/`. Claude Code
+   starts that server in every session by itself, without a separate
+   approval; whether you are asked before each of its tools runs is up to
+   your permission mode, and termx adds no permission rules.
 2. It adds two entries to your Claude Code user settings,
    `~/.claude/settings.json` (or `$CLAUDE_CONFIG_DIR/settings.json`):
 
@@ -52,7 +57,9 @@ only). Uninstall from termx then:
 - never touches a marketplace named `termx` that is not its own, or a
   `false` you set;
 - removes what Claude Code recorded about the plugin, only when Claude
-  Code recorded it for termx's directory, and the plugin directory.
+  Code recorded it for termx's directory, the data folder Claude Code made
+  for it (`plugins/data/termx-termx`) when it is empty, and the plugin
+  directory, skill, MCP server and `termx` command included.
 
 You can also turn the plugin off in Claude Code with `/plugin`.
 
@@ -81,6 +88,13 @@ Outside termx (another terminal, CI, `claude -p`) the hooks find none of
 termx's variables and exit at once, silently. They never block Claude
 Code: all but `SessionEnd` run asynchronously, and the program gives up
 after 250 ms reading its input and 300 ms waiting for termx.
+
+## Upgrades
+
+The plugin carries the version of termx and of its own format. A termx
+that finds the plugin of another version rewrites the plugin directory, and
+only it: your settings are not touched again. This is how an install made
+before the skill and the MCP server existed gets them.
 
 ## Notifications
 

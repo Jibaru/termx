@@ -1,9 +1,9 @@
 //! The wire protocol between termx and the programs that talk to it.
 //!
 //! termx listens on a local socket: a Unix domain socket on macOS and
-//! Linux, a named pipe on Windows. Today its only clients are the hooks of
-//! Claude Code (through `termx-cli hook`, see [`hook`]); the command line
-//! and the MCP server of termx will use the same protocol.
+//! Linux, a named pipe on Windows. Its clients are the hooks of Claude Code
+//! (through `termx-cli hook`, see [`hook`]), the `termx` command and its
+//! MCP server (`termx-cli mcp`).
 //!
 //! # Finding termx
 //!

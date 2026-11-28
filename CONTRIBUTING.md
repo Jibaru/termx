@@ -52,13 +52,16 @@ knope.toml                 Changelog and release configuration
 crates/
   termx-core/              Core library. Must not depend on Tauri or any UI code
   termx-protocol/          Wire protocol of the local socket; kept small
-  termx-cli/               `termx-cli hook`, the hook sender of the plugin
+  termx-cli/               `termx-cli`: the hook sender of the plugin (`hook`), the
+                           `termx` command and its MCP server (`mcp`)
   termx-config/            config.toml: its schema and themes, checks with line and
                            column, format-preserving changes, hot reload. Small on
                            purpose, so that the CLI can use it alone
     src/lib.rs             Public API and module declarations
     src/pty.rs             Pseudo-terminal handling
     src/session.rs         Terminal sessions: registry, output batching, flow control
+    src/socket.rs          The local socket: authentication, versions, framing
+    src/control.rs         What termx does with the requests of the socket
     src/workspace.rs       Sessions as the user sees them: model, projects and Git,
                            launching, layout, state file, change notifications
     src/preview.rs         Links to files printed by sessions: resolving, tokens,
