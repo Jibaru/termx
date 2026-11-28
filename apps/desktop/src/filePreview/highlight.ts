@@ -79,7 +79,7 @@ const ALIASES: Record<string, string> = {
 };
 
 /** Text larger than this is shown without colours: highlighting it would stall. */
-export const MAX_HIGHLIGHT_BYTES = 512 * 1024;
+export const MAX_HIGHLIGHT_BYTES = 256 * 1024;
 export const MAX_HIGHLIGHT_LINES = 20_000;
 
 let core: Promise<HLJSApi> | null = null;

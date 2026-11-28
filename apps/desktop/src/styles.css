@@ -2011,6 +2011,7 @@ body {
 }
 
 .code-lines {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: auto;
@@ -2024,9 +2025,14 @@ body {
 .code-line {
   display: flex;
   min-width: max-content;
-  /* Off-screen lines of a long file cost no layout. */
-  content-visibility: auto;
-  contain-intrinsic-size: auto 18px;
+}
+
+/* Measures a character, for the rows a wrapped line takes. */
+.code-ruler {
+  position: absolute;
+  visibility: hidden;
+  white-space: pre;
+  pointer-events: none;
 }
 
 .code-lines[data-wrap] .code-line {
