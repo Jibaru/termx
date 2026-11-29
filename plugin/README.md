@@ -38,7 +38,9 @@ it, and the program gives up on termx after 300 ms.
   below, validated, explaining each change and offering to undo it.
 - **An MCP server**, `termx` (`.mcp.json`), runs `termx-cli mcp`. Its tools
   read and change the configuration, list and preview themes, change key
-  bindings, list and open sessions, show a file in the preview pane and send
+  bindings, list sessions, open a shell or Claude Code session in a folder
+  (never a command: starting a program stays yours), show a file in the
+  preview pane and send
   a notification. They only work inside termx; outside, each says so. None
   returns what a terminal printed, the content of a file or a secret.
 - **The `termx` command** (`bin/termx`), on the `PATH` of Claude's Bash tool

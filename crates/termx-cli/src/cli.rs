@@ -37,7 +37,7 @@ pub enum Command {
     /// List and change key bindings.
     #[command(subcommand)]
     Keys(KeysCommand),
-    /// List and open sessions.
+    /// List sessions, and open a shell or Claude Code session.
     #[command(subcommand)]
     Session(SessionCommand),
     /// Show a file in the preview pane, next to this session.
@@ -152,7 +152,8 @@ pub enum KeysCommand {
 pub enum SessionCommand {
     /// List the sessions: identifier, kind, state and title.
     List,
-    /// Open a new session and show it.
+    /// Open a new shell or Claude Code session and show it. A command (a
+    /// background session) is only started from the termx window.
     New(NewSession),
 }
 
@@ -164,9 +165,6 @@ pub struct NewSession {
     /// Its folder: this one when omitted.
     #[arg(long)]
     pub cwd: Option<String>,
-    /// The command line of a background session.
-    #[arg(long)]
-    pub command: Option<String>,
     /// A name for it.
     #[arg(long)]
     pub name: Option<String>,
@@ -178,6 +176,4 @@ pub enum Kind {
     Claude,
     /// Your shell.
     Shell,
-    /// A long-running command (needs --command).
-    Background,
 }

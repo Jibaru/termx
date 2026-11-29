@@ -245,12 +245,14 @@ fn sessions_are_listed_and_opened() {
         serde_json::from_str(&stdout(&termx.run(&["--json", "session", "list"]))).unwrap();
     assert_eq!(json["sessions"].as_array().unwrap().len(), 2);
 
-    let background = termx.run(&["session", "new", "--kind", "background"]);
-    assert_eq!(
-        background.status.code(),
-        Some(4),
-        "a background session needs a command"
-    );
+    // No command can be asked for: only the window starts one.
+    for args in [
+        &["session", "new", "--kind", "background"][..],
+        &["session", "new", "--command", "sh"],
+    ] {
+        assert_eq!(termx.run(args).status.code(), Some(2), "{args:?}");
+    }
+    assert_eq!(termx.workspace.snapshot().sessions.len(), 2);
 }
 
 #[test]

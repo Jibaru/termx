@@ -573,14 +573,13 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
             let kind = match new.kind {
                 Kind::Claude => termx_protocol::control::SessionKind::Claude,
                 Kind::Shell => termx_protocol::control::SessionKind::Shell,
-                Kind::Background => termx_protocol::control::SessionKind::Background,
             };
             let (created, json) = result::<SessionCreated>(&ask(
                 termx,
                 Op::SessionNew {
                     kind,
                     cwd: new.cwd,
-                    command: new.command,
+                    command: None,
                     name: new.name,
                 },
             )?)?;

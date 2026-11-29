@@ -358,6 +358,7 @@ fn the_preview_says_exactly_what_will_change_with_home_as_a_tilde() {
     assert!(text.contains("MCP server"), "{text}");
     assert!(text.contains("permission mode"), "{text}");
     assert!(text.contains("no permission rules"), "{text}");
+    assert!(text.contains("never a command of their choosing"), "{text}");
     assert!(!text.contains(&*setup.home.to_string_lossy()), "{text}");
     assert_eq!(
         setup.integration.note().unwrap().as_deref(),
