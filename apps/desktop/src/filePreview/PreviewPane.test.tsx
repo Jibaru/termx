@@ -43,6 +43,17 @@ function key(target: EventTarget, init: KeyboardEventInit) {
   return event;
 }
 
+// highlight.js and the languages of this file load on first use. Cold, on a
+// busy machine, that takes longer than a test waits for its colours, so they
+// are loaded once for the whole file. What a test starts loading anyway is
+// waited for after it (see `test/setup.ts`).
+beforeAll(async () => {
+  await Promise.all([
+    highlightLines("const a = 1;", "typescript"),
+    highlightLines("# a", "markdown"),
+  ]);
+}, 60_000);
+
 const scrolled: Element[] = [];
 
 beforeEach(() => {
@@ -107,13 +118,6 @@ describe("a file a program in a session asks to show", () => {
 });
 
 describe("the preview pane", () => {
-  // highlight.js is loaded on first use. Cold, on a busy machine, that took
-  // longer than a test may, and the import then finished after the test
-  // environment was gone ("document is not defined"). Loaded here first.
-  beforeAll(async () => {
-    await highlightLines("const a = 1;", "typescript");
-  }, 60_000);
-
   it("opens on a file path clicked in a terminal, at its line", async () => {
     const text = Array.from(
       { length: 40 },

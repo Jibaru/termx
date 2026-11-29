@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 
 import { changedRange, findMatches, MAX_MATCHES, splitLines } from "./codeText";
-import { highlightLines, languageOf, MAX_HIGHLIGHT_BYTES, splitHtmlLines } from "./highlight";
+import {
+  highlightingIdle,
+  highlightLines,
+  languageOf,
+  MAX_HIGHLIGHT_BYTES,
+  splitHtmlLines,
+} from "./highlight";
 
 describe("the text of a file", () => {
   it("is split in lines, without the empty one after a final line break", () => {
@@ -59,5 +65,17 @@ describe("highlighting", () => {
   it("leaves too much text, and unknown languages, without colours", async () => {
     expect(await highlightLines("x".repeat(MAX_HIGHLIGHT_BYTES + 1), "javascript")).toBeNull();
     expect(await highlightLines("x", "klingon")).toBeNull();
+  });
+
+  it("says when no load is under way any more, so that none outlives a test", async () => {
+    let finished = false;
+    // A language no other test of this file loads, so it is loaded now.
+    void highlightLines("SELECT 1;", "sql").then(() => {
+      finished = true;
+    });
+    await highlightingIdle();
+    // The import is done: what the caller does with it is only queued.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(finished).toBe(true);
   });
 });
