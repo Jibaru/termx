@@ -66,13 +66,14 @@ platform, `"none"` to free a key, or a chord per platform:
 ```toml
 [keybindings]
 split_right = "none"
-new_session = "cmd+d"
+new_session = "mod+d"
 close_pane = { macos = "cmd+alt+w", windows = "ctrl+shift+q", linux = "ctrl+shift+q" }
 ```
 
-A chord is modifiers and a key joined by `+`, in any order: `cmd` (Cmd on
-macOS, the Windows key elsewhere; also `super`), `ctrl`, `alt` (Option on
-macOS), `shift`, then a letter, a digit, `f1` to `f24`, an arrow (`left`,
+A chord is modifiers and a key joined by `+`, in any order: `mod` (Cmd on
+macOS, Ctrl on Windows and Linux, so that one chord fits every platform),
+`cmd` (Cmd on macOS, the Windows key elsewhere; also `super`), `ctrl`, `alt`
+(Option on macOS), `shift`, then a letter, a digit, `f1` to `f24`, an arrow (`left`,
 `right`, `up`, `down`), `enter`, `tab`, `space`, `escape`, `backspace`,
 `delete`, `insert`, `home`, `end`, `pageup`, `pagedown`, or punctuation (`[`
 `]` `\` `/` `-` `=` `,` `.` `;` `'` `` ` ``, also by name: `comma`,
@@ -80,7 +81,11 @@ macOS), `shift`, then a letter, a digit, `f1` to `f24`, an arrow (`left`,
 a key that types a character (alone, with Shift or with Alt), Ctrl with a
 letter, a digit or `[ ] \ / -` (Ctrl+C, Ctrl+R, Ctrl+B...), and Escape, Tab,
 Enter, the arrows and F1 to F12 alone or with one modifier. It also refuses a
-chord another action already has.
+chord another action already has, and checks a chord for every platform on
+each of them (`mod+r` is Ctrl+R outside macOS, which the terminal needs). A
+chord for every platform that names `cmd` is a warning: outside macOS it is
+the Windows key; write `mod`, or a chord per platform. The settings write
+the chords they capture with `mod`.
 
 ## Themes
 
@@ -113,6 +118,22 @@ all, and [theme.schema.json](theme.schema.json) describes each. A theme whose
 text is below 4.5:1 against its background, or a mark below 3:1, is used with a
 warning that names the roles.
 
+## Limits
+
+termx reads `config.toml` and theme files only when they are regular files
+(or links to one) of at most 1 MiB: a folder, a pipe or a device is an error,
+never something termx waits on. It lists at most 100 themes, from the first
+1,000 entries of the `themes` folder, and the first 100 problems of a file
+(then "and N more"). A string or a list of the file has a size limit, far
+above any real value: a theme name 64 characters, `font.family` 256, a
+program and each argument 4,096 (the longest path Linux allows), `shell.args`
+and `editor.command` 64 items, a key chord 64 characters.
+
+When the file is emptied, or removed, while it had options, termx waits 2
+seconds before it takes that as the change: editors that save by emptying
+the file and writing it again never make termx apply the defaults for a
+moment.
+
 ## For tools
 
 [config.schema.json](config.schema.json) is the JSON Schema of `config.toml`,
@@ -123,6 +144,14 @@ the first line of the file. Programs change the file through
 the `termx-config` crate (`load`, `schema_json`, `apply_patch`), which checks a
 change and keeps the rest of the file as it is; a running termx picks the
 change up within half a second.
+
+A program that acts for you, driven by a model (the `termx` command, its MCP
+server), cannot change the keys that run programs or belong to termx:
+`shell.*`, `editor.*`, `log.*` and `version`. It is told _"This setting runs
+programs; change it yourself in Settings"_ (or, for `log` and `version`,
+_"This setting belongs to termx and to you; change it yourself in
+Settings"_), with the kind `requiresUser`. Only you, in the settings or the
+file, can.
 
 ## Every option
 
