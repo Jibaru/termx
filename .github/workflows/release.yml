@@ -19,9 +19,9 @@ name: Release
 #
 # **Installers dry-run**: started on any branch with `installers-dry-run`
 # ticked, only step 2 runs, on the commit of that branch, and the installers
-# stay workflow artefacts. Nothing is pushed, tagged or released. Without
-# the signing key in the secrets (a fork, or before it is set up), a key
-# made for the run signs the updater artefacts. See docs/releasing.md.
+# stay workflow artefacts. Nothing is pushed, tagged or released. A dry-run
+# never sees the signing key of the releases: a key made for the run signs
+# its updater artefacts. See docs/releasing.md.
 #
 # If an earlier run pushed the release commit but failed before tagging it,
 # the next run skips step 1 and finishes that release.
@@ -60,6 +60,8 @@ jobs:
     name: Prepare the release
     if: github.ref == 'refs/heads/main' && !inputs.installers-dry-run
     runs-on: ubuntu-latest
+    # To check, before anything is pushed, that the signing key is there.
+    environment: ${{ !inputs.dry-run && 'release' || '' }}
     permissions:
       contents: write # push the release commit to main
     outputs:
@@ -86,7 +88,7 @@ jobs:
 
       # Before anything is pushed: a release needs the key the updater
       # verifies, in tauri.conf.json, and the private key that matches it,
-      # in the secrets. See docs/releasing.md.
+      # a secret of the `release` environment. See docs/releasing.md.
       - name: Check that the updater can be signed
         if: ${{ !inputs.dry-run }}
         env:
@@ -98,7 +100,7 @@ jobs:
             exit 1
           fi
           if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
-            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is not set. See docs/releasing.md."
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY of the 'release' environment is not set (or the environment does not exist, or does not allow main). See docs/releasing.md."
             exit 1
           fi
 
@@ -171,7 +173,11 @@ jobs:
     # Also when `prepare` was skipped, for an installers dry-run.
     if: ${{ !cancelled() && (inputs.installers-dry-run || (needs.prepare.result == 'success' && !inputs.dry-run)) }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
+    # The signing key of the updater is a secret of the `release`
+    # environment, which only `main` may use (docs/releasing.md). A dry-run
+    # uses no environment, so it can never read that key.
+    environment: ${{ !inputs.installers-dry-run && 'release' || '' }}
     permissions:
       contents: read
     strategy:
@@ -228,11 +234,13 @@ jobs:
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
+      # A real release builds from a clean slate, without any cache (about
+      # ten more minutes); only a dry-run uses them.
       - name: Set up Node.js
         uses: actions/setup-node@v7
         with:
           node-version: 22
-          cache: pnpm
+          cache: ${{ inputs.installers-dry-run && 'pnpm' || '' }}
 
       # The toolchain comes from rust-toolchain.toml.
       - name: Set up Rust
@@ -242,53 +250,13 @@ jobs:
 
       # Its own cache: the flags of a release build differ from those of CI.
       - name: Cache Rust build artifacts
+        if: inputs.installers-dry-run
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
 
       - name: Install JavaScript dependencies
         run: pnpm install --frozen-lockfile
-
-      # The key that signs the updater artefacts. A dry-run without the
-      # secret makes one for this run, and builds with its public key: the
-      # artefacts are then only good for inspection.
-      - name: Set up the signing key of the updater
-        id: key
-        env:
-          SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          SECRET_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          DRY_RUN: ${{ inputs.installers-dry-run }}
-        run: |
-          config="$RUNNER_TEMP/tauri.key.conf.json"
-          if [[ -n "$SECRET_KEY" ]]; then
-            echo "Signing with the key of the releases."
-            {
-              echo "TAURI_SIGNING_PRIVATE_KEY<<TERMX_EOF"
-              echo "$SECRET_KEY"
-              echo "TERMX_EOF"
-              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<TERMX_EOF"
-              echo "$SECRET_PASSWORD"
-              echo "TERMX_EOF"
-            } >> "$GITHUB_ENV"
-            echo '{}' > "$config"
-            jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json > "$RUNNER_TEMP/updater.pub"
-          elif [[ "$DRY_RUN" == "true" ]]; then
-            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: the updater artefacts of this dry-run are signed with a key made for it."
-            pnpm tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/ephemeral.key" > /dev/null
-            {
-              echo "TAURI_SIGNING_PRIVATE_KEY<<TERMX_EOF"
-              cat "$RUNNER_TEMP/ephemeral.key"
-              echo
-              echo "TERMX_EOF"
-              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="
-            } >> "$GITHUB_ENV"
-            cp "$RUNNER_TEMP/ephemeral.key.pub" "$RUNNER_TEMP/updater.pub"
-            jq -n --arg key "$(cat "$RUNNER_TEMP/updater.pub")" '{plugins: {updater: {pubkey: $key}}}' > "$config"
-          else
-            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is not set. See docs/releasing.md."
-            exit 1
-          fi
-          echo "config=$config" >> "$GITHUB_OUTPUT"
 
       # The hook sender the Claude Code plugin copies, built as the
       # application is and placed where `bundle.externalBin` expects it, so
@@ -309,12 +277,35 @@ jobs:
           cp "target/${{ matrix.target }}/release/termx-cli$exe" \
             "apps/desktop/src-tauri/binaries/termx-cli-${{ matrix.target }}$exe"
 
+      # The public key built into the application. A dry-run never uses the
+      # key of the releases, whatever branch it runs on: it makes a key for
+      # this run, builds with its public half, and signs with it below. Its
+      # artefacts are only good for inspection.
+      - name: Choose the key of the updater
+        id: key
+        env:
+          DRY_RUN: ${{ inputs.installers-dry-run }}
+        run: |
+          config="$RUNNER_TEMP/tauri.key.conf.json"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            echo "Dry-run: signing with a key made for this run."
+            pnpm tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key" > /dev/null
+            cp "$RUNNER_TEMP/dry-run.key.pub" "$RUNNER_TEMP/updater.pub"
+            jq -n --arg key "$(cat "$RUNNER_TEMP/updater.pub")" '{plugins: {updater: {pubkey: $key}}}' > "$config"
+          else
+            jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json > "$RUNNER_TEMP/updater.pub"
+            echo '{}' > "$config"
+          fi
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
+      # Without the signing key: the updater artefacts are signed in a step
+      # of their own, below, the only one that sees it.
       - name: Build the installers
         env:
           TERMX_ALLOW_E2E: ""
         run: |
-          if env | grep -E '^CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=|^RUSTFLAGS='; then
-            echo "::error::the environment changes the release profile"
+          if env | grep -E '^CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=|^RUSTFLAGS=|^TAURI_SIGNING_PRIVATE_KEY'; then
+            echo "::error::the environment changes the release profile, or holds the signing key"
             exit 1
           fi
           rustflags="$(.github/scripts/release-rustflags.sh)"
@@ -327,6 +318,51 @@ jobs:
         run: |
           version="$(node -p 'require("./apps/desktop/package.json").version')"
           echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # What the updater downloads: the .app as a .tar.gz on macOS (as
+      # `createUpdaterArtifacts` would write it), the installers and the
+      # AppImage themselves elsewhere.
+      - name: Package the macOS app for the updater
+        if: runner.os == 'macOS'
+        run: |
+          cd "target/${{ matrix.target }}/release/bundle/macos"
+          COPYFILE_DISABLE=1 tar -czf termx.app.tar.gz termx.app
+          tar -tzf termx.app.tar.gz | head -n 3
+
+      # The only step with the private key, and it runs nothing but the
+      # signer of the Tauri CLI. The key of the releases comes from the
+      # `release` environment, only in a real release; a dry-run signs with
+      # its own key. Each signature is bound to the version
+      # (`requireSignedVersion`).
+      - name: Sign the updater artefacts
+        env:
+          RELEASE_KEY: ${{ !inputs.installers-dry-run && secrets.TAURI_SIGNING_PRIVATE_KEY || '' }}
+          RELEASE_KEY_PASSWORD: ${{ !inputs.installers-dry-run && secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD || '' }}
+          DRY_RUN: ${{ inputs.installers-dry-run }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          bundle="$PWD/target/${{ matrix.target }}/release/bundle"
+          shopt -s nullglob
+          artefacts=("$bundle"/macos/*.app.tar.gz "$bundle"/nsis/*-setup.exe "$bundle"/msi/*.msi "$bundle"/appimage/*.AppImage)
+          if ((${#artefacts[@]} == 0)); then
+            echo "::error::nothing to sign"
+            exit 1
+          fi
+          signer=(pnpm --silent --filter @termx/desktop exec tauri signer sign --app-version "$VERSION")
+          for artefact in "${artefacts[@]}"; do
+            if [[ "$DRY_RUN" == "true" ]]; then
+              "${signer[@]}" --private-key-path "$RUNNER_TEMP/dry-run.key" --password "" "$artefact"
+            else
+              if [[ -z "$RELEASE_KEY" ]]; then
+                echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY of the 'release' environment is not set. See docs/releasing.md."
+                exit 1
+              fi
+              TAURI_SIGNING_PRIVATE_KEY="$RELEASE_KEY" TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$RELEASE_KEY_PASSWORD" \
+                "${signer[@]}" "$artefact"
+            fi
+            echo "signed: $(basename "$artefact")"
+          done
+          rm -f "$RUNNER_TEMP/dry-run.key"
 
       # Fails the job when an installer misses something, or a binary holds
       # test-only code, debug assertions or the paths of this machine.

@@ -49,10 +49,20 @@ pnpm tauri signer generate -w ~/.tauri/termx-updater.key
 It asks for a password (use a long one) and writes the private key
 (`termx-updater.key`) and the public key (`termx-updater.key.pub`). Then:
 
-1. In the repository settings › Secrets and variables › Actions, add two
-   repository secrets:
-   - `TAURI_SIGNING_PRIVATE_KEY`: the content of `termx-updater.key`.
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+1. In the repository settings › Environments, create an environment named
+   **`release`**:
+   - **Deployment branches and tags**: _Selected branches and tags_, with
+     one rule for the branch `main`. Only a run on `main` can then read its
+     secrets.
+   - **Environment secrets**: add two:
+     - `TAURI_SIGNING_PRIVATE_KEY`: the content of `termx-updater.key`.
+     - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+   - Optionally, **Required reviewers**: a maintainer then approves each
+     release before its jobs start.
+
+   Do not add them as repository secrets: those would be readable by a run
+   of the workflow on any branch.
+
 2. Replace `REPLACE_WITH_THE_UPDATER_PUBLIC_KEY` in `tauri.conf.json` with
    the content of `termx-updater.key.pub` (one line of base64), in a pull
    request.
@@ -65,6 +75,16 @@ It asks for a password (use a long one) and writes the private key
 
 The workflow uses no other secret: the release is created with the
 workflow's own `GITHUB_TOKEN`.
+
+Only the jobs of a real release use the environment: `prepare`, which checks
+that the key is there before pushing anything, and `installers`, where the
+key is given to one step, the one that runs `tauri signer sign`; the build
+runs without it, and without caches. A run whose environment is missing,
+does not allow the branch, or lacks the secrets stops in `prepare` with an
+error naming the secret, before the release commit is pushed. (Referencing
+an environment that does not exist creates it empty, so a missing one shows
+up as a missing secret: then create the secrets and the branch rule
+above.)
 
 ## Cutting a release
 
@@ -90,7 +110,8 @@ The workflow:
    `chore: release <version>` to `main`.
 2. **installers**: four jobs build that exact commit (macOS on Apple silicon
    and Intel, Windows, Linux on Ubuntu 22.04, the oldest glibc we support)
-   and check the result (below). About 15 to 25 minutes.
+   from a clean slate, without caches, sign the updater artefacts and check
+   the result (below). About 25 to 35 minutes.
 3. **updater-manifest**: verifies every signature with `minisign` against
    the public key in `tauri.conf.json`, writes `latest.json` and
    `SHA256SUMS.txt`.
@@ -112,10 +133,11 @@ gh workflow run release.yml --ref <branch> -f installers-dry-run=true
 Only the installers and the manifest jobs run, on the commit of the branch,
 with its current version. Nothing is pushed, tagged or released; the
 installers, `latest.json` and what the checks printed are workflow
-artefacts for 7 days (`gh run download <run id>`). Without the
-`TAURI_SIGNING_PRIVATE_KEY` secret, each job signs with a key made for the
-run, and the app is built with that key's public half: good for inspecting
-the files, useless as an update.
+artefacts for 7 days (`gh run download <run id>`). A dry-run never uses the
+`release` environment, so it never sees the signing key, whatever branch it
+runs on: each job signs with a key made for the run, and the app is built
+with that key's public half. The files are good for inspecting, useless as
+an update. Dry-runs use the build caches; real releases do not.
 
 ## What the checks assert
 
