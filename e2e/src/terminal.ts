@@ -4,6 +4,8 @@ import { control, enter, typing } from "./keys.ts";
 import {
   type Drawing,
   type KeyEvent,
+  type MouseModifiers,
+  type RecordedInvoke,
   PAGE_LIBRARY_NAME,
   type PageDiagnostics,
   type PageLayout,
@@ -111,6 +113,34 @@ export class Terminal {
     }
     if ("error" in outcome) throw new Error(`${name} failed in the page: ${outcome.error}`);
     return (outcome as { value: unknown }).value as Awaited<ReturnType<PageLibrary[K]>>;
+  }
+
+  /** Where the `offset`th character of the last line on screen with `text` is, if any. */
+  pointOf(text: string, offset = 0): Promise<{ x: number; y: number } | null> {
+    return this.call("pointOf", text, offset);
+  }
+
+  /** Moves the mouse to, or presses it at, a point of the page. */
+  async mouse(
+    type: "mousemove" | "mousedown" | "mouseup",
+    point: { x: number; y: number },
+    modifiers: MouseModifiers = {},
+  ): Promise<void> {
+    await this.call("mouse", type, point.x, point.y, modifiers);
+  }
+
+  /** Whether the pointer is over a link (xterm.js shows a hand). */
+  pointerOnLink(): Promise<boolean> {
+    return this.call("pointerOnLink");
+  }
+
+  /** Records the calls of the page to `commands` of the Rust side from now on. */
+  recordInvokes(commands: string[]): Promise<void> {
+    return this.call("recordInvokes", commands);
+  }
+
+  recordedInvokes(): Promise<RecordedInvoke[]> {
+    return this.call("recordedInvokes");
   }
 
   /** A token no other output of this terminal contains. */
