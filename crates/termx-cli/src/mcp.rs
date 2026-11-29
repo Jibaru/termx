@@ -61,16 +61,39 @@ pub fn serve(
     let mut input = input;
     let mut line = Vec::new();
     loop {
+        // One message, kept only while it is within MAX_LINE_BYTES: past it
+        // the rest of the line is read through the buffer of `input` and
+        // dropped, never kept.
         line.clear();
-        let read =
-            io::Read::take(&mut input, MAX_LINE_BYTES as u64 + 1).read_until(b'\n', &mut line)?;
-        if read == 0 {
+        let mut too_long = false;
+        let mut ended = false;
+        loop {
+            let available = input.fill_buf()?;
+            if available.is_empty() {
+                ended = true;
+                break;
+            }
+            let (taken, found) = match available.iter().position(|b| *b == b'\n') {
+                Some(at) => (at + 1, true),
+                None => (available.len(), false),
+            };
+            if !too_long {
+                if line.len() + taken > MAX_LINE_BYTES + 1 {
+                    too_long = true;
+                    line = Vec::new();
+                } else {
+                    line.extend_from_slice(&available[..taken]);
+                }
+            }
+            input.consume(taken);
+            if found {
+                break;
+            }
+        }
+        if ended && line.is_empty() && !too_long {
             return Ok(());
         }
-        let answer = if line.len() > MAX_LINE_BYTES {
-            // Skip the rest of the line.
-            let mut rest = Vec::new();
-            input.read_until(b'\n', &mut rest)?;
+        let answer = if too_long {
             Some(error(Value::Null, -32700, "the message is too long", None))
         } else {
             let text = String::from_utf8_lossy(&line);
@@ -114,6 +137,15 @@ pub fn handle(text: &str, env: &dyn Fn(&str) -> Option<String>) -> Option<Value>
     // A notification (`notifications/initialized`, `.../cancelled`) needs
     // no answer.
     let id = message.get("id").cloned()?;
+    // JSON-RPC: a string or a number; MCP: never null. A whole number only.
+    if !(id.is_string() || id.is_i64() || id.is_u64()) {
+        return Some(error(
+            Value::Null,
+            -32600,
+            "the id of a request is a string or an integer",
+            None,
+        ));
+    }
     let params = message.get("params").cloned().unwrap_or(json!({}));
     let modern = params
         .get("_meta")
@@ -436,15 +468,31 @@ fn call(params: &Value, env: &dyn Fn(&str) -> Option<String>) -> Result<Value, (
         .and_then(Value::as_str)
         .ok_or((-32602, "tools/call needs a name".to_owned()))?;
     let empty = Map::new();
-    let arguments = params
-        .get("arguments")
-        .and_then(Value::as_object)
-        .unwrap_or(&empty);
-    let known = tools()
+    let arguments = match params.get("arguments") {
+        None | Some(Value::Null) => &empty,
+        Some(Value::Object(arguments)) => arguments,
+        Some(_) => return Err((-32602, "the arguments of a tool are an object".to_owned())),
+    };
+    let tools = tools();
+    let Some(tool) = tools
         .iter()
-        .any(|tool| tool["name"].as_str() == Some(name));
-    if !known {
+        .find(|tool| tool["name"].as_str() == Some(name))
+    else {
         return Err((-32602, format!("Unknown tool: {name}")));
+    };
+    // `additionalProperties: false`: an argument the schema does not name
+    // is refused, never ignored.
+    if let Some(properties) = tool["inputSchema"]["properties"].as_object()
+        && let Some(unknown) = arguments.keys().find(|key| !properties.contains_key(*key))
+    {
+        let known: Vec<&str> = properties.keys().map(String::as_str).collect();
+        return Ok(json!({
+            "content": [{ "type": "text", "text": format!(
+                "{name} takes no argument `{unknown}`: it takes {}",
+                if known.is_empty() { "none".to_owned() } else { known.join(", ") }
+            ) }],
+            "isError": true,
+        }));
     }
     Ok(match run_tool(name, arguments, env) {
         Ok((text, structured)) => json!({
@@ -603,7 +651,18 @@ fn run_tool(
                 .and_then(Value::as_array)
                 .ok_or("`changes` is required: a list of {key, value}")?;
             let mut patches = Vec::new();
+            if changes.is_empty() || changes.len() > MAX_PATCHES {
+                return Err(format!("`changes` holds 1 to {MAX_PATCHES} changes"));
+            }
             for change in changes {
+                if let Some(extra) = change
+                    .as_object()
+                    .and_then(|change| change.keys().find(|k| *k != "key" && *k != "value"))
+                {
+                    return Err(format!(
+                        "a change has `key` and `value` only, not `{extra}`"
+                    ));
+                }
                 let key = change
                     .get("key")
                     .and_then(Value::as_str)
@@ -899,6 +958,95 @@ mod tests {
     }
 
     #[test]
+    fn ids_are_strings_or_integers() {
+        let with_id = |id: Value| {
+            handle(
+                &json!({ "jsonrpc": "2.0", "id": id, "method": "ping" }).to_string(),
+                &outside,
+            )
+            .unwrap()
+        };
+        assert!(with_id(json!(7))["result"].is_object());
+        assert!(with_id(json!("a"))["result"].is_object());
+        for bad in [
+            json!(null),
+            json!(1.5),
+            json!({"x": 1}),
+            json!([1]),
+            json!(true),
+        ] {
+            let answer = with_id(bad.clone());
+            assert_eq!(answer["error"]["code"], -32600, "{bad}");
+            assert_eq!(answer["id"], Value::Null, "{bad}");
+        }
+    }
+
+    #[test]
+    fn arguments_the_schema_does_not_name_are_refused() {
+        let call = |arguments: Value| {
+            handle(
+                &request(
+                    "tools/call",
+                    json!({ "name": "open_session", "arguments": arguments }),
+                ),
+                &outside,
+            )
+            .unwrap()
+        };
+
+        let extra = call(json!({ "kind": "shell", "command": "sh" }));
+        assert_eq!(extra["result"]["isError"], true);
+        assert!(
+            extra["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("no argument `command`"),
+            "{extra}"
+        );
+        assert_eq!(call(json!("shell"))["error"]["code"], -32602);
+        let change = handle(
+            &request(
+                "tools/call",
+                json!({ "name": "set_config", "arguments": { "changes": [{ "key": "font.size", "value": 1, "op": "x" }] } }),
+            ),
+            &outside,
+        )
+        .unwrap();
+        assert!(
+            change["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .contains("not `op`"),
+            "{change}"
+        );
+    }
+
+    #[test]
+    fn a_line_too_long_is_dropped_without_being_kept_and_the_next_one_answered() {
+        let mut input = vec![b'x'; MAX_LINE_BYTES * 2];
+        input.push(b'\n');
+        input.extend_from_slice(request("ping", json!({})).as_bytes());
+        input.push(b'\n');
+        let mut output = Vec::new();
+
+        serve(
+            std::io::BufReader::with_capacity(8192, &input[..]),
+            &mut output,
+            &outside,
+        )
+        .unwrap();
+
+        let answers: Vec<Value> = String::from_utf8(output)
+            .unwrap()
+            .lines()
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        assert_eq!(answers.len(), 2);
+        assert_eq!(answers[0]["error"]["code"], -32700);
+        assert!(answers[1]["result"].is_object());
+    }
+
+    #[test]
     fn annotations_say_what_each_tool_does() {
         let tools = tools();
         let hint = |name: &str, key: &str| {
@@ -933,7 +1081,27 @@ mod tests {
     fn outside_termx_every_tool_says_so() {
         for tool in tools() {
             let name = tool["name"].as_str().unwrap();
-            let answer = handle(&request("tools/call", json!({ "name": name, "arguments": {"name": "x", "title": "x", "path": "x", "action": "x", "key": null, "keep": false, "kind": "shell", "changes": [{"key": "font.size", "value": 1}]} })), &outside).unwrap();
+            let every = json!({"name": "x", "title": "x", "path": "x", "action": "x", "key": null, "keep": false, "kind": "shell", "changes": [{"key": "font.size", "value": 1}]});
+            // Only the arguments this tool takes.
+            let arguments: Map<String, Value> = every
+                .as_object()
+                .unwrap()
+                .iter()
+                .filter(|(key, _)| {
+                    tool["inputSchema"]["properties"]
+                        .get(key.as_str())
+                        .is_some()
+                })
+                .map(|(key, value)| (key.clone(), value.clone()))
+                .collect();
+            let answer = handle(
+                &request(
+                    "tools/call",
+                    json!({ "name": name, "arguments": arguments }),
+                ),
+                &outside,
+            )
+            .unwrap();
             assert_eq!(answer["result"]["isError"], true, "{name}");
             assert!(
                 answer["result"]["content"][0]["text"]
