@@ -83,10 +83,17 @@ Inside a terminal of termx (and in Claude's Bash tool):
 | 6           | A setting only you can change, in Settings.                  |
 
 **Outside termx** there is no window to talk to, and nothing outside termx
-may drive it. The configuration commands then work on `config.toml`
-directly, validating every change with the same code termx uses (a running
-termx picks the change up when it reloads the file); the other commands
-explain that they need termx and exit with 3.
+may drive it. The configuration commands then work on `config.toml` (in
+`$TERMX_CONFIG_DIR`, else the configuration folder of termx) directly,
+through the same checks and as the same kind of caller as inside termx, so
+the settings only you can change are refused there too; a running termx
+picks the change up when it reloads the file. The other commands explain
+that they need termx and exit with 3.
+
+`termx open` shows a file the way a link the session printed is shown: the
+path is looked for in the folders of the session, network places are
+refused, and a file outside the project or home (or a secret such as
+`~/.ssh`) is shown only after you confirm in the window.
 
 The command is the program `termx-cli`, which termx ships next to itself;
 the plugin's `bin/termx` runs its copy of it.

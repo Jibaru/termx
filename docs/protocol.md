@@ -89,7 +89,7 @@ termx closes the connection; after other errors the connection stays open.
 | `keybindingSet`   | `action`, `key?` (absent: the default)                                | a `configSet` result                                                    |
 | `sessionList`     |                                                                       | `{sessions: [SessionInfo]}`                                             |
 | `sessionNew`      | `kind` (`claude`, `shell`, `background`), `cwd?`, `command?`, `name?` | `{session: SessionInfo}`                                                |
-| `open`            | `path`, `line?`, `column?`                                            | `{}`                                                                    |
+| `open`            | `path`, `line?`, `column?`                                            | `{displayPath, outside, line?}`                                         |
 | `notify`          | `title`, `body?`                                                      | `{}`                                                                    |
 
 `SessionInfo` is `{id, title, kind, status, agent?, folder, project, shown,
@@ -115,9 +115,15 @@ else "background command").
   a command) with `requiresUser`, a message meant for the user and
   `details: {"keys": [...]}`, before anything is written. A batch that holds
   one is refused whole. Texts and lists have size caps (`invalid`).
-- **`open`** resolves a relative path in the folder of the caller and `~` in
-  the home directory, and refuses a path that does not exist (`notFound`).
-  The file is shown to the user; nothing of it is answered.
+- **`open`** needs a `caller`: the path (with `:line` and `:column`) is
+  resolved by the preview backend exactly as a link that session printed
+  (`preview_resolve_paths`): in the folders of the session, its working
+  tree, its project and `~`; network places, devices and paths that do not
+  exist answer `notFound`. The backend issues a token bound to that session,
+  and the window gets it in the `preview-open-requested` event; a path
+  outside those folders, or a secret (`~/.ssh`...), comes with
+  `outside: true`, and the window shows it only once the user confirms. The
+  answer is `{displayPath, outside, line?}`: never anything of the file.
 - **`notify`**: a title of 1 to 120 characters on one line, a body of at
   most 500, no control characters. Three at once, then one every 10
   seconds for the whole run; beyond that `rateLimited`.
