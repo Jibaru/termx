@@ -422,10 +422,12 @@ export function pageLibrary() {
     },
 
     /**
-     * Where, in the page, the `offset`th character of the last line on
-     * screen that contains `text` is: the middle of its cell. `null` while
-     * no line on screen contains it. Plain ASCII lines only: a wide
-     * character would shift the cells.
+     * Where, in the page, the `offset`th character of the last text on
+     * screen that contains `text` is: the middle of its cell. Rows that
+     * xterm.js wrapped are read as the one line they are, so a text that
+     * goes over the edge of a narrow terminal is found too. `null` while
+     * nothing on screen contains it. Plain ASCII only: a wide character
+     * would shift the cells.
      */
     pointOf(text: string, offset: number): { x: number; y: number } | null {
       const terminal = controller().terminal;
@@ -435,14 +437,27 @@ export function pageLibrary() {
       const rect = screen.getBoundingClientRect();
       const cellWidth = rect.width / terminal.cols;
       const cellHeight = rect.height / terminal.rows;
-      for (let row = terminal.rows - 1; row >= 0; row--) {
-        const line = buffer.getLine(buffer.viewportY + row)?.translateToString(false) ?? "";
-        const column = line.lastIndexOf(text);
-        if (column === -1) continue;
-        return {
-          x: rect.x + (column + offset + 0.5) * cellWidth,
-          y: rect.y + (row + 0.5) * cellHeight,
-        };
+      const top = buffer.viewportY;
+      let last = top + terminal.rows - 1;
+      while (last >= top) {
+        // The rows of the logical line that ends at `last`.
+        let first = last;
+        while (first > top && buffer.getLine(first)?.isWrapped) first--;
+        let joined = "";
+        for (let row = first; row <= last; row++) {
+          joined += buffer.getLine(row)?.translateToString(row === last) ?? "";
+        }
+        const at = joined.lastIndexOf(text);
+        if (at !== -1) {
+          const index = at + offset;
+          const row = first + Math.floor(index / terminal.cols) - top;
+          const column = index % terminal.cols;
+          return {
+            x: rect.x + (column + 0.5) * cellWidth,
+            y: rect.y + (row + 0.5) * cellHeight,
+          };
+        }
+        last = first - 1;
       }
       return null;
     },
