@@ -743,7 +743,7 @@ fn notifications_are_cleaned_and_say_they_come_from_termx_and_the_session() {
     let notified = f.ui.notified.lock().unwrap();
     let (title, body, session) = &notified[0];
     assert!(title.starts_with("termx · api tset: "), "{title}");
-    assert_eq!(title, "termx · api tset: Update fdp.exe  [31mready");
+    assert_eq!(title, "termx · api tset: Update fdp.exe [31mready");
     assert!(
         !body.contains("://") && !body.contains('<') && !body.contains('&'),
         "{body}"
@@ -785,6 +785,40 @@ fn notifications_are_cleaned_and_say_they_come_from_termx_and_the_session() {
         f.ui.notified.lock().unwrap()[1].0,
         "termx · a program: Done"
     );
+}
+
+#[test]
+fn a_session_named_with_blanks_is_still_named_in_its_notifications() {
+    let f = fixture();
+    let mut new = NewSession::new(SessionKind::Shell, f.dir.path());
+    // Braille blanks, ideographic and other wide spaces: nothing visible.
+    new.name = Some("\u{2800}\u{3000}\u{2003}\u{00A0}\u{2800}".repeat(20));
+    let blank = f.workspace.create_session(new).unwrap();
+    let mut new = NewSession::new(SessionKind::Shell, f.dir.path());
+    new.name = Some("api\u{2800}\u{2800}\u{3000}   \u{2003}server".to_owned());
+    let spaced = f.workspace.create_session(new).unwrap();
+
+    let notify = |caller: &str, title: &str| {
+        f.controller.answer(
+            Op::Notify {
+                title: title.to_owned(),
+                body: Some("a\u{3000}\u{3000}\u{2800}  b\n\nc".to_owned()),
+            },
+            Some(caller),
+        )
+    };
+    assert!(notify(blank.id.as_str(), "Done").ok);
+    assert!(notify(spaced.id.as_str(), "Build\u{3000}\u{2800}\u{2800}ok").ok);
+    assert_eq!(
+        error_kind(&notify(spaced.id.as_str(), "\u{2800}\u{3000}\u{2800}")),
+        ErrorKind::Invalid,
+        "a title of blanks shows nothing"
+    );
+
+    let notified = f.ui.notified.lock().unwrap();
+    assert_eq!(notified[0].0, "termx · a session: Done");
+    assert_eq!(notified[0].1, "a b\n\nc");
+    assert_eq!(notified[1].0, "termx · api server: Build ok");
 }
 
 #[test]

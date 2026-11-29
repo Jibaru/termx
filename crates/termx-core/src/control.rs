@@ -863,6 +863,13 @@ fn starting_a_program_needs_the_user() -> Refusal {
     }
 }
 
+/// Whether `c` shows as a blank: white space of any width, and the
+/// characters that look like it without being white space to Unicode (the
+/// Braille blank). A name made of them would show nothing at all.
+fn is_blank(c: char) -> bool {
+    c.is_whitespace() || matches!(c, '\u{2800}' | '\u{3000}')
+}
+
 /// Whether `c` is invisible, or changes the direction or the shape of the
 /// text around it: format characters (Cf), bidirectional controls, zero
 /// widths, tags. A notification could otherwise show something else than
@@ -879,21 +886,31 @@ fn is_invisible(c: char) -> bool {
 /// `text` as a notification shows it: without control characters (new
 /// lines kept when `lines`), invisible or bidirectional characters, and
 /// with nothing a notification server could make a link or markup of
-/// (`://` is written `[:]//`, `<`, `>` and `&` as look-alikes). Trimmed.
+/// (`://` is written `[:]//`, `<`, `>` and `&` as look-alikes). Every run
+/// of blanks (spaces of any width, tabs, controls) is one space, so that
+/// blanks cannot push the rest out of sight. Trimmed.
 fn clean_text(text: &str, lines: bool) -> String {
-    let kept: String = text
-        .chars()
-        .filter(|c| !is_invisible(*c))
-        .map(|c| match c {
+    let mut kept = String::with_capacity(text.len());
+    let mut blank = false;
+    for c in text.chars().filter(|c| !is_invisible(*c)) {
+        let c = match c {
             '\n' if lines => '\n',
-            '\t' => ' ',
             '<' => '\u{2039}',
             '>' => '\u{203A}',
             '&' => '\u{FF06}',
-            c if c.is_control() => ' ',
+            c if is_blank(c) || c.is_control() => ' ',
             c => c,
-        })
-        .collect();
+        };
+        if c == ' ' {
+            if !blank {
+                kept.push(' ');
+            }
+            blank = true;
+        } else {
+            blank = false;
+            kept.push(c);
+        }
+    }
     kept.replace("://", "[:]//").trim().to_owned()
 }
 
