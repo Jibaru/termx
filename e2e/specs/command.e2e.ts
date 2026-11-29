@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
@@ -118,6 +118,34 @@ describe("the termx command", () => {
     const file = join(configDir(fixture.app.home), "config.toml");
     expect(readFileSync(file, "utf8")).not.toContain("/bin/sh");
     await terminal.waitForPrompt();
+  });
+
+  it("opens a file in the preview at its line", async () => {
+    expect(termx, "the plugin was not installed: see the test above").not.toBe("");
+    const { terminal, app } = fixture;
+    const token = terminal.token();
+    const file = join(app.home, `notes-${token}.txt`);
+    writeFileSync(file, `first ${token}\nsecond\nthird ${token}\nfourth\n`);
+
+    await terminal.submit(`"${termx}" open "${file}:3"`);
+
+    const target = await waitFor(
+      () =>
+        app.driver.execute<{ line: string | null; text: string } | null>(
+          `const view = document.querySelector('[data-testid="code-view"]');
+           const target = view && view.querySelector('[data-target]');
+           return view && target ? { line: target.getAttribute("data-line"), text: target.textContent } : null;`,
+        ),
+      {
+        what: "the preview of the file, at line 3",
+        describe: () =>
+          app.driver.execute<string | null>(
+            `const pane = document.querySelector('[data-testid="preview-pane"]'); return pane ? pane.textContent : null;`,
+          ),
+      },
+    );
+    expect(target.line).toBe("3");
+    expect(target.text).toContain(`third ${token}`);
   });
 
   it("opens a session that the sidebar shows", async () => {
