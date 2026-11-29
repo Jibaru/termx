@@ -26,7 +26,8 @@ Paths on other machines are never looked at, not even to see whether they
 exist: on Windows `\\server\share\...`, `//server/...` and device paths
 (`\\?\...`, `\\.\...`, `NUL`, `COM1`...), since merely asking about one
 sends your credentials to that machine; on macOS and Linux the automounter of
-network shares (`/net`, `/Network`), and `/proc`, `/sys` and `/dev`.
+network shares (`/net`, `/Network`), and `/proc`, `/sys` and `/dev`, in any
+case on macOS (`/NET` is `/net` there).
 
 ### How far a link reaches
 
@@ -37,6 +38,10 @@ out of it) is found too, since it is your machine and your programs printed
 it, but it is marked as outside: termx shows it only when you click it, with
 a warning, never on hover. A program or a repository should not be able to
 lead you into opening system files without noticing.
+
+Opening with the application of your system only ever opens a regular file of
+a document type (text, Markdown, CSV, JSON, YAML, TOML, PDF, images); a
+folder, which on macOS can be an application, is shown in the file manager.
 
 ## What termx reads, and what it never does
 
@@ -72,7 +77,15 @@ pagers, external diff programs and text conversion; no transport at all, no
 lazy fetching of a partial clone, no SSH command, password or credential
 helper; none of the `GIT_*` variables of its environment. One consequence:
 Git LFS does not run either, and its files are compared as the pointer text
-Git stores. The work trees of submodules are not looked into (only their
+Git stores. Before running Git, termx reads the files a repository could name and Git
+would open, and does not run Git at all when one of them is on another machine
+(it would connect to it to read it): the `.git` file of a worktree, `commondir`,
+the alternates of its objects, `include.path` and `includeIf` in every
+configuration file and those they include, `core.attributesFile`,
+`core.excludesFile`, `core.worktree` and `core.hooksPath`. A repository with
+more than 200 filters is refused too. termx then says that it won't run git in
+this repository because it points outside to a network location. The work
+trees of submodules are not looked into (only their
 commits); a file inside a submodule is compared within the submodule, the same
 way.
 
