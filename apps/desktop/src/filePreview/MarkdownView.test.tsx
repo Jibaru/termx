@@ -109,7 +109,7 @@ describe("Markdown in the preview", () => {
   });
 
   it("fetches no image from the network: a remote image is a placeholder", () => {
-    const resolveImage = vi.fn(() => Promise.resolve("http://asset.localhost/x.png"));
+    const resolveImage = vi.fn(() => Promise.resolve("termx-preview://localhost/tok-x"));
     const { container } = show(
       "![logo](https://example.com/logo.png) ![p](//cdn.example/p.png) ![d](data:image/png;base64,AAAA)",
       resolveImage,
@@ -120,16 +120,16 @@ describe("Markdown in the preview", () => {
     expect(resolveImage).not.toHaveBeenCalled();
   });
 
-  it("shows a relative image from the asset protocol once it is found", async () => {
+  it("shows a relative image from the termx-preview protocol once it is found", async () => {
     const resolveImage = vi.fn((src: string) =>
-      Promise.resolve(src === "img/a.png" ? "http://asset.localhost/repo/img/a.png" : null),
+      Promise.resolve(src === "img/a.png" ? "termx-preview://localhost/tok-img" : null),
     );
     const { container } = show("![a](img/a.png) ![b](img/missing.png)", resolveImage);
 
     await waitFor(() => {
       expect(container.querySelector("img")).toHaveAttribute(
         "src",
-        "http://asset.localhost/repo/img/a.png",
+        "termx-preview://localhost/tok-img",
       );
     });
     expect(screen.getByText("Image: b")).toBeInTheDocument();
@@ -159,10 +159,16 @@ describe("the URLs of the preview", () => {
     expect(safeUrl("docs/a.md")).toBe("docs/a.md");
   });
 
-  it("load images from the asset protocol only", () => {
-    expect(isLocalImageUrl("http://asset.localhost/repo/a.png")).toBe(true);
-    expect(isLocalImageUrl("asset://localhost/repo/a.png")).toBe(true);
-    expect(isLocalImageUrl("https://asset.localhost.evil.example/a.png")).toBe(false);
+  it("load images from the termx-preview protocol only", () => {
+    expect(isLocalImageUrl("termx-preview://localhost/6f1c0d2e?v=1795716005000")).toBe(true);
+    expect(isLocalImageUrl("http://termx-preview.localhost/6f1c0d2e")).toBe(true);
+    // The asset protocol serves paths: never.
+    expect(isLocalImageUrl("http://asset.localhost/repo/a.png")).toBe(false);
+    expect(isLocalImageUrl("asset://localhost/repo/a.png")).toBe(false);
+    expect(isLocalImageUrl("https://termx-preview.localhost/x")).toBe(false);
+    expect(isLocalImageUrl("http://termx-preview.localhost.evil.example/x")).toBe(false);
+    expect(isLocalImageUrl("termx-preview://evil.example/x")).toBe(false);
+    expect(isLocalImageUrl("termx-preview://localhost//x")).toBe(false);
     expect(isLocalImageUrl("https://example.com/a.png")).toBe(false);
     expect(isLocalImageUrl("data:image/png;base64,AAAA")).toBe(false);
   });

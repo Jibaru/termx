@@ -3,7 +3,13 @@ import { type KeyboardEvent, useRef, useState } from "react";
 import { ChangeIcon } from "../icons/ChangeIcon";
 import { changeText } from "../icons/changeText";
 import { ActualSizeIcon, FileIcon, FolderIcon } from "../icons/glyphs";
-import type { GitChangedFile, DiffLine, GitFileDiff, FilePreview, GitRepoChanges } from "../lib/ipc";
+import type {
+  GitChangedFile,
+  DiffLine,
+  GitFileDiff,
+  FilePreview,
+  GitRepoChanges,
+} from "../lib/ipc";
 import { isLocalImageUrl } from "./urls";
 
 /** The views of the preview pane besides code and Markdown. */

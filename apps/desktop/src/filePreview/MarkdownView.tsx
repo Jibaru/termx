@@ -19,7 +19,7 @@ import { classifyUrl, safeUrl } from "./urls";
  *   text.
  * - No image is fetched from the network. A remote image shows a
  *   placeholder; a relative one is resolved like a link, and shown from
- *   the asset protocol if the file exists (`resolveImage`).
+ *   the termx-preview protocol if the file exists (`resolveImage`).
  */
 
 export interface MarkdownViewProps {

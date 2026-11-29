@@ -171,7 +171,12 @@ describe("the preview store", () => {
     const { store, preview } = setup({
       contents: { "t:a.ts": content("a.ts") },
       diffs: { "t:a.ts": diff },
-      changes: { available: true, root: "/repo", truncated: false, files: [changedFile("a.ts", "modified")] },
+      changes: {
+        available: true,
+        root: "/repo",
+        truncated: false,
+        files: [changedFile("a.ts", "modified")],
+      },
     });
 
     store.open("s1", resolved("a.ts"));
