@@ -248,14 +248,13 @@ pub fn run() {
         }
         // The process ends when this returns: an exit that did not ask
         // first (macOS on logout) does the same work here, bounded.
-        tauri::RunEvent::Exit => {
-            shutdown::exited(app);
-            // Last, once the state is saved: an update the user chose to
-            // install on quit. On Windows its installer ends termx here.
-            if let Some(updates) = app.try_state::<updates::UpdatesState>() {
-                updates.0.install_on_exit();
-            }
-        }
+        // An update the user chose to install on quit is the final step of
+        // that work, once the state is saved.
+        tauri::RunEvent::Exit => shutdown::exited(app),
+        // The icon in the Dock clicked while termx quits, its window gone:
+        // it starts again once it has quit.
+        #[cfg(target_os = "macos")]
+        tauri::RunEvent::Reopen { .. } => shutdown::reopened(app),
         _ => {}
     });
 }
@@ -264,7 +263,7 @@ pub fn run() {
 /// same work as quitting (see `shutdown`): before the installer of an
 /// update ends termx on Windows.
 pub(crate) fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    shutdown::exited(app);
+    shutdown::finish_now(app);
 }
 
 /// Raises the limit on open files, which caps the number of terminals: each

@@ -93,6 +93,8 @@ pub struct QuitState {
     /// The Mac is logging out, restarting or shutting down.
     powering_off: AtomicBool,
     question: Mutex<Question>,
+    /// When the user chose to quit, to measure how fast the windows go.
+    confirmed_at: Mutex<Option<Instant>>,
 }
 
 impl QuitState {
@@ -143,6 +145,19 @@ impl QuitState {
     /// Records that the user chose to quit.
     pub fn confirm(&self) {
         self.confirmed.store(true, Ordering::SeqCst);
+        self.confirmed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get_or_insert_with(Instant::now);
+    }
+
+    /// When the user chose to quit, if they did.
+    #[must_use]
+    pub fn confirmed_at(&self) -> Option<Instant> {
+        *self
+            .confirmed_at
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether the user chose to quit.

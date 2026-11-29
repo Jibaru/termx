@@ -16,7 +16,14 @@ background, and termx exits within five seconds whatever happens:
 - Programs that ignore the signal to end are killed after three seconds at
   most, even if `sessions.kill_grace_ms` is longer.
 - A request from the `termx` command or a Claude Code hook that is still
-  being handled no longer keeps termx from exiting.
+  being handled no longer keeps termx from exiting, and Claude Code still
+  hears that its sessions ended.
+- Starting termx again right after quitting brings your sessions back
+  instead of opening an empty window that saves nothing. On macOS, clicking
+  its icon in the Dock while it is still quitting starts it again once it
+  has quit.
+- An update you chose to install on quit is installed once everything is
+  saved, and is never cut short.
 
 The same applies to quitting without being asked, such as when the Mac logs
 out, restarts or shuts down. As before, no shell is left running and the
