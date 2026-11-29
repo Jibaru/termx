@@ -48,7 +48,7 @@ export interface TerminalLike {
 /** How long output must be quiet before the rows on screen are scanned ahead. */
 export const SCAN_DELAY_MS = 400;
 /** At most this many candidates are checked ahead at once. */
-export const MAX_SCAN_CANDIDATES = 100;
+export const MAX_SCAN_CANDIDATES = 64;
 
 /** The modifier that opens a link on `platform`, as the user reads it. */
 export function linkModifier(platform: Platform): { preview: string; external: string } {

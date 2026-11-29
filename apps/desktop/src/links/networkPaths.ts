@@ -15,6 +15,8 @@
  * - UNC paths and their spellings: `\\host\share`, `//host/share`,
  *   `/\host`, `\/host`, and Windows device and long-path prefixes
  *   (`\\?\`, `\\.\`, `\??\`), which can name a UNC path as well.
+ * - `/Network/…` on macOS, the machines of the network, as the Rust side
+ *   refuses it too.
  * - `/net/…`: the automounter of macOS (and of Linux with autofs) mounts
  *   `/net/<host>/…` from that host on first access, so looking there is a
  *   network request to a host the text chose.
@@ -52,8 +54,9 @@ export function isNetworkPath(path: string): boolean {
   if (canonical.startsWith("/??/")) return true;
   // A drive letter may be followed by a UNC path once decoded: `C:\\host`.
   if (/^[A-Za-z]:\/\//.test(canonical)) return true;
-  // The automounter: `/net/<host>/…`.
-  if (/^\/net(\/|$)/i.test(canonical)) return true;
+  // The automounter: `/net/<host>/…`; and `/Network`, where macOS lists
+  // the machines of the network.
+  if (/^\/(net|network)(\/|$)/i.test(canonical)) return true;
   return false;
 }
 

@@ -5,7 +5,8 @@ import { isNetworkPath, isRemoteFileUri } from "./networkPaths";
  * Asks the Rust side which candidate paths exist, few times and in batches.
  *
  * - Requests that come close together (`batchDelayMs`) go out as one call
- *   per session, each candidate once, at most `maxBatch` per call.
+ *   per session, each candidate once, at most `MAX_BATCH` (64) per call:
+ *   the Rust side looks at no more.
  * - Answers are kept for a short time per session: `ttlMs` for a path that
  *   exists, `missingTtlMs` for one that does not, so that hovering a line
  *   again asks nothing while a file that appears is found soon after. The
@@ -16,6 +17,9 @@ import { isNetworkPath, isRemoteFileUri } from "./networkPaths";
  *   not exist in this build, the IPC is broken) stops all asking for
  *   `backoffMs`: links are a convenience and must never flood the log.
  */
+
+/** The Rust side looks at most at this many candidates per call (`resolvePaths`). */
+export const MAX_BATCH = 64;
 
 export interface PathResolverOptions {
   batchDelayMs?: number;
@@ -67,7 +71,7 @@ export class PathResolver {
     this.ttlMs = options.ttlMs ?? 10_000;
     this.missingTtlMs = options.missingTtlMs ?? 5_000;
     this.backoffMs = options.backoffMs ?? 60_000;
-    this.maxBatch = options.maxBatch ?? 100;
+    this.maxBatch = options.maxBatch ?? MAX_BATCH;
     this.maxEntries = options.maxEntries ?? 2_000;
     this.now = options.now ?? Date.now;
   }

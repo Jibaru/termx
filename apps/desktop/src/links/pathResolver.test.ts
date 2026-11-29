@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { PathResolution } from "../lib/ipc";
 import { resolved } from "../test/fakePreview";
-import { PathResolver } from "./pathResolver";
+import { MAX_BATCH, PathResolver } from "./pathResolver";
 
 /** A Rust side where the files of `existing` exist. */
 function backend(existing: string[]) {
@@ -78,6 +78,20 @@ describe("checking paths", () => {
     void resolver.resolve("s1", ["a.ts"]);
     await vi.runAllTimersAsync();
     expect(calls.at(-1)?.candidates).toEqual(["a.ts"]);
+  });
+
+  it("sends at most 64 candidates per call, as the Rust side reads no more", async () => {
+    const { calls, resolvePaths } = backend([]);
+    const resolver = new PathResolver(resolvePaths);
+
+    void resolver.resolve(
+      "s1",
+      Array.from({ length: 150 }, (_, index) => `f${String(index)}.ts`),
+    );
+    await vi.runAllTimersAsync();
+
+    expect(MAX_BATCH).toBe(64);
+    expect(calls.map((call) => call.candidates.length)).toEqual([64, 64, 22]);
   });
 
   it("splits a large batch", async () => {
