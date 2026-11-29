@@ -296,6 +296,52 @@ fn shutting_down_stops_serving() {
 }
 
 #[test]
+fn a_request_still_being_carried_out_does_not_hold_up_shutting_down() {
+    // A handler that is stuck, as one on a disk that does not answer.
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let (release, released) = std::sync::mpsc::channel::<()>();
+    let released = Mutex::new(released);
+    let entered_tx = Mutex::new(entered_tx);
+    let handler = move |_: Op| {
+        let _ = entered_tx.lock().unwrap().send(());
+        let _ = released
+            .lock()
+            .unwrap()
+            .recv_timeout(Duration::from_secs(30));
+        Response::ok()
+    };
+    #[cfg(unix)]
+    let dir = socket_dir();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut config = ServerConfig::default();
+    #[cfg(unix)]
+    {
+        config.dir = Some(dir.path().join("run"));
+    }
+    let server = Server::start(Arc::new(handler), config).unwrap();
+    let (address, ticket) = (server.address().to_owned(), server.ticket().to_owned());
+    let client = std::thread::spawn(move || {
+        let _ = client::send(
+            &address,
+            Request::new(&ticket, hook("s-1", "Stop")).to_line(),
+            Duration::from_secs(30),
+        );
+    });
+    entered.recv_timeout(TIMEOUT).unwrap();
+
+    let started = Instant::now();
+    server.shutdown();
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < Duration::from_secs(3),
+        "shutting down took {elapsed:?}"
+    );
+    drop(release);
+    client.join().unwrap();
+}
+
+#[test]
 fn every_run_has_its_own_ticket_and_address() {
     let first = start();
     let second = start();

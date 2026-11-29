@@ -198,6 +198,11 @@ impl Server {
                     #[cfg(windows)]
                     listener.serve(shared, stopped).await;
                 });
+                // Dropping the runtime would wait for every request still
+                // being carried out on its blocking pool, however long it
+                // takes: closing the socket, which the application does when
+                // it quits, must not.
+                runtime.shutdown_timeout(SHUTDOWN_WAIT);
             })?;
         info!("socket listening");
         Ok(Self {
@@ -367,6 +372,10 @@ async fn read_line(
         }
     }
 }
+
+/// How long closing the socket waits for the requests still being carried
+/// out. One that takes longer is left to finish on its own.
+const SHUTDOWN_WAIT: Duration = Duration::from_millis(500);
 
 /// How much of a line that is too long is read and dropped before the
 /// connection is closed anyway.
