@@ -1,0 +1,77 @@
+name: Licenses
+
+# The licence policy of the dependencies, the security advisories of the
+# Rust ones, and THIRD_PARTY_NOTICES.md. See "Dependencies and licences" in
+# CONTRIBUTING.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Pinned, with the checksums of their release archives, so that the output
+  # of cargo-about, and so THIRD_PARTY_NOTICES.md, only changes when we
+  # update them. Use the same versions locally.
+  CARGO_DENY_VERSION: 0.22.2
+  CARGO_DENY_SHA256: 9f831cfb5d03a5093c0810091a7bd3b5e4724a1288cbe5718d8ce8cef2590adf
+  CARGO_ABOUT_VERSION: 0.9.3
+  CARGO_ABOUT_SHA256: 3ad1e94ea1e63d69d1961f4fb15ccbbe9575d906111f96d2cb4dce6df48f71b4
+
+jobs:
+  licenses:
+    name: Licenses and advisories
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The toolchain comes from rust-toolchain.toml.
+      - name: Set up Rust
+        run: rustup toolchain install
+
+      - name: Install cargo-deny and cargo-about
+        shell: bash
+        run: |
+          set -euo pipefail
+          install_tool() {
+            local name=$1 version=$2 sha256=$3
+            local archive="$name-$version-x86_64-unknown-linux-musl.tar.gz"
+            curl --fail --silent --show-error --location --output "$RUNNER_TEMP/$archive" \
+              "https://github.com/EmbarkStudios/$name/releases/download/$version/$archive"
+            echo "$sha256  $RUNNER_TEMP/$archive" | sha256sum --check --strict
+            tar --extract --gzip --file "$RUNNER_TEMP/$archive" --directory "$RUNNER_TEMP"
+            install "$RUNNER_TEMP/$name-$version-x86_64-unknown-linux-musl/$name" "$HOME/.cargo/bin/"
+          }
+          install_tool cargo-deny "$CARGO_DENY_VERSION" "$CARGO_DENY_SHA256"
+          install_tool cargo-about "$CARGO_ABOUT_VERSION" "$CARGO_ABOUT_SHA256"
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Licences, advisories, banned crates and sources, as set in deny.toml.
+      - name: Check the Rust dependencies
+        run: cargo deny --locked check --hide-inclusion-graph
+
+      - name: Check the licences of the npm packages
+        run: pnpm licenses:check
+
+      - name: Check that THIRD_PARTY_NOTICES.md is up to date
+        run: pnpm notices --check

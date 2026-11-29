@@ -1,0 +1,113 @@
+// Writes THIRD_PARTY_NOTICES.md: the licences of the Rust crates compiled
+// into termx and termx-cli, from cargo-about (configured in about.toml), and
+// of the npm packages bundled into the frontend (scripts/npm-licenses.mjs).
+//
+//   pnpm notices           write the file again
+//   pnpm notices --check   fail if the file is not up to date
+//
+// Needs cargo-about (`cargo install cargo-about --locked`, the version in
+// .github/workflows/licenses.yml) and the JavaScript dependencies installed.
+// See "Dependencies and licences" in CONTRIBUTING.md.
+import { spawnSync } from "node:child_process";
+import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import * as npm from "./npm-licenses.mjs";
+
+const root = fileURLToPath(new URL("..", import.meta.url));
+const output = join(root, "THIRD_PARTY_NOTICES.md");
+
+function run(command, args) {
+  const result = spawnSync(command, args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 256 << 20,
+    stdio: ["ignore", "pipe", "inherit"],
+  });
+  if (result.error) throw result.error;
+  if (result.status !== 0) {
+    console.error(`${command} ${args.join(" ")} failed`);
+    process.exit(result.status ?? 1);
+  }
+  return result.stdout;
+}
+
+function rust() {
+  // Offline, so that the texts come from the crates only and not from the
+  // ClearlyDefined service: the output then only changes with Cargo.lock.
+  run("cargo", ["fetch", "--locked"]);
+  const about = JSON.parse(
+    run("cargo", ["about", "generate", "--frozen", "--workspace", "--fail", "--format", "json"]),
+  );
+  // The crates of the workspace are termx itself: MIT, see LICENSE.
+  const thirdParty = (pkg) => pkg.source !== null;
+  const crates = about.crates
+    .map((entry) => entry.package)
+    .filter(thirdParty)
+    .sort((a, b) => compare(a.name, b.name) || compare(a.version, b.version));
+  const entries = about.licenses.flatMap((licence) =>
+    licence.used_by
+      .map((use) => use.crate)
+      .filter(thirdParty)
+      .map((pkg) => ({
+        title: licence.id,
+        user: `${pkg.name} ${pkg.version}`,
+        text: licence.text,
+      })),
+  );
+  return [
+    "## Rust crates",
+    "",
+    "Compiled into the desktop application and `termx-cli`, for the platforms",
+    "termx is released for. Each crate is listed with the licence it declares.",
+    "Where a crate offers a choice of licences, the first it offers in the",
+    "order of `accepted` in about.toml (MIT, then Apache-2.0, and so on)",
+    "applies, and its text is the one below. Each identical text is given",
+    "once. Crates that ship no licence file are given the standard text of",
+    "their licence.",
+    "",
+    "### Crates",
+    "",
+    "| Crate | Version | Licence |",
+    "| ----- | ------- | ------- |",
+    ...crates.map((pkg) => `| ${pkg.name} | ${pkg.version} | ${pkg.license ?? "see below"} |`),
+    "",
+    "### Licence texts",
+    "",
+    npm.renderTexts(npm.groupTexts(entries)),
+  ].join("\n");
+}
+
+const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
+
+const contents = `${[
+  "<!-- Written by `pnpm notices`: do not edit by hand. -->",
+  "",
+  "# Third-party notices",
+  "",
+  "termx is distributed under the MIT License (see LICENSE). It includes the",
+  "third-party software listed below, which is distributed under the licences",
+  "reproduced here. The source code of each crate is available from",
+  "crates.io, and of each npm package from npmjs.com, under its name and",
+  "version.",
+  "",
+  rust(),
+  npm.notices(npm.collect()),
+].join("\n")}`.replace(/\n+$/, "\n");
+
+if (process.argv.includes("--check")) {
+  let current = "";
+  try {
+    current = readFileSync(output, "utf8");
+  } catch {
+    // Missing: not up to date.
+  }
+  if (current !== contents) {
+    console.error("THIRD_PARTY_NOTICES.md is not up to date: run `pnpm notices` and commit it.");
+    process.exit(1);
+  }
+  console.log("THIRD_PARTY_NOTICES.md is up to date.");
+} else {
+  writeFileSync(output, contents);
+  console.log("Wrote THIRD_PARTY_NOTICES.md.");
+}
