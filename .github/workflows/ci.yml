@@ -98,3 +98,28 @@ jobs:
 
       - name: Build desktop crate
         run: cargo build -p termx-desktop --locked
+
+  # The scripts the release verifies the updater signatures and writes
+  # latest.json with, fed keys and signatures as each runner writes them
+  # (CRLF and byte order marks from Windows), and wrong ones.
+  release-scripts:
+    name: Release scripts
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Test the signature scripts of the release
+        run: .github/scripts/test-release-signatures.sh
