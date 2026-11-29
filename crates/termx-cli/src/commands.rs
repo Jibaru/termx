@@ -591,8 +591,20 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
 fn open(path: &str, termx: Option<&Termx>) -> Answer {
     let termx = termx.ok_or(Failure::OutsideTermx)?;
     let (path, line, column) = split_position(path);
-    termx.ask(Op::Open { path, line, column })?;
-    Ok(Printed::new(json!({}), ""))
+    let (opened, json) =
+        result::<termx_protocol::control::OpenedPreview>(&termx.ask(Op::Open {
+            path,
+            line,
+            column,
+        })?)?;
+    let mut printed = Printed::new(json, "");
+    if opened.outside {
+        printed.notes.push(format!(
+            "{} is outside the project: termx shows such a file only when you click it in the terminal",
+            opened.display_path
+        ));
+    }
+    Ok(printed)
 }
 
 /// `path:line` and `path:line:column` taken apart. A drive letter

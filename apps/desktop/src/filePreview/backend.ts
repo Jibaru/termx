@@ -15,6 +15,7 @@ export interface PreviewBackend {
   unwatchPreview: typeof ipc.unwatchPreview;
   onPreviewChanged: typeof ipc.onPreviewChanged;
   onPreviewUnwatched: typeof ipc.onPreviewUnwatched;
+  onPreviewOpenRequested: typeof ipc.onPreviewOpenRequested;
   openExternalUrl: typeof ipc.openExternalUrl;
   writeClipboardText: typeof ipc.writeClipboardText;
 }
@@ -46,6 +47,7 @@ export const NO_PREVIEW: PreviewBackend = {
   unwatchPreview: () => Promise.resolve(),
   onPreviewChanged: () => Promise.resolve(() => undefined),
   onPreviewUnwatched: () => Promise.resolve(() => undefined),
+  onPreviewOpenRequested: () => Promise.resolve(() => undefined),
   openExternalUrl: unavailable,
   writeClipboardText: unavailable,
 };
@@ -61,6 +63,7 @@ export const TAURI_PREVIEW: PreviewBackend = {
   unwatchPreview: ipc.unwatchPreview,
   onPreviewChanged: ipc.onPreviewChanged,
   onPreviewUnwatched: ipc.onPreviewUnwatched,
+  onPreviewOpenRequested: ipc.onPreviewOpenRequested,
   openExternalUrl: ipc.openExternalUrl,
   writeClipboardText: ipc.writeClipboardText,
 };

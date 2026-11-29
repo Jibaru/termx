@@ -55,6 +55,56 @@ afterEach(() => {
   window.localStorage.clear();
 });
 
+describe("a file a program in a session asks to show", () => {
+  it("opens in the pane at its line, read with the token of the backend", async () => {
+    const preview = fakePreview({
+      contents: { "t:notes.md": content("notes.md", { text: "a\nb\nc\n" }) },
+    });
+    await renderApp(workspace([running]), { preview });
+
+    act(() => {
+      preview.requestOpen({
+        sessionId: "s-1",
+        token: "t:notes.md",
+        path: "/repo/notes.md",
+        displayPath: "notes.md",
+        kind: "file",
+        line: 3,
+        outside: false,
+      });
+    });
+    await flush();
+
+    expect(within(pane()).getByText("notes.md")).toBeInTheDocument();
+    expect(within(pane()).getByText(":3")).toBeInTheDocument();
+    expect(preview.callsOf("readPreview")).toContainEqual({
+      token: "t:notes.md",
+      sessionId: "s-1",
+    });
+  });
+
+  it("is not shown when it is outside the project: only a click shows such a file", async () => {
+    const preview = fakePreview({ contents: { "t:/etc/hosts": content("/etc/hosts") } });
+    await renderApp(workspace([running]), { preview });
+
+    act(() => {
+      preview.requestOpen({
+        sessionId: "s-1",
+        token: "t:/etc/hosts",
+        path: "/etc/hosts",
+        displayPath: "/etc/hosts",
+        kind: "file",
+        outside: true,
+      });
+    });
+    await flush();
+
+    expect(screen.queryByTestId("preview-pane")).toBeNull();
+    expect(preview.callsOf("readPreview")).toEqual([]);
+    expect(screen.getByTestId("hint")).toHaveTextContent("only when you click it");
+  });
+});
+
 describe("the preview pane", () => {
   it("opens on a file path clicked in a terminal, at its line", async () => {
     const text = Array.from(

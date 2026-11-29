@@ -17,6 +17,7 @@ import {
   isCommandError,
   NO_SESSION,
   type NewSession,
+  type PreviewOpenRequested,
   type ResolvedPath,
   type Session,
   type SessionId,
@@ -142,6 +143,7 @@ export class Workbench {
   readonly focus: FocusSource;
   /** What the preview pane shows. */
   readonly preview: PreviewStore;
+  private readonly previewBackend: PreviewBackend;
   /** What the file paths of the terminals open. */
   readonly links: LinkHost;
 
@@ -163,6 +165,7 @@ export class Workbench {
       announce: this.announce,
     });
     const previewBackend = options.preview ?? NO_PREVIEW;
+    this.previewBackend = previewBackend;
     const resolver = new PathResolver(previewBackend.resolvePaths);
     this.preview = new PreviewStore(previewBackend, resolver, {
       hint: this.hint,
@@ -329,6 +332,7 @@ export class Workbench {
     this.attention.start();
     this.notificationPermission.start(this.focus);
     this.claude.start(this.focus);
+    void this.previewBackend.onPreviewOpenRequested(this.previewRequested);
     const workspace = await this.workspace.start();
     if (!workspace) {
       this.bootstrapped = null;
@@ -593,6 +597,31 @@ export class Workbench {
   openPath = (sessionId: SessionId, target: ResolvedPath, action: LinkAction): void => {
     if (action === "external") void this.preview.openExternally(target, sessionId);
     else this.preview.open(sessionId, target);
+  };
+
+  /**
+   * A program in a session asked to show a file (`termx open`, the MCP
+   * tool `open_preview`), which the preview backend resolved for that
+   * session. Shown in the pane at its line, as a click on its link would;
+   * a file outside the folders of the session is not: such a file opens
+   * only on a click of the user, never because a program asked.
+   */
+  private previewRequested = (request: PreviewOpenRequested): void => {
+    if (request.outside) {
+      this.hint(
+        `A program asked to show ${request.displayPath}, outside the project: termx shows such a file only when you click it.`,
+      );
+      return;
+    }
+    this.preview.open(request.sessionId, {
+      path: request.path,
+      displayPath: request.displayPath,
+      kind: request.kind,
+      outside: false,
+      line: request.line,
+      column: request.column,
+      token: request.token,
+    });
   };
 
   /** Shows or hides the preview pane. */
