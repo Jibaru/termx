@@ -17,6 +17,10 @@
 #   export CARGO_ENCODED_RUSTFLAGS="$(.github/scripts/release-rustflags.sh)"
 #   pnpm tauri build
 #
+# On Windows the linker also writes the absolute path of the PDB (the debug
+# symbols, never shipped) into the executable; `/PDBALTPATH:%_PDB%` writes
+# its file name only.
+#
 # CARGO_ENCODED_RUSTFLAGS separates flags with the 0x1f character instead of
 # spaces, so paths that contain spaces work. It takes precedence over
 # RUSTFLAGS. See docs/logging.md, "Privacy".
@@ -43,6 +47,9 @@ flags=(
   "--remap-path-prefix=$cargo_home=/cargo"
   "--remap-path-prefix=$root=."
 )
+if command -v cygpath >/dev/null 2>&1; then
+  flags+=("-Clink-arg=/PDBALTPATH:%_PDB%")
+fi
 
 separator=$'\x1f'
 joined=""

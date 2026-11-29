@@ -6,8 +6,22 @@ name: Release
 # 1. `prepare` compiles the change files in `.changeset/` into CHANGELOG.md,
 #    bumps the version in every versioned file, and pushes that as one commit
 #    to `main`.
-# 2. `release` tags that commit `v<version>` and creates the GitHub Release
-#    with the new CHANGELOG.md section as its notes.
+# 2. `installers` checks out exactly that commit on macOS (Apple silicon and
+#    Intel), Windows and Linux, builds the installers and the updater
+#    artefacts, checks them (`.github/scripts/release-check-bundles.sh`) and
+#    uploads them as workflow artefacts.
+# 3. `release` writes `latest.json` for the updater, verifies every
+#    signature against the public key in tauri.conf.json, tags the commit
+#    `v<version>` and creates the GitHub Release with the new CHANGELOG.md
+#    section as its notes and the installers attached: Knope creates it as a
+#    draft, uploads them, then publishes it, so the release never shows
+#    without its installers.
+#
+# **Installers dry-run**: started on any branch with `installers-dry-run`
+# ticked, only step 2 runs, on the commit of that branch, and the installers
+# stay workflow artefacts. Nothing is pushed, tagged or released. Without
+# the signing key in the secrets (a fork, or before it is set up), a key
+# made for the run signs the updater artefacts. See docs/releasing.md.
 #
 # If an earlier run pushed the release commit but failed before tagging it,
 # the next run skips step 1 and finishes that release.
@@ -29,6 +43,11 @@ on:
         required: false
         type: boolean
         default: false
+      installers-dry-run:
+        description: Only build and check the installers of the selected branch, as workflow artefacts. Nothing is released.
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
   group: release
@@ -39,7 +58,7 @@ permissions: {}
 jobs:
   prepare:
     name: Prepare the release
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.installers-dry-run
     runs-on: ubuntu-latest
     permissions:
       contents: write # push the release commit to main
@@ -47,6 +66,8 @@ jobs:
       # The commit to tag: an untagged release commit from an earlier run, or
       # the one pushed by this run.
       sha: ${{ steps.state.outputs.sha || steps.push.outputs.sha }}
+      # The version being released.
+      version: ${{ steps.version.outputs.version }}
     steps:
       - name: Check out the repository
         uses: actions/checkout@v7
@@ -62,6 +83,24 @@ jobs:
         env:
           VERSION_INPUT: ${{ inputs.version }}
         run: .github/scripts/release-preflight.sh
+
+      # Before anything is pushed: a release needs the key the updater
+      # verifies, in tauri.conf.json, and the private key that matches it,
+      # in the secrets. See docs/releasing.md.
+      - name: Check that the updater can be signed
+        if: ${{ !inputs.dry-run }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          pubkey="$(jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json)"
+          if [[ -z "$pubkey" || "$pubkey" == "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY" ]]; then
+            echo "::error::plugins.updater.pubkey in apps/desktop/src-tauri/tauri.conf.json is not set. See docs/releasing.md."
+            exit 1
+          fi
+          if [[ -z "$TAURI_SIGNING_PRIVATE_KEY" ]]; then
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is not set. See docs/releasing.md."
+            exit 1
+          fi
 
       - name: Install Knope
         if: steps.state.outputs.mode == 'prepare'
@@ -111,45 +150,321 @@ jobs:
           git push origin HEAD:main
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-  # ---------------------------------------------------------------------------
-  # HOOK: build the installers (later milestone, not implemented yet).
-  #
-  # Add a `build-installers` job here that `needs: prepare`, checks out
-  # `needs.prepare.outputs.sha` on Linux, macOS and Windows, builds the bundles
-  # (for example with tauri-apps/tauri-action) and uploads them with
-  # actions/upload-artifact. Then:
-  #
-  # - make the `release` job below `needs: [prepare, build-installers]` and
-  #   download the artifacts into `artifacts/` before `knope release`;
-  # - set `assets = "artifacts/*"` under `[package]` in knope.toml. Knope then
-  #   creates the release as a draft, uploads the installers, and publishes it.
-  #
-  # Keep it in this workflow: the tag is created with the default GITHUB_TOKEN,
-  # which does not trigger other workflows.
-  #
-  # PRIVACY, REQUIRED: build the installers with remapped source paths, so
-  # that backtraces in users' logs do not contain the paths of the build
-  # machine. In the build step, before `tauri build`:
-  #
-  #   export CARGO_ENCODED_RUSTFLAGS="$(.github/scripts/release-rustflags.sh)"
-  #
-  # See .github/scripts/release-rustflags.sh and docs/logging.md.
-  #
-  # NO TEST AUTOMATION, REQUIRED: the cargo feature `e2e` embeds a WebDriver
-  # server that anyone on the machine could drive (see "End-to-end tests" in
-  # CONTRIBUTING.md). The build refuses it (apps/desktop/src-tauri/build.rs
-  # and lib.rs; checked by .github/workflows/e2e.yml), so never set
-  # TERMX_ALLOW_E2E or `--features e2e` here. As a last check, after the
-  # build and before uploading, fail the job if a built binary contains the
-  # strings `wdio` or `TAURI_WEBDRIVER_PORT`, for example:
-  #
-  #   if grep -a -l -E 'wdio|TAURI_WEBDRIVER_PORT' "$binary"; then exit 1; fi
-  # ---------------------------------------------------------------------------
+      # The version of the commit to release: the new one, or the one an
+      # earlier run left untagged.
+      - name: Read the version to release
+        id: version
+        if: ${{ !inputs.dry-run }}
+        run: |
+          version="$(awk '
+            /^\[/ { in_section = ($0 == "[workspace.package]") }
+            in_section && /^version[ \t]*=/ { gsub(/[^0-9A-Za-z.+-]/, "", $3); print $3; exit }
+          ' Cargo.toml)"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "Releasing $version"
+
+  # Builds and checks the installers, from the release commit (or, for an
+  # installers dry-run, from the commit of the branch).
+  installers:
+    name: Installers (${{ matrix.name }})
+    needs: prepare
+    # Also when `prepare` was skipped, for an installers dry-run.
+    if: ${{ !cancelled() && (inputs.installers-dry-run || (needs.prepare.result == 'success' && !inputs.dry-run)) }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS Apple silicon
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: macOS Intel
+            os: macos-latest
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          - name: Windows
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: msi,nsis
+          - name: Linux
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    defaults:
+      run:
+        shell: bash
+    env:
+      CARGO_TERM_COLOR: always
+      CARGO_INCREMENTAL: 0
+    steps:
+      - name: Check out the commit to build
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha || github.sha }}
+          persist-credentials: false
+
+      # https://v2.tauri.app/start/prerequisites/#linux. Ubuntu 22.04, the
+      # oldest supported runner, so that the AppImage and the .deb run on
+      # every distribution with its glibc (2.35) or newer.
+      - name: Install Linux dependencies for Tauri
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-dev \
+            build-essential \
+            curl \
+            wget \
+            file \
+            libxdo-dev \
+            libssl-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+
+      # The toolchain comes from rust-toolchain.toml.
+      - name: Set up Rust
+        run: |
+          rustup toolchain install
+          rustup target add ${{ matrix.target }}
+
+      # Its own cache: the flags of a release build differ from those of CI.
+      - name: Cache Rust build artifacts
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: release-${{ matrix.target }}
+
+      - name: Install JavaScript dependencies
+        run: pnpm install --frozen-lockfile
+
+      # The key that signs the updater artefacts. A dry-run without the
+      # secret makes one for this run, and builds with its public key: the
+      # artefacts are then only good for inspection.
+      - name: Set up the signing key of the updater
+        id: key
+        env:
+          SECRET_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          SECRET_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          DRY_RUN: ${{ inputs.installers-dry-run }}
+        run: |
+          config="$RUNNER_TEMP/tauri.key.conf.json"
+          if [[ -n "$SECRET_KEY" ]]; then
+            echo "Signing with the key of the releases."
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<TERMX_EOF"
+              echo "$SECRET_KEY"
+              echo "TERMX_EOF"
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD<<TERMX_EOF"
+              echo "$SECRET_PASSWORD"
+              echo "TERMX_EOF"
+            } >> "$GITHUB_ENV"
+            echo '{}' > "$config"
+            jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json > "$RUNNER_TEMP/updater.pub"
+          elif [[ "$DRY_RUN" == "true" ]]; then
+            echo "::warning::No TAURI_SIGNING_PRIVATE_KEY secret: the updater artefacts of this dry-run are signed with a key made for it."
+            pnpm tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/ephemeral.key" > /dev/null
+            {
+              echo "TAURI_SIGNING_PRIVATE_KEY<<TERMX_EOF"
+              cat "$RUNNER_TEMP/ephemeral.key"
+              echo
+              echo "TERMX_EOF"
+              echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD="
+            } >> "$GITHUB_ENV"
+            cp "$RUNNER_TEMP/ephemeral.key.pub" "$RUNNER_TEMP/updater.pub"
+            jq -n --arg key "$(cat "$RUNNER_TEMP/updater.pub")" '{plugins: {updater: {pubkey: $key}}}' > "$config"
+          else
+            echo "::error::The secret TAURI_SIGNING_PRIVATE_KEY is not set. See docs/releasing.md."
+            exit 1
+          fi
+          echo "config=$config" >> "$GITHUB_OUTPUT"
+
+      # The hook sender the Claude Code plugin copies, built as the
+      # application is and placed where `bundle.externalBin` expects it, so
+      # that the bundler puts it next to the application.
+      #
+      # PRIVACY: the source paths are remapped (release-rustflags.sh), so
+      # that backtraces in users' logs do not contain the paths of this
+      # machine. NO TEST AUTOMATION: never the `e2e` feature, never
+      # TERMX_ALLOW_E2E (see "End-to-end tests" in CONTRIBUTING.md).
+      - name: Build termx-cli
+        run: |
+          rustflags="$(.github/scripts/release-rustflags.sh)"
+          export CARGO_ENCODED_RUSTFLAGS="$rustflags"
+          cargo build --release --locked -p termx-cli --target ${{ matrix.target }}
+          exe=""
+          if [[ "${{ runner.os }}" == "Windows" ]]; then exe=".exe"; fi
+          mkdir -p apps/desktop/src-tauri/binaries
+          cp "target/${{ matrix.target }}/release/termx-cli$exe" \
+            "apps/desktop/src-tauri/binaries/termx-cli-${{ matrix.target }}$exe"
+
+      - name: Build the installers
+        env:
+          TERMX_ALLOW_E2E: ""
+        run: |
+          if env | grep -E '^CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=|^RUSTFLAGS='; then
+            echo "::error::the environment changes the release profile"
+            exit 1
+          fi
+          rustflags="$(.github/scripts/release-rustflags.sh)"
+          export CARGO_ENCODED_RUSTFLAGS="$rustflags"
+          pnpm tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
+            --config src-tauri/tauri.release.conf.json --config "${{ steps.key.outputs.config }}"
+
+      - name: Read the version
+        id: version
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      # Fails the job when an installer misses something, or a binary holds
+      # test-only code, debug assertions or the paths of this machine.
+      - name: Check the installers
+        run: |
+          .github/scripts/release-check-bundles.sh ${{ matrix.target }} ${{ steps.version.outputs.version }} \
+            | tee "$RUNNER_TEMP/check-${{ matrix.target }}.log"
+
+      # The names the release uses: one per platform and architecture.
+      - name: Collect the release assets
+        run: |
+          version="${{ steps.version.outputs.version }}"
+          bundle="target/${{ matrix.target }}/release/bundle"
+          out="$RUNNER_TEMP/assets"
+          mkdir -p "$out"
+          case "${{ matrix.target }}" in
+            aarch64-apple-darwin) arch=aarch64 ;;
+            x86_64-apple-darwin) arch=x64 ;;
+          esac
+          case "${{ runner.os }}" in
+            macOS)
+              cp "$bundle"/dmg/*.dmg "$out/"
+              cp "$bundle/macos/termx.app.tar.gz" "$out/termx_${version}_${arch}.app.tar.gz"
+              cp "$bundle/macos/termx.app.tar.gz.sig" "$out/termx_${version}_${arch}.app.tar.gz.sig"
+              ;;
+            Windows)
+              cp "$bundle"/nsis/*-setup.exe "$bundle"/nsis/*-setup.exe.sig "$out/"
+              cp "$bundle"/msi/*.msi "$bundle"/msi/*.msi.sig "$out/"
+              ;;
+            Linux)
+              cp "$bundle"/deb/*.deb "$out/"
+              cp "$bundle"/appimage/*.AppImage "$bundle"/appimage/*.AppImage.sig "$out/"
+              ;;
+          esac
+          ls -l "$out"
+          mkdir -p "$RUNNER_TEMP/checks"
+          cp "$RUNNER_TEMP/updater.pub" "$RUNNER_TEMP/checks/updater-${{ matrix.target }}.pub"
+          cp "$RUNNER_TEMP/check-${{ matrix.target }}.log" "$RUNNER_TEMP/checks/"
+
+      - name: Upload the installers
+        uses: actions/upload-artifact@v7
+        with:
+          name: installers-${{ matrix.target }}
+          path: ${{ runner.temp }}/assets/*
+          if-no-files-found: error
+          retention-days: ${{ inputs.installers-dry-run && 7 || 3 }}
+
+      - name: Upload what the checks saw
+        uses: actions/upload-artifact@v7
+        with:
+          name: checks-${{ matrix.target }}
+          path: ${{ runner.temp }}/checks/*
+          if-no-files-found: error
+          retention-days: 7
+
+  # The manifest of the updater, and the signatures checked against the key
+  # the updater will verify them with. In a dry-run, each target was signed
+  # by a key of its own, against which it is checked instead.
+  updater-manifest:
+    name: Updater manifest
+    needs: [prepare, installers]
+    if: ${{ !cancelled() && needs.installers.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the commit that was built
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.sha || github.sha }}
+          persist-credentials: false
+
+      - name: Install minisign
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends minisign
+
+      - name: Download the installers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Download what the checks saw
+        uses: actions/download-artifact@v8
+        with:
+          pattern: checks-*
+          path: checks
+          merge-multiple: true
+
+      - name: Verify the signatures
+        env:
+          DRY_RUN: ${{ inputs.installers-dry-run }}
+        run: |
+          expected="$(jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json)"
+          for pub in checks/updater-*.pub; do
+            target="${pub#checks/updater-}"
+            target="${target%.pub}"
+            key="$(tr -d '\n' < "$pub")"
+            if [[ "$DRY_RUN" != "true" && "$key" != "$expected" ]]; then
+              echo "::error::$target was signed with another key than the one in tauri.conf.json"
+              exit 1
+            fi
+            # The assets of this target only.
+            mkdir -p "by-target/$target"
+            shopt -s nullglob
+            case "$target" in
+              aarch64-apple-darwin) files=(artifacts/*_aarch64.app.tar.gz*) ;;
+              x86_64-apple-darwin) files=(artifacts/*_x64.app.tar.gz*) ;;
+              x86_64-pc-windows-msvc) files=(artifacts/*-setup.exe* artifacts/*.msi*) ;;
+              x86_64-unknown-linux-gnu) files=(artifacts/*.AppImage*) ;;
+            esac
+            for file in "${files[@]}"; do ln -s "$PWD/$file" "by-target/$target/"; done
+            .github/scripts/verify-updater-signatures.sh "by-target/$target" "$key"
+          done
+
+      - name: Write latest.json and the checksums
+        run: |
+          version="$(node -p 'require("./apps/desktop/package.json").version')"
+          node .github/scripts/updater-manifest.mjs artifacts "$version"
+          (cd artifacts && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
+          ls -l artifacts
+
+      - name: Upload the release assets
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: |
+            artifacts/latest.json
+            artifacts/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: ${{ inputs.installers-dry-run && 7 || 3 }}
 
   release:
     name: Create the GitHub Release
-    needs: prepare
-    if: ${{ !inputs.dry-run }}
+    needs: [prepare, installers, updater-manifest]
+    if: ${{ !inputs.dry-run && !inputs.installers-dry-run }}
     runs-on: ubuntu-latest
     permissions:
       contents: write # create the tag and the release
@@ -160,6 +475,32 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha }}
           fetch-depth: 0
           persist-credentials: false
+
+      # Every asset of the release, in `artifacts/` (knope.toml `assets`).
+      - name: Download the installers
+        uses: actions/download-artifact@v8
+        with:
+          pattern: installers-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Download latest.json and the checksums
+        uses: actions/download-artifact@v8
+        with:
+          name: release-assets
+          path: artifacts
+
+      - name: Check the assets
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          ls -l artifacts
+          [[ "$(jq -r .version artifacts/latest.json)" == "$VERSION" ]]
+          (cd artifacts && sha256sum --check --strict SHA256SUMS.txt)
+          if git rev-parse -q --verify "refs/tags/v$VERSION" >/dev/null; then
+            echo "::error::v$VERSION is tagged already"
+            exit 1
+          fi
 
       - name: Install Knope
         uses: knope-dev/action@19617851f9f13ab2f27a05989c55efb18aca3675 # v2.1.2
