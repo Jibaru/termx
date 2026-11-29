@@ -74,7 +74,15 @@ export function Sidebar({ onHide }: SidebarProps) {
       <footer className="sidebar-footer">
         <h1 className="app-name">termx</h1>
         <p className="core-version" data-status={coreVersion.status}>
-          {describeCoreVersion(coreVersion)}
+          {describeCoreVersion(coreVersion)}{" "}
+          <button
+            type="button"
+            className="link-button"
+            data-testid="check-for-updates"
+            onClick={() => void workbench.updates.check()}
+          >
+            Check for updates
+          </button>
         </p>
         <ClaudeStatus />
         <DiagnosticsActions />

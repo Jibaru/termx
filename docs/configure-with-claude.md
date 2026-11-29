@@ -47,7 +47,8 @@ Some settings can only be changed by you, in Settings or in `config.toml`:
 `shell.*` and `editor.*` (they choose the programs termx runs: changed by a
 program in a terminal, or by Claude steered by something it read, they
 could make termx start anything in every new session), `version` (the
-format of the file) and `log.*` (what termx records). termx refuses them
+format of the file), `log.*` (what termx records) and `updates.*` (whether
+termx learns of the releases that fix it). termx refuses them
 whenever a program asks (the MCP tools, the `termx` command, also when it
 writes the file directly while termx is not running), and tells Claude to
 ask you instead. Claude can still read them.

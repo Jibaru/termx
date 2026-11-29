@@ -18,6 +18,9 @@ import {
   type ClaudePluginStatus,
   type NotificationClicked,
   type NotificationPermission,
+  type RestartAnswer,
+  UPDATE_STATES,
+  type UpdateStatus,
   type AgentStatus,
   applyWorkspaceDelta,
   COMMAND_ERROR_KINDS,
@@ -424,6 +427,7 @@ const CONFIG_KEYS = {
   keybindings: true,
   log: true,
   sessions: true,
+  updates: true,
 } satisfies Record<keyof Config, true>;
 
 const THEMES_KEYS = {
@@ -654,6 +658,26 @@ describe("the contract with the Rust side", () => {
     for (const change of preview.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
+  });
+
+  it("describes every status of updates and the answers to a restart", () => {
+    const statuses = contract.updateStatuses as UpdateStatus[];
+    expect(statuses.map((status) => status.state)).toEqual([...UPDATE_STATES]);
+    const keys: Record<UpdateStatus["state"], string[]> = {
+      idle: [],
+      checking: ["manual"],
+      upToDate: ["version"],
+      downloading: ["version", "received", "total"],
+      ready: ["version", "installOnQuit"],
+      available: ["version", "url"],
+      failed: ["message", "manual"],
+      unavailable: ["reason"],
+    };
+    for (const status of statuses) {
+      expect(Object.keys(status).sort()).toEqual(["state", ...keys[status.state]].sort());
+    }
+    const answers = contract.restartAnswers as RestartAnswer[];
+    expect(answers.map((answer) => answer.outcome)).toEqual(["restarting", "sessionsRunning"]);
   });
 
   it("describes links to files and their preview", () => {

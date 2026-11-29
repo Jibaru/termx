@@ -17,4 +17,5 @@ pub mod error;
 pub mod layout;
 pub mod preview;
 pub mod session;
+pub mod updates;
 pub mod workspace;

@@ -55,6 +55,11 @@ macro_rules! command_handlers {
             crate::commands::diagnostics::log_frontend_event,
             crate::commands::diagnostics::open_log_folder,
             crate::commands::diagnostics::export_diagnostics,
+            crate::commands::updates::updates_status,
+            crate::commands::updates::updates_check,
+            crate::commands::updates::updates_restart,
+            crate::commands::updates::updates_install_on_quit,
+            crate::commands::updates::updates_open_page,
             crate::commands::workspace::workspace_subscribe,
             crate::commands::workspace::workspace_snapshot,
             crate::commands::workspace::workspace_refresh_git,
@@ -108,6 +113,7 @@ pub mod quit;
 pub mod terminal;
 #[cfg(test)]
 mod test_support;
+pub mod updates;
 pub mod workspace;
 
 /// Builds and runs the Tauri application. Blocks until the app exits.
@@ -141,6 +147,9 @@ pub fn run() {
         // no permission to open dialogs itself.
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Used from Rust only (`updates`): the webview has no permission
+        // to check, download or install anything itself.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
         .manage(terminal::TerminalState::start())
         .manage(quit::QuitState::default())
@@ -162,6 +171,8 @@ pub fn run() {
             }
             config::ConfigState::watch(app.handle());
             claude::ClaudeState::watch(app.handle());
+            app.manage(updates::UpdatesState::start(app.handle()));
+            updates::UpdatesState::watch(app.handle());
             // The menu bar of a Mac application, without the Close Window
             // item that would bind Cmd+W to ending every session.
             #[cfg(target_os = "macos")]
@@ -224,27 +235,42 @@ pub fn run() {
             api.prevent_exit();
         }
         if matches!(event, tauri::RunEvent::Exit) {
-            // Sessions first: no shell may outlive the application, and
-            // killing them is worth a record in the log.
-            if let Some(terminal) = app.try_state::<terminal::TerminalState>() {
-                terminal.shutdown();
-            }
-            if let Some(config) = app.try_state::<config::ConfigState>() {
-                config.shutdown();
-            }
-            // No more reports from the hooks.
-            if let Some(claude) = app.try_state::<claude::ClaudeState>() {
-                claude.shutdown();
-            }
-            // Then the workspace, which saves what is to be restored.
-            if let Some(workspace) = app.try_state::<workspace::WorkspaceState>() {
-                workspace.shutdown();
+            shutdown(app);
+            // Last, once the state is saved: an update the user chose to
+            // install on quit. On Windows its installer ends termx here.
+            if let Some(updates) = app.try_state::<updates::UpdatesState>() {
+                updates.0.install_on_exit();
             }
             if let Some(state) = app.try_state::<logging::DiagnosticsState>() {
                 logging::stop(&state);
             }
         }
     });
+}
+
+/// Ends the sessions and saves what is to be restored, once: when termx
+/// exits, or before the installer of an update ends it on Windows.
+pub(crate) fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
+    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    // Sessions first: no shell may outlive the application, and killing
+    // them is worth a record in the log.
+    if let Some(terminal) = app.try_state::<terminal::TerminalState>() {
+        terminal.shutdown();
+    }
+    if let Some(config) = app.try_state::<config::ConfigState>() {
+        config.shutdown();
+    }
+    // No more reports from the hooks.
+    if let Some(claude) = app.try_state::<claude::ClaudeState>() {
+        claude.shutdown();
+    }
+    // Then the workspace, which saves what is to be restored.
+    if let Some(workspace) = app.try_state::<workspace::WorkspaceState>() {
+        workspace.shutdown();
+    }
 }
 
 /// Raises the limit on open files, which caps the number of terminals: each
