@@ -3,19 +3,144 @@
 [![CI](https://github.com/Jibaru/termx/actions/workflows/ci.yml/badge.svg)](https://github.com/Jibaru/termx/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-termx is an open-source, cross-platform terminal emulator for Windows, Linux
-and macOS, designed for running many [Claude Code](https://claude.com/claude-code)
-sessions at once.
+termx is an open-source terminal for Windows, Linux and macOS, made for
+running many [Claude Code](https://claude.com/claude-code) sessions at once.
+Every session (Claude Code, a shell, a background command) is listed in a
+sidebar grouped by project and shown in panes you can split. termx marks the
+sessions that wait for you, notifies you when one does, and takes you to it
+with one key. It remembers your sessions and your window between runs. It
+runs entirely on your machine.
 
-## Status
+## Screenshots
 
-**Early development.** termx runs many sessions (Claude Code, shells and
-background commands) in one window, listed in a sidebar grouped by project,
-and shown in panes you can split. It remembers them and its window between
-runs ([what termx remembers](docs/state.md)). There are no releases yet; see
-[Build, run and test](#build-run-and-test) to try it.
+_Screenshots of the sidebar, split panes and a session that needs you will
+be added here._
 
-## Sessions
+## Install
+
+Download the installer for your system from the
+[latest release](https://github.com/Jibaru/termx/releases/latest).
+
+| System                         | File                                                            |
+| ------------------------------ | --------------------------------------------------------------- |
+| macOS, Apple silicon (M1 to …) | `termx_<version>_aarch64.dmg`                                   |
+| macOS, Intel                   | `termx_<version>_x64.dmg`                                       |
+| Windows 10 and 11, 64-bit      | `termx_<version>_x64-setup.exe` (or the `.msi`)                 |
+| Linux, 64-bit                  | `termx_<version>_amd64.AppImage` or `termx_<version>_amd64.deb` |
+
+**termx is not signed with a paid certificate yet**, so macOS and Windows
+warn you the first time you open it. The steps below get past the warning;
+`SHA256SUMS.txt`, attached to every release, lets you check that the file
+you downloaded is the one that was published (`shasum -a 256 -c
+SHA256SUMS.txt --ignore-missing` on macOS and Linux, `Get-FileHash` in
+PowerShell).
+
+### macOS
+
+macOS 10.15 or later. Not sure which Mac you have? Apple menu › About This
+Mac: "Chip: Apple M…" is Apple silicon, "Processor: Intel" is Intel.
+
+1. Open the `.dmg` and drag **termx** to **Applications**.
+2. Open termx from Applications. macOS says it cannot verify the developer
+   ("Apple could not verify termx is free of malware"). Click **Done** (or
+   **Cancel**), not Move to Bin.
+3. Open **System Settings › Privacy & Security**, scroll down to the
+   message about termx and click **Open Anyway**, then confirm. On macOS
+   14 and earlier, you can instead right-click (Control-click) termx in
+   Applications, choose **Open**, then **Open** again.
+
+You only do this once. Or, in Terminal, remove the quarantine flag macOS
+put on the download, then open termx normally:
+
+```sh
+xattr -dr com.apple.quarantine /Applications/termx.app
+```
+
+Run termx from Applications, not from the disk image: macOS runs an app
+that is still in quarantine from a temporary read-only copy, which cannot
+update itself.
+
+### Windows
+
+Windows 10 or 11, 64-bit. termx uses Microsoft Edge WebView2, which is
+part of Windows 11 and of current Windows 10; the installer gets it if it
+is missing.
+
+- **`-setup.exe`** (recommended) installs termx for your user only, without
+  administrator rights.
+- **`.msi`** installs it for every user of the machine, and asks for
+  administrator rights. Use it to deploy termx with your own tools.
+
+Windows SmartScreen says "Windows protected your PC" because the installer
+is not signed yet: click **More info**, then **Run anyway**. Your browser
+may also ask whether to keep the file: choose **Keep**.
+
+### Linux
+
+64-bit, with glibc 2.35 or newer (Ubuntu 22.04, Debian 12, Fedora 36 and
+later).
+
+- **AppImage**: runs on most distributions and updates itself.
+
+  ```sh
+  chmod +x termx_*_amd64.AppImage
+  ./termx_*_amd64.AppImage
+  ```
+
+  If it does not start and mentions FUSE, install FUSE 2 (`sudo apt
+install libfuse2t64` on Ubuntu 24.04, `libfuse2` on older releases), or
+  run it with `--appimage-extract-and-run`.
+
+- **`.deb`** for Debian, Ubuntu and their derivatives:
+
+  ```sh
+  sudo apt install ./termx_*_amd64.deb
+  ```
+
+  It depends on `libwebkit2gtk-4.1-0` and `libgtk-3-0`, which apt installs.
+  termx installed this way tells you when a new version is out, with a link
+  to download it; install it the same way.
+
+Notifications need a notification server (every desktop environment has
+one), and links open with `xdg-open`.
+
+### Updates
+
+termx looks for a new release when it starts and every six hours, and
+**Check for Updates…** (in the termx menu on macOS, at the bottom of the
+sidebar everywhere) looks now. It asks GitHub for the description of the
+latest release and sends nothing about you.
+
+- On macOS, on Windows and with the AppImage, termx downloads the update in
+  the background and checks its signature, then shows **Update available —
+  Restart to update**. It never restarts on its own. If sessions are running,
+  it asks first, and offers **Update on quit**: the update is then installed
+  when you quit termx, and the next start is the new version.
+- Installed from the `.deb`, it shows a link to the new release instead.
+- On macOS, macOS may ask again whether to open termx after an update, since
+  the app is not signed by an identified developer.
+
+Turn the automatic checks off with `updates.check = false` in `config.toml`
+(Settings › Updates).
+
+## First run
+
+termx opens with a shell. To start Claude Code, press
+Shift+Cmd+T (Ctrl+Shift+T on Windows and Linux), pick a folder and choose
+Claude Code. Your sessions come back, not running, the next time termx
+starts.
+
+The first time termx finds Claude Code it asks, in a banner, whether it may
+install its Claude Code plugin, and shows the exact entries it would add to
+your Claude Code settings before you agree. The plugin is what lets termx
+show which session is working, waiting for you or done, and lets Claude
+change termx's settings for you. Nothing is installed if you say no, and
+**Remove**, at the bottom of the sidebar, takes it out again.
+[Claude Code in termx](docs/claude-code.md) says exactly what it changes.
+
+## Features
+
+### Sessions
 
 The sidebar lists every session, grouped by project: a Git repository and
 its worktrees form one group, a plain folder its own. Background commands
@@ -61,7 +186,7 @@ shortcuts (Ctrl+C, Ctrl+R, Ctrl+B...), Escape, Shift+Tab and the function
 keys all reach the terminal. That is why Windows and Linux use Ctrl+Shift,
 and why F2 renames only while the sidebar has the keyboard.
 
-## Claude Code
+### Claude Code
 
 Each row of a Claude Code session can show what Claude is doing: working,
 waiting for your permission or your answer, or done. termx learns it from
@@ -69,7 +194,7 @@ a Claude Code plugin of its own, installed only if you agree; see
 [Claude Code in termx](docs/claude-code.md) for exactly what that changes
 and what the plugin sends.
 
-### Which session needs you
+#### Which session needs you
 
 The first time termx finds Claude Code it asks, with a banner, and shows
 the exact list of entries the plugin adds before you can install it.
@@ -111,7 +236,7 @@ Every change is validated before it is written and applied at once. See
 [Configuring termx with Claude](docs/configure-with-claude.md), and the
 [socket protocol](docs/protocol.md) the command and the server speak.
 
-## Files and changes
+### Files and changes
 
 File paths a terminal prints are links once termx has checked that the
 file exists: relative paths (`src/app.ts`, `./run.sh`, `../x.md`), `~/`
@@ -140,7 +265,7 @@ Shift+Cmd+G (Ctrl+Shift+G), lists the changed files of the session's Git
 repository: what Claude changed. Pick one to see its diff; the diff
 button of the preview shows the same for the file shown.
 
-## Using the terminal
+### Using the terminal
 
 | Action                         | macOS           | Windows and Linux            |
 | ------------------------------ | --------------- | ---------------------------- |
@@ -164,8 +289,8 @@ button of the preview shows the same for the file shown.
   Claude Code's `/copy` and by tmux). They can never read it.
 - The scrollback keeps 10,000 lines.
 
-Not there yet: the kitty keyboard protocol, font ligatures, inline images,
-links to files and search.
+Not there yet: the kitty keyboard protocol, font ligatures, inline images
+and search in the terminal.
 
 ## Configuration
 
@@ -198,132 +323,58 @@ size = 15
 split_right = "mod+shift+right"
 ```
 
-## Planned features
+## The `termx` command
 
-- Installers for Windows, Linux and macOS
-
-## Architecture
-
-termx is a [Tauri 2](https://v2.tauri.app) application.
-
-| Path                     | What it is                                                     |
-| ------------------------ | -------------------------------------------------------------- |
-| `crates/termx-core`      | Rust library with the core logic. No UI or Tauri dependencies. |
-| `apps/desktop/src-tauri` | Tauri shell that exposes the core to the webview.              |
-| `apps/desktop/src`       | Frontend, written in React and TypeScript and built with Vite. |
-| `e2e`                    | End-to-end tests, which drive the real application.            |
-| `plugin`                 | The Claude Code plugin termx installs, as a template.          |
-| `crates/termx-protocol`  | The wire protocol of the local socket of termx.                |
-| `crates/termx-cli`       | `termx-cli`: the hook sender, the `termx` command, MCP server. |
-
-## Prerequisites
-
-All platforms need:
-
-- [Rust](https://rustup.rs) (the stable toolchain is selected automatically by
-  `rust-toolchain.toml`)
-- [Node.js](https://nodejs.org) 22 or newer
-- [pnpm](https://pnpm.io) 11
-
-Each platform also needs the Tauri system dependencies. The
-[Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/) is the
-authoritative reference; the short version is below.
-
-### Linux
-
-On Debian and Ubuntu:
+Inside a terminal of termx, and in Claude's Bash tool once the plugin is
+installed, the `termx` command reads and changes the settings, the theme
+and the key bindings, lists and opens sessions, opens a file in the preview
+and sends a notification:
 
 ```sh
-sudo apt update
-sudo apt install libwebkit2gtk-4.1-dev \
-  build-essential \
-  curl \
-  wget \
-  file \
-  libxdo-dev \
-  libssl-dev \
-  libayatana-appindicator3-dev \
-  librsvg2-dev
+termx config set font.size 16
+termx theme preview termx-light
+termx session new --kind claude --cwd ~/work/app
+termx open src/app.ts:12
 ```
 
-For other distributions, see the Tauri prerequisites guide.
+Ask a Claude Code session in termx to "make the font bigger" and it uses
+the same commands. Settings that choose the programs termx runs, what it
+logs and whether it updates can only be changed by you.
+[Configuring termx with Claude](docs/configure-with-claude.md) lists every
+command.
 
-### macOS
+## Privacy
 
-Install the Xcode Command Line Tools:
+termx runs entirely on your machine. There is no account, no telemetry and
+no analytics. It connects to the network for one thing: the update check
+above, a request to GitHub for the latest release, which you can turn off.
+What your sessions do on the network is theirs.
 
-```sh
-xcode-select --install
-```
-
-### Windows
-
-- [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
-  with the "Desktop development with C++" workload
-- [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/),
-  which is already included in Windows 10 (version 1803 and later) and
-  Windows 11
-
-## Build, run and test
-
-Install the JavaScript dependencies once:
-
-```sh
-pnpm install
-```
-
-Run the app in development mode, with hot reload for the frontend:
-
-```sh
-pnpm dev
-```
-
-Build the frontend, then the desktop binary and the hook sender of its
-Claude Code plugin (`termx-cli`, which termx looks for next to itself;
-`pnpm dev` builds it too):
-
-```sh
-pnpm build
-cargo build -p termx-desktop -p termx-cli
-```
-
-The Tauri crate embeds the frontend, so `apps/desktop/dist` must exist before
-any `cargo` command that compiles `termx-desktop`. Run `pnpm build` first.
-
-Build a bundled application for the current platform:
-
-```sh
-pnpm tauri build
-```
-
-Run the checks:
-
-```sh
-cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
-pnpm lint
-pnpm typecheck
-pnpm test
-```
-
-Run the end-to-end tests, which open the real application (see
-[CONTRIBUTING.md](CONTRIBUTING.md#end-to-end-tests)):
-
-```sh
-pnpm e2e:build
-pnpm e2e
-```
+termx keeps on your machine its settings, the list of your sessions and its
+window (never what was printed or typed in a terminal), and a log of errors.
 
 ## Logs and bug reports
 
-termx records errors and crashes in a log file on your machine. Nothing is
-uploaded: there is no telemetry. To report a problem, click **Export
-diagnostics** in the termx window and attach the zip file it saves to a
-[bug report](https://github.com/Jibaru/termx/issues/new?template=bug_report.yml).
+termx records errors and crashes in a log file on your machine; nothing is
+uploaded.
 
-[Logging and diagnostics](docs/logging.md) explains where the logs are, what
-they contain and what they never contain.
+| Platform | Logs                                                         |
+| -------- | ------------------------------------------------------------ |
+| macOS    | `~/Library/Logs/termx`                                       |
+| Linux    | `$XDG_STATE_HOME/termx/logs`, or `~/.local/state/termx/logs` |
+| Windows  | `%LOCALAPPDATA%\termx\logs`                                  |
+
+To report a problem:
+
+1. Click **Export diagnostics** at the bottom of the sidebar. termx saves a
+   zip of its logs and of facts about your system (versions, never the
+   contents of your terminals) and shows where.
+2. Open the zip and skim it: it is plain text, and bug reports are public.
+3. Open a [bug report](https://github.com/Jibaru/termx/issues/new?template=bug_report.yml)
+   and attach the zip.
+
+[Logging and diagnostics](docs/logging.md) explains what the logs contain
+and what they never contain.
 
 ## What termx remembers
 
@@ -332,10 +383,18 @@ your machine, and nothing that was printed or typed in a terminal.
 [What termx remembers](docs/state.md) says where the file is, what is in it
 and what happens when two termx run at once.
 
+## Build from source
+
+See [CONTRIBUTING.md](CONTRIBUTING.md#development-setup) for the
+prerequisites, how to build, run and test termx, and how the repository is
+organised.
+
 ## Contributing
 
 See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## License
 
-[MIT](LICENSE)
+termx is released under the [MIT License](LICENSE). The licences of the
+software it includes are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
+which also ships with every installer.

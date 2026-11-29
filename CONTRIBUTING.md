@@ -5,8 +5,7 @@ expect things to move quickly.
 
 ## Development setup
 
-1. Install the prerequisites for your platform listed in the
-   [README](README.md#prerequisites).
+1. Install the [prerequisites](#prerequisites) for your platform.
 2. Clone the repository and install the JavaScript dependencies:
 
    ```sh
@@ -18,6 +17,123 @@ expect things to move quickly.
    ```sh
    pnpm dev
    ```
+
+### Prerequisites
+
+All platforms need:
+
+- [Rust](https://rustup.rs) (the stable toolchain is selected automatically by
+  `rust-toolchain.toml`)
+- [Node.js](https://nodejs.org) 22 or newer
+- [pnpm](https://pnpm.io) 11
+
+Each platform also needs the Tauri system dependencies. The
+[Tauri prerequisites guide](https://v2.tauri.app/start/prerequisites/) is the
+authoritative reference; the short version is below.
+
+#### Linux
+
+On Debian and Ubuntu:
+
+```sh
+sudo apt update
+sudo apt install libwebkit2gtk-4.1-dev \
+  build-essential \
+  curl \
+  wget \
+  file \
+  libxdo-dev \
+  libssl-dev \
+  libayatana-appindicator3-dev \
+  librsvg2-dev
+```
+
+For other distributions, see the Tauri prerequisites guide.
+
+#### macOS
+
+Install the Xcode Command Line Tools:
+
+```sh
+xcode-select --install
+```
+
+#### Windows
+
+- [Microsoft C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+  with the "Desktop development with C++" workload
+- [Microsoft Edge WebView2](https://developer.microsoft.com/microsoft-edge/webview2/),
+  which is already included in Windows 10 (version 1803 and later) and
+  Windows 11
+
+### Build, run and test
+
+Install the JavaScript dependencies once:
+
+```sh
+pnpm install
+```
+
+Run the app in development mode, with hot reload for the frontend:
+
+```sh
+pnpm dev
+```
+
+Build the frontend, then the desktop binary and the hook sender of its
+Claude Code plugin (`termx-cli`, which termx looks for next to itself;
+`pnpm dev` builds it too):
+
+```sh
+pnpm build
+cargo build -p termx-desktop -p termx-cli
+```
+
+The Tauri crate embeds the frontend, so `apps/desktop/dist` must exist before
+any `cargo` command that compiles `termx-desktop`. Run `pnpm build` first.
+
+Build a bundled application for the current platform:
+
+```sh
+pnpm tauri build
+```
+
+The installers of a release are built by the release workflow, with more
+configuration (`src-tauri/tauri.release.conf.json`) and checks: see
+[docs/releasing.md](docs/releasing.md).
+
+Run the checks:
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+pnpm lint
+pnpm typecheck
+pnpm test
+```
+
+Run the end-to-end tests, which open the real application (see
+[End-to-end tests](#end-to-end-tests)):
+
+```sh
+pnpm e2e:build
+pnpm e2e
+```
+
+### Architecture
+
+termx is a [Tauri 2](https://v2.tauri.app) application.
+
+| Path                     | What it is                                                     |
+| ------------------------ | -------------------------------------------------------------- |
+| `crates/termx-core`      | Rust library with the core logic. No UI or Tauri dependencies. |
+| `apps/desktop/src-tauri` | Tauri shell that exposes the core to the webview.              |
+| `apps/desktop/src`       | Frontend, written in React and TypeScript and built with Vite. |
+| `e2e`                    | End-to-end tests, which drive the real application.            |
+| `plugin`                 | The Claude Code plugin termx installs, as a template.          |
+| `crates/termx-protocol`  | The wire protocol of the local socket of termx.                |
+| `crates/termx-cli`       | `termx-cli`: the hook sender, the `termx` command, MCP server. |
 
 ### Testing notifications on macOS
 
@@ -81,6 +197,7 @@ apps/
       terminal/            The xterm.js terminal: controller, key map, look, session store
       workspace/           The workspace as the window sees it: its store, what the
                            user can do (workbench), grouping, layout, wording
+      updates/             What the window shows about updates, and the user's choices
       lib/ipc.ts           Typed wrappers around the Tauri commands, and their types
       lib/ipc.contract.json  Examples of what the two sides exchange (generated)
     src-tauri/             Tauri shell (Rust), depends on termx-core
@@ -92,8 +209,11 @@ apps/
       src/workspace.rs     Workspace of the app: state directory, change events, window
       src/preview.rs       Previews of the app: the image protocol, the change event
       src/contract.rs      Test that keeps lib/ipc.contract.json true to the Rust types
+      src/updates.rs       Updates of termx: checking, downloading, installing on restart
       capabilities/        Tauri permissions granted to the windows
+      icons/               Application icons, generated from icons/source/icon.svg
       tauri.conf.json      Tauri configuration
+      tauri.release.conf.json  What the release build adds: termx-cli, notices, updater
 e2e/                       End-to-end tests, which drive the real application
   specs/                   The tests, one file per area
   src/                     The harness: starting the application, typing, reading the terminal
@@ -661,18 +781,24 @@ The workflow then:
    `apps/desktop/package.json`. Tauri reads the application version from
    `Cargo.toml`.
 3. Pushes that as a `chore: release <version>` commit to `main`.
-4. Tags the commit `v<version>` and publishes a GitHub Release with the new
-   changelog section as its notes.
+4. Builds the installers from that commit on macOS, Windows and Linux,
+   checks them, and signs the updater artefacts.
+5. Tags the commit `v<version>` and publishes a GitHub Release with the new
+   changelog section as its notes, the installers, `latest.json` (what the
+   updater reads) and `SHA256SUMS.txt`.
 
-Installers are not built or attached to the release yet.
+[docs/releasing.md](docs/releasing.md) is the maintainers' guide: the
+secrets the release needs, the installers dry-run, what the checks of the
+installers assert, and how to recover a failed release.
 
 Things to know:
 
 - **Nothing to release.** The workflow stops with an error when `.changeset/`
   has no change files, also when a version is given.
 - **Recovering from a failed run.** If the workflow fails after the release
-  commit was pushed (step 3) but before the tag and the GitHub Release exist,
-  start the workflow again or re-run the failed job. A new run notices that
+  commit was pushed (step 3) but before the tag and the GitHub Release exist
+  (a failed installer build, for example), start the workflow again or
+  re-run the failed jobs. A new run notices that
   the version in `Cargo.toml` has a changelog section but no tag, skips
   steps 1 to 3, and tags the original release commit, even if other pull
   requests were merged in the meantime. Their change files stay for the next
@@ -680,7 +806,9 @@ Things to know:
 - **The release commit is not checked by CI.** It is pushed with the
   workflow's `GITHUB_TOKEN`, and GitHub does not start workflows for such
   pushes. The commit only changes versions and the changelog, and the workflow
-  verifies `Cargo.lock` with `cargo metadata --locked` before pushing.
+  verifies `Cargo.lock` with `cargo metadata --locked` before pushing. The
+  installers are built from it, so a release whose commit does not build
+  fails before anything is tagged.
 - **Branch protection.** The workflow pushes directly to `main`. If `main` is
   later protected against direct pushes, the push will be rejected: the
   workflow then has to push through an identity that is allowed to bypass the

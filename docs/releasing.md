@@ -1,0 +1,187 @@
+# Releasing termx
+
+For maintainers. A release is cut by the
+[Release workflow](../.github/workflows/release.yml), started by hand. The
+day-to-day rules (change files, versions) are in
+[CONTRIBUTING.md](../CONTRIBUTING.md#changelog-and-commits).
+
+## What a release produces
+
+One GitHub Release, `v<version>`, with the changelog section as its notes
+and these assets:
+
+| Asset                                     | For                                          |
+| ----------------------------------------- | -------------------------------------------- |
+| `termx_<v>_aarch64.dmg`                   | macOS, Apple silicon                         |
+| `termx_<v>_x64.dmg`                       | macOS, Intel                                 |
+| `termx_<v>_aarch64.app.tar.gz` (+ `.sig`) | The updater, macOS Apple silicon             |
+| `termx_<v>_x64.app.tar.gz` (+ `.sig`)     | The updater, macOS Intel                     |
+| `termx_<v>_x64-setup.exe` (+ `.sig`)      | Windows, per user (NSIS); also its updater   |
+| `termx_<v>_x64_en-US.msi` (+ `.sig`)      | Windows, per machine (WiX); also its updater |
+| `termx_<v>_amd64.AppImage` (+ `.sig`)     | Linux, any distribution; also its updater    |
+| `termx_<v>_amd64.deb`                     | Debian, Ubuntu                               |
+| `latest.json`                             | What the updater of every termx reads        |
+| `SHA256SUMS.txt`                          | Checksums of all of the above                |
+
+Two `.dmg` rather than one universal app: each is half the size, they build
+in parallel, and the updater has an entry per architecture anyway.
+
+None is signed with a paid certificate. The macOS app is signed ad hoc
+(`signingIdentity: "-"`), which Apple silicon requires to run it at all;
+Gatekeeper still warns, and the README tells users how to open it. Windows
+SmartScreen warns about the installers. Homebrew and winget come after the
+first stable release.
+
+## Secrets
+
+The updater only installs an update signed by the key whose public half is
+in `plugins.updater.pubkey` of
+[`tauri.conf.json`](../apps/desktop/src-tauri/tauri.conf.json). Until it is
+set there, the release workflow refuses to run, and builds do not look for
+updates.
+
+Once, on a trusted machine:
+
+```sh
+pnpm tauri signer generate -w ~/.tauri/termx-updater.key
+```
+
+It asks for a password (use a long one) and writes the private key
+(`termx-updater.key`) and the public key (`termx-updater.key.pub`). Then:
+
+1. In the repository settings › Secrets and variables › Actions, add two
+   repository secrets:
+   - `TAURI_SIGNING_PRIVATE_KEY`: the content of `termx-updater.key`.
+   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: its password.
+2. Replace `REPLACE_WITH_THE_UPDATER_PUBLIC_KEY` in `tauri.conf.json` with
+   the content of `termx-updater.key.pub` (one line of base64), in a pull
+   request.
+3. Keep the private key and the password somewhere safe besides the
+   secrets (a password manager). **If they are lost, no installed termx can
+   ever be updated again**: users would have to download a new version by
+   hand. If they leak, anyone can sign an update that every termx accepts
+   from the release URL: rotate the key (a release signed with the old key
+   that ships the new public key, then only the new key).
+
+The workflow uses no other secret: the release is created with the
+workflow's own `GITHUB_TOKEN`.
+
+## Cutting a release
+
+1. Check that `main` is green, and preview the changelog:
+
+   ```sh
+   pnpm release:dry-run
+   ```
+
+2. Start the workflow on `main`:
+
+   ```sh
+   gh workflow run release.yml -f version=0.1.0
+   ```
+
+   or from the Actions tab (Release › Run workflow). Leave the version empty
+   to take it from the change files.
+
+The workflow:
+
+1. **prepare**: checks that the updater key is set up, compiles the change
+   files into `CHANGELOG.md`, bumps the version everywhere and pushes
+   `chore: release <version>` to `main`.
+2. **installers**: four jobs build that exact commit (macOS on Apple silicon
+   and Intel, Windows, Linux on Ubuntu 22.04, the oldest glibc we support)
+   and check the result (below). About 15 to 25 minutes.
+3. **updater-manifest**: verifies every signature with `minisign` against
+   the public key in `tauri.conf.json`, writes `latest.json` and
+   `SHA256SUMS.txt`.
+4. **release**: tags the commit `v<version>` and creates the GitHub Release:
+   Knope creates it as a draft, uploads every asset, then publishes it, so
+   it never shows without its installers. Installed copies of termx see it
+   within six hours.
+
+Then download one installer per platform from the release and open it.
+
+## The installers dry-run
+
+To check the installers without releasing anything, on any branch:
+
+```sh
+gh workflow run release.yml --ref <branch> -f installers-dry-run=true
+```
+
+Only the installers and the manifest jobs run, on the commit of the branch,
+with its current version. Nothing is pushed, tagged or released; the
+installers, `latest.json` and what the checks printed are workflow
+artefacts for 7 days (`gh run download <run id>`). Without the
+`TAURI_SIGNING_PRIVATE_KEY` secret, each job signs with a key made for the
+run, and the app is built with that key's public half: good for inspecting
+the files, useless as an update.
+
+## What the checks assert
+
+`.github/scripts/release-check-bundles.sh` runs in every installers job,
+after the build and before anything is uploaded, and fails the release if
+any of these does not hold:
+
+- **termx-cli is in every installer, next to the application.** The
+  installer of the Claude Code plugin copies it from there
+  (`current_exe()`'s folder): `termx.app/Contents/MacOS/` on macOS, the
+  installation folder on Windows (MSI and NSIS), `/usr/bin` in the `.deb`
+  and in the AppImage. The copy goes to termx's state directory, so it
+  survives the AppImage's temporary mount. So are `LICENSE` and
+  `THIRD_PARTY_NOTICES.md`.
+- **The metadata is that of the release.** The identifier
+  (`io.github.jibaru.termx`) and version of the `Info.plist`, the version
+  of the `.deb` and of the `.msi`; each Mac binary has the right
+  architecture; the ad hoc signature of the app verifies.
+- **No test automation.** No binary, as built or as extracted from an
+  installer, contains `wdio`, `TAURI_WEBDRIVER_PORT` or the marker the
+  `e2e` feature injects. The build also refuses the feature in a release
+  build (see "End-to-end tests" in CONTRIBUTING.md); this checks the result.
+- **A release build.** `tauri build` without `--debug`, the
+  `[profile.release]` of `Cargo.toml` (no debug assertions), and the
+  binaries do not contain the line that builds with debug assertions log.
+- **No paths of the build machine.** Sources are remapped with
+  `--remap-path-prefix` (`.github/scripts/release-rustflags.sh`; Cargo's
+  `trim-paths` is not stable), and on Windows the linker writes only the
+  file name of the PDB. The binaries must not contain the workspace, the
+  home directory, or the Cargo and rustup homes, in any spelling; they would
+  otherwise end up in the backtraces of users' logs.
+- **Signed updates.** Every updater artefact has a signature whose trusted
+  comment carries the version: the updater refuses any other
+  (`requireSignedVersion`), so an old signed release cannot be passed off as
+  a new one.
+
+## Recovering a failed release
+
+- **Failed before the push** (prepare): nothing changed. Fix and start
+  again.
+- **Failed after the push, before the tag** (an installer did not build, a
+  check failed, the release job failed): `main` has the release commit, and
+  no tag or release exists. Re-run the failed jobs, or fix the cause on
+  `main` and start the workflow again: it notices the untagged version
+  (`.github/scripts/release-preflight.sh`), skips the preparation and
+  builds and releases the **original release commit**. A fix that must be
+  in the release itself needs a new version instead: let the next release
+  carry it, or tag nothing and release `0.1.1`.
+- **A draft release was left behind** (the release job failed while
+  uploading): delete the draft and its tag, if any, then re-run the release
+  job.
+- **A bad release was published**: never delete or re-tag a published
+  version, since installed copies may have downloaded it. Publish a fixed
+  version; `latest.json` of the newest release is what every termx reads.
+
+## Per-platform notes on updates
+
+- **macOS**: the updater replaces `termx.app` in place and restarts it. An
+  app still in quarantine runs from a translocated read-only copy and only
+  links to the release; so do apps outside `.app` bundles. Since the app is
+  not notarised, macOS may ask again whether to open it after an update.
+- **Windows**: the updater runs the new installer in passive mode (a
+  progress bar, no questions), which restarts termx. The `.msi` asks for
+  administrator rights.
+- **Linux**: the AppImage is replaced in place. A `.deb` belongs to the
+  package manager, so termx only links to the new release.
+
+The details are in
+[`src-tauri/src/updates.rs`](../apps/desktop/src-tauri/src/updates.rs).
