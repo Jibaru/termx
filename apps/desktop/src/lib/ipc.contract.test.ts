@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { isLocalImageUrl } from "../filePreview/urls";
+import { MAX_BATCH } from "../links/pathResolver";
 import contract from "./ipc.contract.json";
 import {
   AGENT_STATUSES,
@@ -703,6 +705,57 @@ describe("the contract with the Rust side", () => {
     expect(contract.openedExternal.map((opened) => opened.opened)).toEqual(EXTERNAL_OPENERS);
     expectKeys(contract.previewChanged, PREVIEW_CHANGED_KEYS);
     expectKeys(contract.previewUnwatched, PREVIEW_CHANGED_KEYS);
+  });
+
+  it("carries, for links and the preview, exactly what the window acts on", () => {
+    const booleans = (value: Json, keys: string[]) => {
+      for (const key of keys) expect(typeof value[key], key).toBe("boolean");
+    };
+    const resolutions = (contract.previewResolutions as Json[])
+      .map((resolution) => resolution.resolved as Json | null)
+      .filter((resolved): resolved is Json => resolved !== null);
+    for (const resolved of resolutions) {
+      booleans(resolved, ["outside"]);
+      expect(typeof resolved.token).toBe("string");
+    }
+    // Both sides of `outside` are described: the warning has something to show.
+    expect(new Set(resolutions.map((resolved) => resolved.outside))).toEqual(
+      new Set([true, false]),
+    );
+
+    for (const preview of contract.previews as Json[]) {
+      booleans(preview, ["lossy", "truncated"]);
+      if (preview.imageUrl !== undefined) {
+        // The only images the window loads.
+        expect(typeof preview.imageUrl).toBe("string");
+        expect(isLocalImageUrl(preview.imageUrl as string)).toBe(true);
+      }
+    }
+    const kinds = (contract.previews as Json[]).flatMap((preview) =>
+      ((preview.entries as Json[] | undefined) ?? []).map((entry) => entry.kind),
+    );
+    expect(new Set(kinds)).toEqual(new Set(DIR_ENTRY_KINDS));
+
+    for (const diff of contract.fileDiffs as Json[]) {
+      booleans(diff, ["available", "truncated", "binary"]);
+      if (diff.reasonKind !== undefined) expect(GIT_UNAVAILABLE).toContain(diff.reasonKind);
+      if (diff.status !== undefined) expect(GIT_CHANGE_STATUSES).toContain(diff.status);
+      // A reason comes with its kind, and only when there is no answer.
+      expect(diff.reason === undefined).toBe(diff.reasonKind === undefined);
+      expect(diff.available).toBe(diff.reason === undefined);
+    }
+    for (const changes of contract.repoChanges as Json[]) {
+      booleans(changes, ["available", "truncated"]);
+      if (changes.reasonKind !== undefined) expect(GIT_UNAVAILABLE).toContain(changes.reasonKind);
+      expect(changes.reason === undefined).toBe(changes.reasonKind === undefined);
+    }
+    expect(GIT_UNAVAILABLE).toContain("unsafeRepository");
+    expect(EXTERNAL_OPENERS).toContain("revealed");
+    for (const kind of ["tokenExpired", "notPermitted", "tooLarge"] as const) {
+      expect(COMMAND_ERROR_KINDS).toContain(kind);
+    }
+    // The resolver never sends more than the Rust side reads.
+    expect(MAX_BATCH).toBeLessThanOrEqual(64);
   });
 
   it("describes a started session and the exit of one", () => {
