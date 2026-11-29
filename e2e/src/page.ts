@@ -117,12 +117,6 @@ export interface MouseModifiers {
   shift?: boolean;
 }
 
-/** A call to a command of the Rust side the page made, as recorded. */
-export interface RecordedInvoke {
-  command: string;
-  args: unknown;
-}
-
 export type PageLibrary = ReturnType<typeof pageLibrary>;
 
 /** The name the library is installed under in the page. */
@@ -493,31 +487,42 @@ export function pageLibrary() {
     },
 
     /**
-     * Starts recording the calls of the page to `commands` of the Rust
-     * side, which still go through. Replaces an earlier recording.
+     * Starts recording the candidate paths the terminals send to the Rust
+     * side to check, which still go through: the resolver of the file
+     * links, reached through the terminal on screen, is wrapped. (The IPC
+     * of Tauri cannot be wrapped: its functions are read-only.) Replaces an
+     * earlier recording.
      */
-    recordInvokes(commands: string[]): void {
-      type Invoke = (command: string, args?: unknown, options?: unknown) => Promise<unknown>;
+    recordResolvedCandidates(): void {
+      type ResolvePaths = (request: {
+        sessionId: string;
+        candidates: string[];
+      }) => Promise<unknown>;
+      const links = (
+        controller() as unknown as {
+          fileLinks: { host: { resolver: { resolvePaths: ResolvePaths } } } | null;
+        }
+      ).fileLinks;
+      if (!links) throw new Error("the terminal has no file links");
+      const resolver = links.host.resolver;
       const page = window as unknown as {
-        __TAURI_INTERNALS__: { invoke: Invoke };
-        __TERMX_E2E_INVOKES__?: { calls: RecordedInvoke[]; original: Invoke };
+        __TERMX_E2E_RESOLVES__?: { candidates: string[]; original: ResolvePaths };
       };
-      const original = page.__TERMX_E2E_INVOKES__?.original ?? page.__TAURI_INTERNALS__.invoke;
-      const recording = { calls: [] as RecordedInvoke[], original };
-      page.__TERMX_E2E_INVOKES__ = recording;
-      page.__TAURI_INTERNALS__.invoke = (command, args, options) => {
-        if (commands.includes(command)) recording.calls.push({ command, args });
-        return original.call(page.__TAURI_INTERNALS__, command, args, options);
+      const original = page.__TERMX_E2E_RESOLVES__?.original ?? resolver.resolvePaths;
+      const recording = { candidates: [] as string[], original };
+      page.__TERMX_E2E_RESOLVES__ = recording;
+      resolver.resolvePaths = (request) => {
+        recording.candidates.push(...request.candidates);
+        return original(request);
       };
     },
 
-    /** The calls recorded since `recordInvokes`. */
-    recordedInvokes(): RecordedInvoke[] {
-      const recording = (
-        window as unknown as { __TERMX_E2E_INVOKES__?: { calls: RecordedInvoke[] } }
-      ).__TERMX_E2E_INVOKES__;
-      if (!recording) throw new Error("no calls are being recorded");
-      return recording.calls;
+    /** The candidates recorded since `recordResolvedCandidates`. */
+    resolvedCandidates(): string[] {
+      const recording = (window as unknown as { __TERMX_E2E_RESOLVES__?: { candidates: string[] } })
+        .__TERMX_E2E_RESOLVES__;
+      if (!recording) throw new Error("no candidates are being recorded");
+      return recording.candidates;
     },
 
     /** Throws an error nothing catches, outside the script that asks for it. */

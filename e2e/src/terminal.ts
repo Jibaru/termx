@@ -5,7 +5,6 @@ import {
   type Drawing,
   type KeyEvent,
   type MouseModifiers,
-  type RecordedInvoke,
   PAGE_LIBRARY_NAME,
   type PageDiagnostics,
   type PageLayout,
@@ -134,13 +133,13 @@ export class Terminal {
     return this.call("pointerOnLink");
   }
 
-  /** Records the calls of the page to `commands` of the Rust side from now on. */
-  recordInvokes(commands: string[]): Promise<void> {
-    return this.call("recordInvokes", commands);
+  /** Records, from now on, the candidate paths the terminals send to the Rust side. */
+  recordResolvedCandidates(): Promise<void> {
+    return this.call("recordResolvedCandidates");
   }
 
-  recordedInvokes(): Promise<RecordedInvoke[]> {
-    return this.call("recordedInvokes");
+  resolvedCandidates(): Promise<string[]> {
+    return this.call("resolvedCandidates");
   }
 
   /** A token no other output of this terminal contains. */

@@ -82,11 +82,13 @@ describe("links and the preview", () => {
     makeRepository(options.home);
   });
 
-  const fixture = useApp("preview", options);
-
+  // Registered before `useApp`: after-hooks run last first, so the home
+  // directory goes once the application that runs in it has stopped.
   afterAll(async () => {
     if (options.home !== undefined) await removeHome(options.home);
   });
+
+  const fixture = useApp("preview", options);
 
   it("opens a path printed in the terminal in the preview, and follows the file", async () => {
     const { app, terminal } = fixture;
@@ -156,7 +158,7 @@ describe("links and the preview", () => {
 
   it("never underlines, nor asks about, a path on another machine", async () => {
     const { app, terminal } = fixture;
-    await terminal.recordInvokes(["preview_resolve_paths"]);
+    await terminal.recordResolvedCandidates();
     const token = terminal.token("n");
     const name = `${token}.txt`;
     writeFileSync(join(app.home, name), "local\n");
@@ -182,10 +184,7 @@ describe("links and the preview", () => {
       { what: "the network path not to be a link" },
     );
 
-    const calls = await terminal.recordedInvokes();
-    const candidates = calls.flatMap(
-      (call) => (call.args as { candidates?: string[] }).candidates ?? [],
-    );
+    const candidates = await terminal.resolvedCandidates();
     expect(candidates).toContain(name);
     expect(candidates.filter((candidate) => /host|^[\\/]{2}/i.test(candidate))).toEqual([]);
   });
