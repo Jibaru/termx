@@ -5110,7 +5110,7 @@ dependencies = [
 
 [[package]]
 name = "termx-cli"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "clap",
  "serde",
@@ -5123,7 +5123,7 @@ dependencies = [
 
 [[package]]
 name = "termx-config"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "schemars 1.2.3",
  "serde",
@@ -5135,7 +5135,7 @@ dependencies = [
 
 [[package]]
 name = "termx-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "filedescriptor",
  "flate2",
@@ -5166,7 +5166,7 @@ dependencies = [
 
 [[package]]
 name = "termx-desktop"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "block2",
  "notify-rust",
@@ -5192,7 +5192,7 @@ dependencies = [
 
 [[package]]
 name = "termx-protocol"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "libc",
  "serde",

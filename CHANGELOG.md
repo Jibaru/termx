@@ -4,3 +4,338 @@ All notable changes to termx are documented in this file. It is generated
 from the change files in `.changeset/` when a release is cut, so do not edit
 it by hand. See [CONTRIBUTING.md](CONTRIBUTING.md#changelog-and-commits).
 
+## 0.1.0 (2026-11-29)
+
+### Features
+
+#### Give termx its own icon
+
+termx has an icon of its own in the Dock, the taskbar and the application
+menu: a dark tile with a prompt, a cursor and a session that needs you.
+
+#### See what each Claude Code session is doing
+
+With the termx plugin for Claude Code, each session shows whether Claude
+is working, waiting for your permission, waiting for your answer, or done,
+and termx can notify you and badge its icon when sessions wait. termx asks
+before installing the plugin, shows exactly what it adds to your Claude
+Code settings (two entries; your own hooks and settings stay as they are),
+and can remove it again. The hooks send termx only the name of each event
+and a few identifiers, never your prompts, commands or files, and do
+nothing outside termx. Sessions also resume the right conversation after
+`/clear` or `/resume`.
+
+#### Configure termx with config.toml, by hand or in the settings
+
+termx now reads `~/.config/termx/config.toml` (`%APPDATA%\termx\config.toml`
+on Windows): the theme, the font, the terminal (scrollback, renderer, Option
+as Meta, cursor, copy on select, OSC 52), the shell, the notifications, the
+sidebar, the key bindings, the log level and the grace period of sessions.
+Everything works without the file. Changes apply as soon as it is saved, with
+no restart.
+
+**Settings…** (Cmd+, on macOS, Ctrl+, elsewhere) edits the same file and
+changes only the keys you change: your comments and your order stay. It has a
+theme picker, and a key binding editor that refuses keys programs in the
+terminal need.
+
+A file with an error is never used: termx keeps the settings it had, and a
+banner says what is wrong and where (line and column). Unknown keys are
+ignored with a suggestion of the key you meant. Themes are TOML files in the
+`themes` folder; termx-dark and termx-light are built in, and
+`theme = "system"` follows the appearance of the system.
+
+The width of the sidebar and the notification settings, which the window kept
+on its own, move into the file.
+
+#### Configure termx by asking Claude
+
+Any Claude Code session running in termx can now change termx for you:
+ask it to make the font bigger, use a light theme, bind a key or turn off
+"done" notifications. **Configure termx with Claude**, at the bottom of the
+sidebar, opens a Claude Code session for it.
+
+- The termx plugin for Claude Code gains a skill that explains how termx is
+  configured, an MCP server whose tools read and change the configuration,
+  preview themes, change key bindings, list sessions and open a shell or Claude Code session, show a file
+  and notify, and a `termx` command for scripts and for Claude's Bash tool
+  (`termx config set font.size 16`, `termx theme list`, `--json`).
+- Every change is validated before anything is written, and Claude is told
+  what changed, so it can tell you and offer to put it back.
+- These only work from inside termx. termx updates an installed plugin by
+  itself; your Claude Code settings are not changed again.
+
+#### Desktop app skeleton
+
+termx now opens a desktop window on Windows, Linux and macOS. The window shows
+a placeholder interface connected to the Rust core. It is not a usable
+terminal yet.
+
+#### Open the files a terminal prints, and see what changed, without leaving termx
+
+File paths printed in a terminal are now links, when the file exists:
+`src/app.ts`, `./run.sh`, `~/notes.md`, absolute and Windows paths, with a
+line and column (`src/app.ts:12:5`, `app.ts(12,5)`, Python's
+`File "x.py", line 3`) and `file://` links.
+
+- Cmd+click (Ctrl+click on Windows and Linux) opens the file in a preview
+  pane on the right of the window, at that line; with Shift it opens in
+  your editor (VS Code when it is installed), at the line. Hovering a link
+  says so.
+- The preview shows code with colours and line numbers, Markdown rendered
+  (without running anything the file holds, and without loading images
+  from the web), images and folders. Cmd+F (Ctrl+F) searches the file
+  while the preview has the focus. It follows the file as it changes, and
+  goes back and forward through what it showed.
+- **Show the diff** in the preview compares the file with Git, and
+  **Changes** lists every changed file of the session's repository, to
+  see what Claude changed: from the header of a pane, the menu of a
+  session, or Shift+Cmd+G (Ctrl+Shift+G).
+- Shift+Cmd+P (Ctrl+Shift+P) shows or hides the preview, and Shift+Cmd+O
+  (Ctrl+Shift+O) previews the last file path the session printed.
+
+#### Find the files your sessions print, and read them safely
+
+termx can now tell which of the paths printed in a session (`src/main.rs:42:7`,
+`./README.md`, `~/notes.md`, `C:\x\y.ts(12,3)`, Python tracebacks, `file://`
+addresses) name a file or folder that exists, looking in the folder of the
+session, its Git working tree and its project. It reads them for a read-only
+preview (Markdown, code with its language, images, folders), shows what changed
+in a file or a repository since the last commit with the `git` you have
+installed, opens a file in Visual Studio Code at the line (or with the
+application of your system), and follows a previewed file as it changes. The
+window can only read the paths your sessions printed, through short-lived
+tokens; see [Links to files and their preview](docs/links-and-preview.md).
+
+#### Error logging and a diagnostics bundle
+
+termx now keeps a log file on your machine and records errors and crashes in
+it, so that a problem can be investigated after it happened. Nothing is sent
+anywhere: you decide whether to share the log.
+
+- **Open log folder** shows the log files in your file manager.
+- **Export diagnostics** saves a zip with the log files and the versions of
+  termx and of your system to your Downloads folder, ready to attach to a bug
+  report.
+
+The log never contains terminal output, typed input, environment variable
+values or file contents, and your home directory is written as `~`. See
+[Logging and diagnostics](https://github.com/Jibaru/termx/blob/main/docs/logging.md) for the details.
+
+#### termx remembers its window and its sessions
+
+termx now keeps a small state file on your machine, so that it starts the
+way you left it.
+
+- The window opens with the size and position it had, unless that would put
+  it on a display that is no longer connected.
+- The session you had on screen is shown again, waiting for you: press
+  Enter to start it in the same folder. Nothing starts on its own, so a
+  background command or Claude Code never runs again behind your back.
+  Programs are not kept running while termx is closed, and nothing that was
+  printed in a terminal is stored.
+- If Claude Code is not installed, a Claude Code session says so in plain
+  words instead of showing a dead terminal. If your shell profile keeps the
+  command from running (for example a `.zshrc` that starts another shell),
+  termx says that instead of leaving you at a bare prompt.
+- Closing a session or quitting termx ends everything the session started,
+  including programs that ignore the hang-up signal and those started in
+  the background.
+
+Choosing a folder, running several sessions side by side and the sidebar
+that lists them come next: this release lays the ground for them.
+
+[What termx remembers](docs/state.md) says where the file is and what is in
+it.
+
+#### Run many sessions in one window, listed in a sidebar and shown in split panes
+
+- A sidebar lists every session, grouped by project (a repository and its
+  worktrees together), with background commands in a section of their own.
+  Each row shows the title (on up to two lines, the whole of it in a
+  tooltip), the kind of session, the Git branch, whether
+  it runs (or why it failed, such as "Claude Code is not installed" or
+  "Folder no longer exists") and when it last printed something. The
+  sidebar can be resized and hidden.
+- Reorder sessions and projects by dragging them or with Alt+Up and
+  Alt+Down; rename a session by double-clicking it or with F2. The name you
+  give always wins over the title its program sets; clearing it gives that
+  title back.
+- Start a session from a quick dialog: Claude Code, a shell or a background
+  command, in a recent folder or one you choose. A shortcut starts another
+  Claude Code session in the project you are in without asking anything.
+- Split the main area side by side or stacked, drag the dividers, move
+  between panes with the keyboard, and drop a session from the sidebar onto
+  a pane.
+- After a restart, your sessions come back without running: resume them one
+  by one, or all at once from the banner.
+- termx says so when your changes are not being saved, for instance on a
+  full disk or in a second termx window.
+- Reloading the window, or the window coming back after a crash, no longer
+  stops anything: running sessions carry on and their terminals are
+  repainted. Restarting a session that runs asks first.
+- On macOS, termx has a menu bar with the main actions and their
+  shortcuts. Cmd+W closes the focused pane, never the window, and closing
+  the window or quitting while sessions run asks first.
+- States, kinds of session and the controls of the window are drawn with
+  icons of their own, whose shapes tell the states apart without colour,
+  in one palette shared with the terminal.
+
+#### See which Claude Code session needs you
+
+With many Claude Code sessions open, termx now tells you which ones are
+waiting for you, once you let it install its Claude Code plugin.
+
+- Each Claude session shows whether its agent is working, waiting for your
+  permission, waiting for your answer, or done, on its row and in the header
+  of its pane. Sessions that wait stand out: a magenta bar, a bold title,
+  and a count on their project when it is collapsed.
+- **Needs you**, at the top of the sidebar, lists the sessions that wait,
+  the one waiting longest first. Shift+Cmd+A on macOS, Ctrl+Shift+A on
+  Windows and Linux, goes to it; pressed again, to the next one.
+- A notification tells you when a session starts to wait while you are
+  looking elsewhere; a burst is one notification, and clicking it shows the
+  session. The app icon shows how many sessions wait (on macOS and some
+  Linux desktops). Notifications can be
+  turned off, and turned on for finished sessions, at the bottom of the
+  sidebar.
+- The first time termx finds Claude Code it asks before installing anything,
+  and shows the exact list of what the plugin adds before it can be
+  installed. Hooks you already have are kept, and the plugin can be updated
+  or removed from the bottom of the sidebar.
+
+#### A real terminal
+
+termx now opens your login shell in a real terminal, in your home directory,
+instead of a placeholder.
+
+- Colours (16, 256 and 24-bit), emoji and wide characters, clickable links
+  (Cmd+click on macOS, Ctrl+click elsewhere) and 10,000 lines of scrollback.
+- Copy and paste with Cmd+C and Cmd+V on macOS, and with Ctrl+Shift+C and
+  Ctrl+Shift+V on Windows and Linux. Programs can copy to your clipboard, but
+  never read it.
+- Shift+Enter inserts a new line in Claude Code without running
+  `/terminal-setup`. On macOS the left Option key works as Meta, while the
+  right one still types characters such as á, ñ or @.
+- A program that prints faster than the screen can draw is slowed down
+  instead of using more and more memory.
+- When the shell exits, the terminal shows its exit code, and Enter starts a
+  new one.
+- Quitting termx ends the shells it started.
+
+The dark theme and the font are fixed for now; settings come later.
+
+#### Update termx from within termx
+
+termx looks for a new release when it starts and every six hours, and
+**Check for Updates…** (in the termx menu on macOS, at the bottom of the
+sidebar everywhere) looks now. On macOS, on Windows and with the AppImage,
+termx downloads the update, verifies its signature and shows _Update
+available — Restart to update_; it never restarts on its own, and with
+sessions running it asks first and offers **Update on quit**. Installed
+from the `.deb`, termx links to the release to download instead.
+`updates.check = false` in `config.toml` turns the automatic checks off.
+
+### Fixes
+
+#### Group the changes of the Claude Code setup dialog by file
+
+When installing the Claude Code integration changes one file in several ways,
+such as `~/.claude/settings.json`, the dialog now shows that file once, with
+each change below it.
+
+#### More robust and more careful logging
+
+The log now holds up better when things go badly wrong, and is more careful
+about what ends up in it.
+
+- A repeating error no longer pushes the error that started it out of the log:
+  repeats are counted instead of written, and the first warnings and errors of
+  each launch are kept in a file of their own.
+- A slow or stalled disk can no longer freeze termx while it logs an error.
+- A crash is recorded even when the log file itself cannot be written.
+- Tokens, passwords and keys that turn up in an error message are replaced by
+  `<redacted>`, and your user name is recognised in more spellings. Ordinary
+  text that only resembles a home directory, such as `src/home/Home.tsx`, is
+  no longer changed.
+- Log files of a termx window that is still running are never cleaned up by
+  another one, and files that are links or belong to someone else are never
+  exported.
+
+[Logging and diagnostics](https://github.com/Jibaru/termx/blob/main/docs/logging.md)
+describes exactly what is guaranteed and what is best effort. As before,
+nothing is sent anywhere, and you should skim a diagnostics bundle before
+attaching it to a public issue.
+
+#### Ask macOS before sending notifications, and say when they are off
+
+termx now asks macOS whether it may show notifications when you install
+the Claude Code integration, or before its first notification, and checks
+again before each one, so turning them back on works at once. When
+notifications are turned off for termx, the bottom of the sidebar says so
+and opens System Settings. **Send test notification** there checks that
+they arrive.
+
+#### A second termx window opens at once, and an update never interrupts a save
+
+- Opening a second instance of termx while another one runs no longer
+  takes up to three seconds. termx now waits only for an instance that is
+  quitting, so that starting it again right after quitting still brings
+  your sessions back.
+- An update you chose to install on quit is no longer installed while
+  termx may still be saving your workspace, on a disk too slow to finish
+  in time. It is skipped this time, a warning is written to the log, and
+  termx offers it again the next time it runs.
+- Restarting into an update on macOS and Linux no longer risks ending
+  termx in the middle of the restart.
+- If something goes wrong while termx quits, it still exits instead of
+  staying in the background without a window.
+- The log now says how long quitting took in all, including installing
+  an update.
+
+#### Restart now never installs an update while your workspace is still saving
+
+- On Windows, "Restart now" no longer runs the installer of an update when
+  saving your workspace did not finish in time. The update is skipped this
+  time, a warning is written to the log, and termx offers it again the next
+  time it runs, as it already did when quitting.
+- termx started while another instance quits no longer risks reading half
+  of the file that says the other one is quitting, which could make it
+  start without your sessions.
+- If something goes wrong while termx quits (hiding the windows, or one of
+  the steps of quitting), it still finishes quitting, and the log says what
+  failed instead of saying that quitting ran out of time.
+
+#### Quitting no longer freezes the window
+
+Quitting termx with sessions running froze the window after you confirmed:
+termx ended the sessions, saved the workspace and wrote out its log while
+the window stayed on screen, and stopped responding until all of it was done.
+That could take several seconds, and longer when a program ignored the
+signal to end.
+
+Now the window goes away as soon as you confirm. The rest happens in the
+background, and termx exits within five seconds whatever happens:
+
+- Programs that ignore the signal to end are killed after three seconds at
+  most, even if `sessions.kill_grace_ms` is longer.
+- A request from the `termx` command or a Claude Code hook that is still
+  being handled no longer keeps termx from exiting, and Claude Code still
+  hears that its sessions ended.
+- Starting termx again right after quitting brings your sessions back
+  instead of opening an empty window that saves nothing. On macOS, clicking
+  its icon in the Dock while it is still quitting starts it again once it
+  has quit.
+- An update you chose to install on quit is installed once everything is
+  saved, and is never cut short.
+
+The same applies to quitting without being asked, such as when the Mac logs
+out, restarts or shuts down. As before, no shell is left running and the
+sessions come back, not running, the next time termx starts.
+
+#### Ctrl+C interrupts programs on Windows however termx was started
+
+When termx was started by a program that ignores Ctrl+C (some launchers,
+`start /b`, a process started in a new process group), its terminals
+inherited that, and Ctrl+C interrupted nothing in them. termx now gives its
+terminals the default handling of Ctrl+C back.
