@@ -70,6 +70,8 @@ pub struct FakeConfigApi {
 struct State {
     /// More keys refused to tools, as a later version may add.
     denied: Vec<String>,
+    /// The caller of every change asked (apply, preview, checked_text).
+    callers: Vec<Caller>,
     file: BTreeMap<String, Json>,
     exists: bool,
     preview: Option<Vec<PatchOp>>,
@@ -90,6 +92,13 @@ impl FakeConfigApi {
     /// later would be.
     pub fn deny_to_tools(&self, key: &str) {
         lock(&self.state).denied.push(key.to_owned());
+    }
+
+    /// The caller of every change asked, in order: apply, preview and
+    /// checked_text.
+    #[must_use]
+    pub fn callers(&self) -> Vec<Caller> {
+        lock(&self.state).callers.clone()
     }
 
     /// How many times the file was written.
@@ -278,6 +287,7 @@ impl FakeConfigApi {
         ops: &[PatchOp],
         caller: Caller,
     ) -> Result<BTreeMap<String, Json>, PatchError> {
+        lock(&self.state).callers.push(caller);
         if caller == Caller::Tool {
             let denied = lock(&self.state).denied.clone();
             let keys: Vec<String> = ops

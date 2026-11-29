@@ -398,3 +398,31 @@ fn an_older_termx_is_said_to_be_older() {
     assert_eq!(sent["v"], 2);
     assert_eq!(sent["caller"], "s-1");
 }
+
+#[test]
+fn every_change_the_command_makes_is_asked_as_a_tool() {
+    let termx = termx();
+
+    for args in [
+        &["config", "set", "font.size", "16"][..],
+        &["config", "set", "font.size", "17", "--dry-run"],
+        &["config", "unset", "font.size"],
+        &["config", "set", "editor.command", "[\"vim\"]"],
+        &["theme", "set", "termx-light"],
+        &["theme", "preview", "solarized-light"],
+        &["theme", "keep"],
+        &["keys", "set", "new_session", "cmd+t"],
+        &["keys", "reset", "new_session"],
+    ] {
+        let _ = termx.run(args);
+    }
+
+    let callers = termx.config.callers();
+    assert!(callers.len() >= 8, "{callers:?}");
+    assert!(
+        callers
+            .iter()
+            .all(|caller| *caller == termx_core::control::api::Caller::Tool),
+        "{callers:?}"
+    );
+}

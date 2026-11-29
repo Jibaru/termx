@@ -51,6 +51,38 @@ pub struct TermxConfig<A> {
     api: A,
 }
 
+/// The only way this module changes, previews or checks a change of the
+/// configuration: through [`ConfigApi::apply`], [`ConfigApi::preview`] and
+/// [`ConfigApi::checked_text`], always as [`Caller::Tool`]. Nothing here
+/// writes the file itself.
+struct AsTool<'a, A>(&'a A);
+
+impl<A: ConfigApi> AsTool<'_, A> {
+    /// The caller of every change made through the socket, the MCP server
+    /// and the `termx` command.
+    const CALLER: Caller = Caller::Tool;
+
+    fn apply(&self, ops: &[PatchOp]) -> Result<api::Snapshot, ConfigError> {
+        self.0
+            .apply(ops, Self::CALLER)
+            .map(|(_, snapshot)| snapshot)
+            .map_err(refused)
+    }
+
+    fn preview(&self, ops: &[PatchOp]) -> Result<(), ConfigError> {
+        self.0
+            .preview(ops, Self::CALLER)
+            .map(|_| ())
+            .map_err(refused)
+    }
+
+    fn checked_text(&self, text: &str, ops: &[PatchOp]) -> Result<String, ConfigError> {
+        self.0
+            .checked_text(text, ops, Self::CALLER)
+            .map_err(refused)
+    }
+}
+
 impl<A: ConfigApi> TermxConfig<A> {
     /// The adapter over `api`.
     #[must_use]
@@ -259,10 +291,7 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
         let ops = ops(patches);
         let before = self.api.snapshot();
         if dry_run {
-            let text = self
-                .api
-                .checked_text(&self.api.file_text(), &ops, Caller::Tool)
-                .map_err(refused)?;
+            let text = AsTool(&self.api).checked_text(&self.api.file_text(), &ops)?;
             let (after, diagnostics) = self.api.load_text(&text);
             let after = after.ok_or_else(|| invalid(&diagnostics))?;
             return Ok(Applied {
@@ -274,7 +303,7 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
                     .collect(),
             });
         }
-        let (_, after) = self.api.apply(&ops, Caller::Tool).map_err(refused)?;
+        let after = AsTool(&self.api).apply(&ops)?;
         Ok(Applied {
             diff: diff(&before.config, &after.config),
             warnings: after.warnings.iter().map(|d| d.message.clone()).collect(),
@@ -344,10 +373,7 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
 
     fn preview(&self, patches: &[ConfigPatch]) -> Result<(), ConfigError> {
         refuse_user_only(patches)?;
-        self.api
-            .preview(&ops(patches), Caller::Tool)
-            .map(|_| ())
-            .map_err(refused)
+        AsTool(&self.api).preview(&ops(patches))
     }
 
     fn end_preview(&self) {
