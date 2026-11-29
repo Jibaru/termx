@@ -151,7 +151,7 @@ family = "JetBrains Mono"
 size = 15
 
 [keybindings]
-split_right = "cmd+shift+right"
+split_right = "mod+shift+right"
 ```
 
 ## Planned features
