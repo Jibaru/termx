@@ -249,7 +249,8 @@ for file in "${updater[@]}"; do
     fail "$(basename "$file") has no signature"
     continue
   fi
-  comment="$(base64 --decode <"$file.sig" | grep '^trusted comment:' || true)"
+  # Without the line breaks (CRLF on Windows) that are no part of the base64.
+  comment="$(tr -d '\r\n' <"$file.sig" | base64 --decode | tr -d '\r' | grep '^trusted comment:' || true)"
   echo "$(basename "$file").sig: $comment"
   if [[ "$comment" == *$'\t'"version:$version"* || "$comment" == *" version:$version"* ]]; then
     pass "$(basename "$file") is signed for $version"

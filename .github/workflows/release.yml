@@ -281,6 +281,11 @@ jobs:
       # key of the releases, whatever branch it runs on: it makes a key for
       # this run, builds with its public half, and signs with it below. Its
       # artefacts are only good for inspection.
+      #
+      # `updater.pub` holds the key as one line of base64 ending in LF, on
+      # every runner: jq on Windows writes CRLF, and a CR left in the key
+      # would not match the one in tauri.conf.json (or, in a dry-run, would
+      # end up in the key built into the application).
       - name: Choose the key of the updater
         id: key
         env:
@@ -290,10 +295,19 @@ jobs:
           if [[ "$DRY_RUN" == "true" ]]; then
             echo "Dry-run: signing with a key made for this run."
             pnpm tauri signer generate --ci --password "" --write-keys "$RUNNER_TEMP/dry-run.key" > /dev/null
-            cp "$RUNNER_TEMP/dry-run.key.pub" "$RUNNER_TEMP/updater.pub"
-            jq -n --arg key "$(cat "$RUNNER_TEMP/updater.pub")" '{plugins: {updater: {pubkey: $key}}}' > "$config"
+            key="$(tr -d '\r\n' < "$RUNNER_TEMP/dry-run.key.pub")"
           else
-            jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json > "$RUNNER_TEMP/updater.pub"
+            key="$(jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json | tr -d '\r\n')"
+          fi
+          key="${key#$'\xef\xbb\xbf'}"
+          if [[ ! "$key" =~ ^[A-Za-z0-9+/]+={0,2}$ ]]; then
+            echo "::error::the public key of the updater is not one line of base64"
+            exit 1
+          fi
+          printf '%s\n' "$key" > "$RUNNER_TEMP/updater.pub"
+          if [[ "$DRY_RUN" == "true" ]]; then
+            jq -n --arg key "$key" '{plugins: {updater: {pubkey: $key}}}' > "$config"
+          else
             echo '{}' > "$config"
           fi
           echo "config=$config" >> "$GITHUB_OUTPUT"
@@ -435,6 +449,17 @@ jobs:
           ref: ${{ needs.prepare.outputs.sha || github.sha }}
           persist-credentials: false
 
+      # The scripts that check and write the manifest come from the commit
+      # this workflow runs from, which is newer than the one built when the
+      # run finishes an earlier release (see release-preflight.sh): a fix to
+      # them applies without a new version.
+      - name: Check out the scripts of this workflow
+        uses: actions/checkout@v7
+        with:
+          path: workflow
+          sparse-checkout: .github/scripts
+          persist-credentials: false
+
       - name: Install minisign
         run: |
           sudo apt-get update
@@ -459,17 +484,22 @@ jobs:
           DRY_RUN: ${{ inputs.installers-dry-run }}
         run: |
           expected="$(jq -r '.plugins.updater.pubkey' apps/desktop/src-tauri/tauri.conf.json)"
-          for pub in checks/updater-*.pub; do
+          shopt -s nullglob
+          pubs=(checks/updater-*.pub)
+          if ((${#pubs[@]} != 4)); then
+            echo "::error::expected the public keys of 4 targets, found ${#pubs[@]}"
+            exit 1
+          fi
+          for pub in "${pubs[@]}"; do
             target="${pub#checks/updater-}"
             target="${target%.pub}"
-            key="$(tr -d '\n' < "$pub")"
-            if [[ "$DRY_RUN" != "true" && "$key" != "$expected" ]]; then
-              echo "::error::$target was signed with another key than the one in tauri.conf.json"
-              exit 1
-            fi
+            # The key of a real release must be the one in tauri.conf.json;
+            # a dry-run's targets each have their own.
+            args=("by-target/$target" "$pub")
+            if [[ "$DRY_RUN" != "true" ]]; then args+=("$expected"); fi
             # The assets of this target only.
             mkdir -p "by-target/$target"
-            shopt -s nullglob
+            files=()
             case "$target" in
               aarch64-apple-darwin) files=(artifacts/*_aarch64.app.tar.gz*) ;;
               x86_64-apple-darwin) files=(artifacts/*_x64.app.tar.gz*) ;;
@@ -477,13 +507,13 @@ jobs:
               x86_64-unknown-linux-gnu) files=(artifacts/*.AppImage*) ;;
             esac
             for file in "${files[@]}"; do ln -s "$PWD/$file" "by-target/$target/"; done
-            .github/scripts/verify-updater-signatures.sh "by-target/$target" "$key"
+            workflow/.github/scripts/verify-updater-signatures.sh "${args[@]}"
           done
 
       - name: Write latest.json and the checksums
         run: |
           version="$(node -p 'require("./apps/desktop/package.json").version')"
-          node .github/scripts/updater-manifest.mjs artifacts "$version"
+          node workflow/.github/scripts/updater-manifest.mjs artifacts "$version"
           (cd artifacts && sha256sum -- * > SHA256SUMS.txt && cat SHA256SUMS.txt)
           ls -l artifacts
 

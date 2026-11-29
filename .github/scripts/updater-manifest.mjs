@@ -38,20 +38,45 @@ const platforms = {
   "linux-x86_64-appimage": `termx_${version}_amd64.AppImage`,
 };
 
+// The signature as the updater reads it: one line of base64 that decodes to
+// a minisign signature. A file written on Windows may end in CRLF or start
+// with a byte order mark, neither of which belongs in the manifest.
+function readSignature(file) {
+  const text = readFileSync(join(dir, file), "utf8")
+    .replace(/^﻿/, "")
+    .replace(/[\r\n]/g, "");
+  const decoded = Buffer.from(text, "base64").toString("utf8");
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(text) || !decoded.startsWith("untrusted comment:")) {
+    return null;
+  }
+  return text;
+}
+
 const missing = [];
+const invalid = [];
 const entries = {};
 for (const [platform, asset] of Object.entries(platforms)) {
   if (!files.has(asset) || !files.has(`${asset}.sig`)) {
     missing.push(`${platform}: ${asset}${files.has(asset) ? ".sig" : ""}`);
     continue;
   }
+  const signature = readSignature(`${asset}.sig`);
+  if (signature === null) {
+    invalid.push(`${asset}.sig`);
+    continue;
+  }
   entries[platform] = {
-    signature: readFileSync(join(dir, `${asset}.sig`), "utf8").trim(),
+    signature,
     url: `https://github.com/${repository}/releases/download/v${version}/${asset}`,
   };
 }
 if (missing.length > 0) {
   console.error(`::error::missing from the release: ${missing.join(", ")}`);
+}
+if (invalid.length > 0) {
+  console.error(`::error::not a signature of the updater: ${[...new Set(invalid)].join(", ")}`);
+}
+if (missing.length > 0 || invalid.length > 0) {
   process.exit(1);
 }
 

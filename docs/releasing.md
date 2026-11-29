@@ -118,7 +118,13 @@ The workflow:
    the result (below). About 25 to 35 minutes.
 3. **updater-manifest**: verifies every signature with `minisign` against
    the public key in `tauri.conf.json`, writes `latest.json` and
-   `SHA256SUMS.txt`.
+   `SHA256SUMS.txt`. Keys and signatures written on Windows may end in CRLF
+   or start with a byte order mark, which are dropped before anything is
+   compared; anything else that is not base64 fails. Its scripts
+   (`verify-updater-signatures.sh`, `updater-manifest.mjs`) come from the
+   commit the workflow runs from, so a fix to them also applies when a run
+   finishes an earlier, untagged release. CI tests them
+   (`.github/scripts/test-release-signatures.sh`).
 4. **release**: tags the commit `v<version>` and creates the GitHub Release:
    Knope creates it as a draft, uploads every asset, then publishes it, so
    it never shows without its installers. Installed copies of termx see it
