@@ -30,3 +30,7 @@ Thumbs.db
 
 # Logs
 *.log
+
+# The hook sender, copied next to the application by the release build
+# (`bundle.externalBin` of tauri.release.conf.json).
+apps/desktop/src-tauri/binaries/
