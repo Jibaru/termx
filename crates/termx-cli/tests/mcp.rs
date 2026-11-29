@@ -144,6 +144,23 @@ fn the_handshake_lists_the_tools_with_their_schemas() {
     ] {
         assert!(names.contains(&name), "{name} in {names:?}");
     }
+    let open_session = tools
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|t| t["name"] == "open_session")
+        .unwrap();
+    assert!(
+        open_session["inputSchema"]["properties"]
+            .get("command")
+            .is_none()
+    );
+    assert_eq!(
+        open_session["inputSchema"]["properties"]["kind"]["enum"],
+        json!(["claude", "shell"])
+    );
+    assert_eq!(open_session["annotations"]["openWorldHint"], true);
+    assert_eq!(open_session["annotations"]["idempotentHint"], false);
     let set_config = tools
         .as_array()
         .unwrap()

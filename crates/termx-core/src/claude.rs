@@ -482,7 +482,7 @@ impl Integration {
                 description: format!(
                     "Write the termx plugin for Claude Code: hooks for {} events ({}), which run {} hook; outside termx it exits at once and does nothing. \
                      It also has a skill, {}, that tells Claude how to change the settings of termx safely, \
-                     and an MCP server, \"{}\", whose tools let Claude read and change the termx configuration, themes and key bindings, list and open sessions, show a file in the preview pane and send a notification, only from inside termx; \
+                     and an MCP server, \"{}\", whose tools let Claude read and change the termx configuration, themes and key bindings, list sessions, open a shell or Claude Code session in a folder (never a command of their choosing), show a file in the preview pane and send a notification, only from inside termx (settings that run programs, and starting a program, stay yours); \
                      Claude Code starts it in every session with the plugin, with no separate approval, and its permission mode decides whether you are asked before each tool runs (auto mode reviews the call, Manual mode asks you). termx adds no permission rules. \
                      The plugin's bin folder puts a `termx` command on the PATH of Claude's Bash tool.",
                     plugin::hooked_events().len(),

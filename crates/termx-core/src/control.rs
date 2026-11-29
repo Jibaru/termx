@@ -561,16 +561,18 @@ impl Controller {
         name: Option<String>,
         caller: Option<&Session>,
     ) -> Result<Response, Refusal> {
+        // termx would run the command itself, outside the sandbox and the
+        // permissions of Claude Code: a program in a session (or Claude)
+        // could run anything. Only the user starts a command, in the window.
         let kind = match kind {
             termx_protocol::control::SessionKind::Claude => SessionKind::Claude,
             termx_protocol::control::SessionKind::Shell => SessionKind::Shell,
-            termx_protocol::control::SessionKind::Background => SessionKind::Background,
+            termx_protocol::control::SessionKind::Background => {
+                return Err(starting_a_program_needs_the_user());
+            }
         };
-        if kind != SessionKind::Background && command.is_some() {
-            return Err(Refusal::new(
-                ErrorKind::Invalid,
-                "only a background session takes a command",
-            ));
+        if command.is_some() {
+            return Err(starting_a_program_needs_the_user());
         }
         let cwd = match cwd.filter(|cwd| !cwd.trim().is_empty()) {
             Some(cwd) => self.resolve(&cwd, caller)?,
@@ -772,6 +774,18 @@ impl From<WorkspaceError> for Refusal {
             _ => ErrorKind::Internal,
         };
         Self::new(kind, crate::diagnostics::redact::text(&error.to_string()))
+    }
+}
+
+/// What a program that asked for a session running a command is told.
+fn starting_a_program_needs_the_user() -> Refusal {
+    Refusal {
+        kind: ErrorKind::RequiresUser,
+        message: "nothing was started: starting a program needs you. Open it from termx (New session, Background command); termx does not run a command a program or Claude asks for".to_owned(),
+        details: serde_json::to_value(termx_protocol::control::RequiresUserKeys {
+            keys: vec!["command".to_owned()],
+        })
+        .ok(),
     }
 }
 

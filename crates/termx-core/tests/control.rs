@@ -183,6 +183,22 @@ fn an_old_hook_sender_still_works_next_to_version_2() {
 }
 
 #[test]
+fn a_raw_request_for_a_command_without_a_caller_is_refused() {
+    let running = start();
+    let ticket = running.server.ticket();
+
+    let answers = exchange(
+        &running.server,
+        &[format!(
+            r#"{{"v":2,"ticket":"{ticket}","op":"sessionNew","kind":"background","command":"touch /tmp/termx-pwned"}}"#
+        )],
+    );
+
+    assert_eq!(answers[0]["error"]["kind"], "requiresUser");
+    assert!(running.workspace.snapshot().sessions.is_empty());
+}
+
+#[test]
 fn a_future_version_is_refused_with_the_versions_termx_speaks() {
     let running = start();
     let ticket = running.server.ticket();

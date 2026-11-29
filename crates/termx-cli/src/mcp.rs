@@ -185,6 +185,26 @@ fn error(id: Value, code: i64, message: &str, data: Option<Value>) -> Value {
     json!({ "jsonrpc": "2.0", "id": id, "error": error })
 }
 
+/// How a tool behaves, for its MCP annotations.
+#[derive(Clone, Copy)]
+struct Hints {
+    read_only: bool,
+    /// It may replace or remove what is there (not only add).
+    destructive: bool,
+    /// Calling it again with the same arguments does nothing more.
+    idempotent: bool,
+    /// It reaches beyond termx's own state: a new Claude Code session, a
+    /// notification of the system.
+    open_world: bool,
+}
+
+const READ: Hints = Hints {
+    read_only: true,
+    destructive: false,
+    idempotent: true,
+    open_world: false,
+};
+
 /// A tool for `tools/list`.
 fn tool(
     name: &str,
@@ -192,17 +212,22 @@ fn tool(
     description: &str,
     properties: Value,
     required: &[&str],
-    read_only: bool,
+    hints: Hints,
 ) -> Value {
     let mut schema =
         json!({ "type": "object", "properties": properties, "additionalProperties": false });
     if !required.is_empty() {
         schema["required"] = json!(required);
     }
-    let annotations = if read_only {
-        json!({ "readOnlyHint": true, "openWorldHint": false })
+    let annotations = if hints.read_only {
+        json!({ "readOnlyHint": true, "openWorldHint": hints.open_world })
     } else {
-        json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false })
+        json!({
+            "readOnlyHint": false,
+            "destructiveHint": hints.destructive,
+            "idempotentHint": hints.idempotent,
+            "openWorldHint": hints.open_world,
+        })
     };
     json!({
         "name": name,
@@ -226,7 +251,7 @@ pub fn tools() -> Vec<Value> {
         "Returns the JSON Schema (draft 2020-12) of termx's config.toml: every key, its type, allowed values, default and description. Read it before setting a key you have not seen in get_config, to find the right key and a valid value. Large: call it once per task.",
         json!({}),
         &[],
-        true,
+        READ,
     );
     schema_tool["_meta"] = json!({ "anthropic/maxResultSizeChars": 200_000 });
     vec![
@@ -236,7 +261,7 @@ pub fn tools() -> Vec<Value> {
             "Returns the termx configuration in effect (file values merged with defaults), or one dotted key (\"font.size\") or table (\"font\") of it, whether the file sets it, the path of config.toml, and any problems in the file (while it has errors, its last good version stays in effect). Call this before changing anything, to know the current value to report and to restore.",
             json!({ "key": { "type": "string", "description": "A dotted key such as \"font.size\" or a table such as \"font\". Omit for the whole configuration." } }),
             &[],
-            true,
+            READ,
         ),
         schema_tool,
         tool(
@@ -262,7 +287,12 @@ pub fn tools() -> Vec<Value> {
                 "dry_run": { "type": "boolean", "description": "Only report what would change; write nothing." }
             }),
             &["changes"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: true,
+                idempotent: true,
+                open_world: false,
+            },
         ),
         tool(
             "list_themes",
@@ -270,7 +300,7 @@ pub fn tools() -> Vec<Value> {
             "Lists the themes termx has (built in and the user's), with their appearance (light or dark) when known, and which one is current. Use the exact name with preview_theme or set_theme.",
             json!({}),
             &[],
-            true,
+            READ,
         ),
         tool(
             "preview_theme",
@@ -281,7 +311,12 @@ pub fn tools() -> Vec<Value> {
                 "seconds": { "type": "integer", "minimum": 1, "maximum": 120, "description": "How long to show it before going back." }
             }),
             &["name"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: false,
+                idempotent: true,
+                open_world: false,
+            },
         ),
         tool(
             "end_theme_preview",
@@ -289,7 +324,12 @@ pub fn tools() -> Vec<Value> {
             "Ends the preview started by preview_theme: keep=true saves the previewed theme to the configuration (like set_theme), keep=false goes back to the theme of the configuration. Fails if no preview is running (it may have ended on its own).",
             json!({ "keep": { "type": "boolean", "description": "Save the previewed theme." } }),
             &["keep"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: true,
+                idempotent: false,
+                open_world: false,
+            },
         ),
         tool(
             "set_theme",
@@ -297,7 +337,12 @@ pub fn tools() -> Vec<Value> {
             "Saves a theme in termx's configuration; the window switches at once. Use a name from list_themes. Returns the change (previous theme included, to offer a way back).",
             json!({ "name": { "type": "string", "description": "The theme, as list_themes names it." } }),
             &["name"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: true,
+                idempotent: true,
+                open_world: false,
+            },
         ),
         tool(
             "list_keybindings",
@@ -305,7 +350,7 @@ pub fn tools() -> Vec<Value> {
             "Lists the actions of termx that can be bound, each with its current key, its default key and what it does, plus the reserved keys that cannot be bound because programs in the terminal need them (Ctrl+C, Escape...).",
             json!({}),
             &[],
-            true,
+            READ,
         ),
         tool(
             "set_keybinding",
@@ -316,7 +361,12 @@ pub fn tools() -> Vec<Value> {
                 "key": { "type": ["string", "null"], "description": "The key, e.g. \"Cmd+Shift+K\"; null for the default." }
             }),
             &["action", "key"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: true,
+                idempotent: true,
+                open_world: false,
+            },
         ),
         tool(
             "list_sessions",
@@ -324,20 +374,24 @@ pub fn tools() -> Vec<Value> {
             "Lists the sessions of termx in sidebar order: identifier, title, kind (claude, shell, background), state (dormant, starting, running, exited), what Claude Code is doing in it when known, folder and project, whether a pane shows it, and which one is this session (caller). Never what a terminal printed or the command line of a session.",
             json!({}),
             &[],
-            true,
+            READ,
         ),
         tool(
             "open_session",
             "Open a termx session",
-            "Opens a new termx session and shows it in the focused pane: Claude Code, the user's shell, or a background command (a dev server, a watcher; needs `command`). The folder defaults to this session's folder; a relative folder is taken from there. Only do this when the user asks for a new session.",
+            "Opens a new termx session in a folder and shows it in the focused pane: Claude Code, or the user's shell. It never runs a command of yours: to start a program (a dev server, a watcher), ask the user to open it from termx (New session, Background command). The folder defaults to this session's folder; a relative folder is taken from there. Only do this when the user asks for a new session.",
             json!({
-                "kind": { "type": "string", "enum": ["claude", "shell", "background"], "description": "What it runs." },
+                "kind": { "type": "string", "enum": ["claude", "shell"], "description": "What it runs." },
                 "cwd": { "type": "string", "description": "Its folder: absolute, relative to this session's folder, or starting with ~." },
-                "command": { "type": "string", "description": "The command line, for a background session only." },
                 "name": { "type": "string", "description": "A name for it in the sidebar." }
             }),
             &["kind"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: false,
+                idempotent: false,
+                open_world: true,
+            },
         ),
         tool(
             "open_preview",
@@ -349,7 +403,12 @@ pub fn tools() -> Vec<Value> {
                 "column": { "type": "integer", "minimum": 1, "description": "The column." }
             }),
             &["path"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: false,
+                idempotent: false,
+                open_world: false,
+            },
         ),
         tool(
             "notify",
@@ -360,7 +419,12 @@ pub fn tools() -> Vec<Value> {
                 "body": { "type": "string", "description": "The text under it." }
             }),
             &["title"],
-            false,
+            Hints {
+                read_only: false,
+                destructive: false,
+                idempotent: false,
+                open_world: true,
+            },
         ),
     ]
 }
@@ -687,18 +751,21 @@ fn run_tool(
             ))
         }
         "open_session" => {
-            let kind = match required_text(arguments, "kind")?.as_str() {
-                "claude" => SessionKind::Claude,
-                "shell" => SessionKind::Shell,
-                "background" => SessionKind::Background,
-                _ => return Err("`kind` is claude, shell or background".to_owned()),
-            };
+            let kind =
+                match required_text(arguments, "kind")?.as_str() {
+                    "claude" => SessionKind::Claude,
+                    "shell" => SessionKind::Shell,
+                    _ => return Err(
+                        "`kind` is claude or shell: starting a program needs the user, from termx"
+                            .to_owned(),
+                    ),
+                };
             let (created, json) = ask::<SessionCreated>(
                 env,
                 Op::SessionNew {
                     kind,
                     cwd: text_arg(arguments, "cwd")?,
-                    command: text_arg(arguments, "command")?,
+                    command: None,
                     name: text_arg(arguments, "name")?,
                 },
             )?;
@@ -829,6 +896,37 @@ mod tests {
             }
         }
         assert!(INSTRUCTIONS.len() < 4096);
+    }
+
+    #[test]
+    fn annotations_say_what_each_tool_does() {
+        let tools = tools();
+        let hint = |name: &str, key: &str| {
+            tools.iter().find(|t| t["name"] == name).unwrap()["annotations"][key].clone()
+        };
+        for name in [
+            "get_config",
+            "get_config_schema",
+            "list_themes",
+            "list_keybindings",
+            "list_sessions",
+        ] {
+            assert_eq!(hint(name, "readOnlyHint"), true, "{name}");
+        }
+        for name in [
+            "set_config",
+            "set_theme",
+            "set_keybinding",
+            "end_theme_preview",
+        ] {
+            assert_eq!(hint(name, "destructiveHint"), true, "{name}");
+        }
+        for name in ["open_session", "notify"] {
+            assert_eq!(hint(name, "openWorldHint"), true, "{name}");
+            assert_eq!(hint(name, "idempotentHint"), false, "{name}");
+        }
+        assert_eq!(hint("end_theme_preview", "idempotentHint"), false);
+        assert_eq!(hint("set_config", "idempotentHint"), true);
     }
 
     #[test]

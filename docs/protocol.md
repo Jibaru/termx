@@ -115,6 +115,10 @@ else "background command").
   a command) with `requiresUser`, a message meant for the user and
   `details: {"keys": [...]}`, before anything is written. A batch that holds
   one is refused whole. Texts and lists have size caps (`invalid`).
+- **`sessionNew`** opens a `claude` or `shell` session. `kind: "background"`
+  or a `command` is refused with `requiresUser` (`details: {"keys": ["command"]}`):
+  termx would run it itself, outside the sandbox and permissions of Claude
+  Code; only the user starts a command, in the window.
 - **`open`** needs a `caller`: the path (with `:line` and `:column`) is
   resolved by the preview backend exactly as a link that session printed
   (`preview_resolve_paths`): in the folders of the session, its working
