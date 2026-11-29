@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+<!--
+  termx app icon source (hand-written; 1024 canvas, 824px tile centred per the macOS icon grid).
+  Colours come from apps/desktop/src/theme/palette.ts: text #f5f5f5, accent #00afff,
+  attention #ff5fff (xterm 207), bg #0a0a0a, border #2a2a2a.
+  Regenerate every platform icon (from the repo root):
+    pnpm tauri icon src-tauri/icons/source/icon.svg   (root script; runs in apps/desktop)
+    rsvg-convert -w 1024 -h 1024 apps/desktop/src-tauri/icons/source/icon.svg -o apps/desktop/src-tauri/app-icon.png
+  then delete the mobile/Store outputs it also writes (icons/android, icons/ios, icons/Square*Logo.png, icons/StoreLogo.png).
+-->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1c1c1c"/>
+      <stop offset="1" stop-color="#0a0a0a"/>
+    </linearGradient>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="185" fill="url(#tile)"/>
+  <rect x="101.5" y="101.5" width="821" height="821" rx="183.5" fill="none" stroke="#2a2a2a" stroke-width="3"/>
+  <!-- session sidebar -->
+  <rect x="190" y="230" width="120" height="120" rx="36" fill="#ff5fff"/>
+  <rect x="190" y="452" width="120" height="120" rx="36" fill="#4d4d4d"/>
+  <rect x="190" y="674" width="120" height="120" rx="36" fill="#4d4d4d"/>
+  <!-- prompt -->
+  <path d="M420 360 L590 512 L420 664" fill="none" stroke="#f5f5f5" stroke-width="96" stroke-linecap="round" stroke-linejoin="round"/>
+  <rect x="640" y="620" width="190" height="88" rx="20" fill="#00afff"/>
+</svg>
