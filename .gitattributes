@@ -4,3 +4,6 @@
 *.png binary
 *.ico binary
 *.icns binary
+
+# Written by `pnpm notices`: collapsed in pull request diffs.
+THIRD_PARTY_NOTICES.md linguist-generated=true

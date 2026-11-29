@@ -11,3 +11,5 @@ apps/desktop/src/lib/ipc.contract.json
 # Written by a Rust test: see crates/termx-config/src/tests.rs.
 docs/config.schema.json
 docs/theme.schema.json
+# Written by `pnpm notices`: see scripts/notices.mjs.
+THIRD_PARTY_NOTICES.md

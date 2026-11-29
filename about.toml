@@ -1,0 +1,54 @@
+# Configuration of cargo-about (https://embarkstudios.github.io/cargo-about/),
+# which collects the licences of the Rust crates for THIRD_PARTY_NOTICES.md.
+# `pnpm notices` runs it; see "Dependencies and licences" in CONTRIBUTING.md.
+# The licence policy itself is deny.toml: keep `accepted` in step with its
+# `allow` list.
+
+# The platforms termx ships on, as in deny.toml.
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+]
+# Only what is compiled into the shipped binaries: no build scripts, proc
+# macros or test dependencies.
+ignore-build-dependencies = true
+ignore-dev-dependencies = true
+# The crates of this workspace are termx itself (MIT, see LICENSE).
+private = { ignore = true }
+
+# Licences that may be used, in order of preference: for a crate under a
+# choice of licences (such as "MIT OR Apache-2.0"), the first one listed here
+# is the one whose text is included.
+accepted = [
+  "MIT",
+  "Apache-2.0",
+  "Apache-2.0 WITH LLVM-exception",
+  "BSD-3-Clause",
+  "BSD-2-Clause",
+  "ISC",
+  "Zlib",
+  "0BSD",
+  "BSL-1.0",
+  "CC0-1.0",
+  "Unicode-3.0",
+  "MPL-2.0",
+]
+
+# ring is "Apache-2.0 AND ISC", but cargo-about finds the ISC text in dozens
+# of its source files. Point it at the two licence files instead. The
+# checksums tie this to the files of the current version: when ring is
+# updated and they change, check the new files and update the checksums.
+[ring.clarify]
+license = "Apache-2.0 AND ISC"
+
+[[ring.clarify.files]]
+path = "LICENSE-BoringSSL"
+license = "Apache-2.0"
+checksum = "005fc765ddc5115da796cca915baa9557abae13ff35e0a47c47affc56f6c414d"
+
+[[ring.clarify.files]]
+path = "LICENSE-other-bits"
+license = "ISC"
+checksum = "f025ccfb7dfb6bdfedc75ca0f67acc69e6fb4998143d834f7c2f38a29989680f"

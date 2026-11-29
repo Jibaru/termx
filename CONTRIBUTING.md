@@ -48,6 +48,10 @@ first answer, change it in System Settings › Notifications › termx.
 ```text
 Cargo.toml                 Cargo workspace root: shared package metadata and lints
 knope.toml                 Changelog and release configuration
+deny.toml, about.toml      Licence policy of the dependencies, and how the notices
+                           are collected (see Dependencies and licences)
+THIRD_PARTY_NOTICES.md     Licences of the dependencies we ship (generated)
+scripts/                   `pnpm notices` and `pnpm licenses:check`
 .changeset/                Change files waiting for the next release
 crates/
   termx-core/              Core library. Must not depend on Tauri or any UI code
@@ -149,7 +153,74 @@ pnpm test
 formats the Rust code.
 
 Continuous integration also runs the [end-to-end tests](#end-to-end-tests) on
-the three platforms.
+the three platforms, and the [licence checks](#dependencies-and-licences).
+
+## Dependencies and licences
+
+termx is MIT, and every dependency that ends up in what we ship must allow
+that: the Rust crates compiled into the desktop application and `termx-cli`,
+and the npm packages bundled into the frontend (the `dependencies` of
+`apps/desktop`). Development tools are not checked.
+
+The allowed licences are permissive ones: MIT, Apache-2.0 (also with the
+LLVM exception), BSD-2-Clause, BSD-3-Clause, ISC, Zlib, 0BSD, BSL-1.0,
+CC0-1.0 and Unicode-3.0 for crates, and MIT, Apache-2.0, BSD-2-Clause,
+BSD-3-Clause, ISC, Zlib, 0BSD, CC0-1.0, Unlicense and BlueOak-1.0.0 for npm
+packages. Crates may also be MPL-2.0: its copyleft only covers the files of
+the crate itself, which we use unmodified. A dependency under a choice of
+licences passes when one of them is allowed. Nothing copyleft beyond that
+(GPL, LGPL, AGPL, EUPL, SSPL and so on), and nothing without a licence.
+
+The [Licenses workflow](.github/workflows/licenses.yml) checks this on every
+pull request, on Linux:
+
+- `cargo deny check` reads [deny.toml](deny.toml): the licences of the
+  crates, for the four targets we release for, plus security advisories,
+  crates that are unmaintained or unsound, and crates that do not come from
+  crates.io.
+- `pnpm licenses:check` ([scripts/npm-licenses.mjs](scripts/npm-licenses.mjs))
+  checks the npm packages.
+- `pnpm notices --check` fails if
+  [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) is not up to date.
+
+THIRD_PARTY_NOTICES.md lists every third-party crate and npm package we ship,
+with its licence and its licence and copyright texts, and is shipped with
+the application. It is generated: after adding, removing or updating a
+dependency (any change to `Cargo.lock` or `pnpm-lock.yaml` can change it),
+write it again and commit it with the change:
+
+```sh
+cargo install cargo-about --locked --version 0.9.3   # once
+pnpm install
+pnpm notices
+```
+
+[scripts/notices.mjs](scripts/notices.mjs) runs cargo-about (configured in
+[about.toml](about.toml)) offline, so the texts come from the crates
+themselves. Use the version of cargo-about that the workflow pins, or the
+file may come out differently. To run cargo-deny locally, install it the
+same way (`cargo install cargo-deny --locked --version 0.22.2`) and run
+`cargo deny check`.
+
+When a check fails:
+
+- **A licence that is not allowed.** Look for another crate or package, or
+  an older version under an allowed licence. If the licence is permissive
+  and simply not listed yet, add it to `allow` in deny.toml and to
+  `accepted` in about.toml (for a crate) or to `ALLOWED` in
+  scripts/npm-licenses.mjs (for an npm package), and explain why in the pull
+  request. A crate whose licence cargo-deny cannot read gets a `clarify`
+  entry in deny.toml, and one in about.toml if cargo-about cannot read it
+  either (see ring there).
+- **An advisory.** Update the crate if a fixed version exists
+  (`cargo update -p <crate>`). If it comes through a dependency we cannot
+  change yet (Tauri's GTK 3 stack on Linux, for example), add its ID to
+  `ignore` in deny.toml with the reason, and remove it once the crate is
+  gone.
+- **A source.** Dependencies come from crates.io only, not from Git or other
+  registries.
+- **THIRD_PARTY_NOTICES.md is not up to date.** Run `pnpm notices` and
+  commit the result.
 
 ## End-to-end tests
 
