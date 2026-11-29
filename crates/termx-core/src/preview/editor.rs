@@ -192,18 +192,19 @@ pub fn is_risky_to_open(path: &Path, is_dir: bool) -> bool {
 /// images (mounted or unpacked), and every shortcut, installer and
 /// settings type.
 ///
-/// A folder may be opened, in the file manager, unless its name has an
-/// extension: a `.app`, `.bundle` or `.pkg` folder is a program or an
-/// installer to the system. A file with the executable bit (Unix) is
-/// never opened, whatever its name.
+/// Only a regular file is ever opened: a folder, which on macOS may be a
+/// package or carry the bundle flag (and so be an application, whatever
+/// its name), is always shown in the file manager. A file with the
+/// executable bit (Unix) is never opened, whatever its name.
 #[must_use]
 pub fn is_safe_to_open(path: &Path, is_dir: bool) -> bool {
     let extension = path
         .extension()
         .and_then(OsStr::to_str)
         .map(str::to_ascii_lowercase);
-    if is_dir {
-        return extension.is_none();
+    let regular = std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_file());
+    if is_dir || !regular {
+        return false;
     }
     let Some(extension) = extension else {
         return false;
@@ -322,9 +323,16 @@ mod tests {
                 "{name}"
             );
         }
+        // A folder is only ever shown: on macOS one without an extension
+        // can still be an application, by its bundle flag.
+        assert_eq!(opening(None, dir.path(), true, None, None), Opening::Reveal);
+        let folder = dir.path().join("Plain folder");
+        std::fs::create_dir(&folder).unwrap();
+        assert_eq!(opening(None, &folder, true, None, None), Opening::Reveal);
+        // Nor is a path that is no regular file opened, whatever its name.
         assert_eq!(
-            opening(None, dir.path(), true, None, None),
-            Opening::Default
+            opening(None, &dir.path().join("missing.txt"), false, None, None),
+            Opening::Reveal
         );
         for name in [
             "setup.exe",
