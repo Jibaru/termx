@@ -739,6 +739,100 @@ fn shutting_down_to_quit_ends_stubborn_sessions_and_their_jobs_within_the_deadli
     });
 }
 
+/// Where a [`StuckSink`] stands.
+#[cfg(unix)]
+#[derive(Default)]
+struct Stuck {
+    /// Deliveries block from now on.
+    armed: bool,
+    /// Deliveries go through again.
+    released: bool,
+    calls: usize,
+}
+
+/// A sink that blocks in `output` once armed, until released: a frontend
+/// that does not take what it is given, which holds the driver up.
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct StuckSink(Arc<(Mutex<Stuck>, Condvar)>);
+
+#[cfg(unix)]
+impl StuckSink {
+    fn state(&self) -> MutexGuard<'_, Stuck> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Stuck)) {
+        change(&mut self.state());
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self, done: impl Fn(&Stuck) -> bool) {
+        let mut state = self.state();
+        while !done(&state) {
+            state = self
+                .0
+                .1
+                .wait_timeout(state, TIMEOUT)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl SessionSink for StuckSink {
+    fn output(&mut self, _: SessionId, _: Vec<u8>) {
+        let mut state = self.state();
+        state.calls += 1;
+        self.0.1.notify_all();
+        while state.armed && !state.released {
+            state = self.0.1.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn exited(&mut self, _: SessionId, _: ExitStatus) {}
+}
+
+#[cfg(unix)]
+#[test]
+fn a_driver_stuck_on_a_sink_does_not_delay_the_hang_up() {
+    guarded(|| {
+        let dir = scratch_dir("stuck-driver");
+        let marker = dir.join("hung-up");
+        let manager = Arc::new(SessionManager::new().unwrap());
+        let sink = StuckSink::default();
+        let script = format!(
+            "trap 'touch \"{}\"; exit 0' HUP; while :; do echo x; sleep 0.02; done",
+            marker.display()
+        );
+        manager
+            .create(
+                &SessionOptions::new(PtyCommand::new("/bin/sh").args(["-c", &script])),
+                sink.clone(),
+            )
+            .unwrap();
+        sink.wait(|state| state.calls > 0);
+        // From now on the driver blocks in the next delivery.
+        sink.set(|state| state.armed = true);
+        let calls = sink.state().calls;
+        sink.wait(|state| state.calls > calls);
+
+        let shutting_down = {
+            let manager = Arc::clone(&manager);
+            thread::spawn(move || manager.shutdown_within(Duration::from_secs(3)))
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let hung_up = marker.exists();
+        sink.set(|state| state.released = true);
+        assert!(hung_up, "the hang-up waited for the driver");
+        shutting_down.join().unwrap();
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn a_shorter_limit_brings_the_forced_kill_of_a_close_in_progress_forward() {

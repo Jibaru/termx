@@ -371,6 +371,18 @@ impl SessionManager {
     fn shutdown_inner(&self, limit: Option<Duration>) {
         let started = Instant::now();
         let _ = self.events.send(Event::Shutdown);
+        // Signalled first, so that a driver stuck on a sink cannot delay
+        // the hang-up, nor the forced kill at the end of the grace period:
+        // it comes from the thread of each process. The driver stops before
+        // any exit this causes reaches it: `Shutdown` is ahead in its queue.
+        for id in self.ptys.ids() {
+            if let Some(pty) = self.ptys.get(id) {
+                let _ = match limit {
+                    Some(limit) => pty.kill_within(limit),
+                    None => pty.kill(),
+                };
+            }
+        }
         let driver = lock(&self.driver).take();
         // Shut down already (dropped after `shutdown`) when there is none.
         let first = driver.is_some();
