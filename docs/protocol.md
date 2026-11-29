@@ -144,9 +144,12 @@ else "background command").
   (`preview_resolve_paths`): in the folders of the session, its working
   tree, its project and `~`; network places, devices and paths that do not
   exist answer `notFound`. The backend issues a token bound to that session,
-  and the window gets it in the `preview-open-requested` event; a path
-  outside those folders, or a secret (`~/.ssh`...), comes with
-  `outside: true`, and the window shows it only once the user confirms. The
+  and the window gets it in the `preview-open-requested` event
+  (`{sessionId, token, path, displayPath, kind, line?, column?, outside}`)
+  and shows the file in the preview pane at its line. A path outside those
+  folders, or a secret (`~/.ssh`...), comes with `outside: true` and is not
+  shown: as in the terminal, such a file opens only on a click of the user.
+  The
   answer is `{displayPath, outside, line?}`: never anything of the file.
 - **`notify`**: a title of 1 to 120 characters on one line and a body of at
   most 500, measured once cleaned: control characters, invisible and
