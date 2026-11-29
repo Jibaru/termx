@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::edit::{self, Applied, PatchError, PatchOp};
+use super::edit::{self, Applied, Caller, PatchError, PatchOp};
+use super::files::read_bounded;
 use super::keys::Platform;
 use super::load::{Effective, load, load_text};
 use super::paths::ConfigPaths;
@@ -34,6 +35,13 @@ pub const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// How long the files must stay the same before a change is read.
 pub const DEBOUNCE: Duration = Duration::from_millis(150);
+
+/// How long `config.toml` must stay empty, or missing, after it had
+/// options before that is read. Editors and tools that save by truncating
+/// the file and writing it again, or by deleting it and creating it again,
+/// can leave it empty for a while; reading it then would apply the
+/// defaults for a moment.
+pub const EMPTY_GRACE: Duration = Duration::from_secs(2);
 
 /// The configuration, and what is wrong with its files.
 #[derive(Debug, Clone, Serialize)]
@@ -66,8 +74,11 @@ struct State {
     fingerprint: u64,
     files: Vec<PathBuf>,
     stopped: bool,
-    /// The changes shown over the file and not written, if any.
-    preview: Option<Vec<PatchOp>>,
+    /// The changes shown over the file and not written, if any, and who
+    /// asked for them.
+    preview: Option<(Vec<PatchOp>, Caller)>,
+    /// Whether `config.toml` had something in it at the latest read.
+    had_content: bool,
 }
 
 struct Shared {
@@ -99,17 +110,25 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// What the files hold now, as one number.
-fn fingerprint(files: &[PathBuf]) -> u64 {
+/// What the files hold now, as one number, and whether the first of them
+/// (`config.toml`) is missing or empty. Read as termx reads them: a file
+/// that is not a regular file, or too large, is its error.
+fn fingerprint(files: &[PathBuf]) -> (u64, bool) {
     let mut hasher = DefaultHasher::new();
-    for file in files {
+    let mut blank = false;
+    for (index, file) in files.iter().enumerate() {
         file.hash(&mut hasher);
-        match std::fs::read(file) {
-            Ok(bytes) => bytes.hash(&mut hasher),
-            Err(error) => error.kind().hash(&mut hasher),
+        match read_bounded(file) {
+            Ok(text) => {
+                if index == 0 {
+                    blank = text.as_deref().is_none_or(|text| text.trim().is_empty());
+                }
+                text.hash(&mut hasher);
+            }
+            Err(error) => error.to_string().hash(&mut hasher),
         }
     }
-    hasher.finish()
+    (hasher.finish(), blank)
 }
 
 /// The dotted keys `text` sets.
@@ -152,13 +171,25 @@ impl Debouncer {
     /// Takes in what the files hold at `now`, `read` being what the last
     /// read saw. Returns whether to read them now.
     pub fn observe(&mut self, current: u64, read: u64, now: Instant) -> bool {
+        self.observe_waiting(current, read, now, self.debounce)
+    }
+
+    /// [`observe`](Self::observe), waiting `wait` instead of the debounce:
+    /// [`EMPTY_GRACE`] for a file that was emptied.
+    pub fn observe_waiting(
+        &mut self,
+        current: u64,
+        read: u64,
+        now: Instant,
+        wait: Duration,
+    ) -> bool {
         if current == read {
             self.seen = None;
             return false;
         }
         match self.seen {
             Some((seen, since)) if seen == current => {
-                if now.duration_since(since) >= self.debounce {
+                if now.duration_since(since) >= wait {
                     self.seen = None;
                     true
                 } else {
@@ -167,7 +198,7 @@ impl Debouncer {
             }
             _ => {
                 self.seen = Some((current, now));
-                self.debounce.is_zero()
+                wait.is_zero()
             }
         }
     }
@@ -198,6 +229,7 @@ impl ConfigService {
                     files: Vec::new(),
                     stopped: false,
                     preview: None,
+                    had_content: false,
                 }),
                 wake: Condvar::new(),
                 listeners: Mutex::new(Vec::new()),
@@ -236,8 +268,8 @@ impl ConfigService {
     /// changed. Returns the snapshot.
     pub fn reload(&self) -> Snapshot {
         let preview = lock(&self.shared.state).preview.clone();
-        let read = std::fs::read_to_string(self.shared.paths.file()).ok();
-        let shown = preview.as_ref().and_then(|ops| {
+        let read = read_bounded(&self.shared.paths.file()).ok().flatten();
+        let shown = preview.as_ref().and_then(|(ops, caller)| {
             // A preview the file no longer takes (it was edited meanwhile)
             // ends: the file wins.
             edit::checked_text(
@@ -245,6 +277,7 @@ impl ConfigService {
                 read.as_deref().unwrap_or(""),
                 ops,
                 self.shared.platform,
+                *caller,
             )
             .ok()
         });
@@ -257,6 +290,7 @@ impl ConfigService {
             None => load(&self.shared.paths, self.shared.platform),
         };
         let read_exists = read.is_some();
+        let had_content = read.as_deref().is_some_and(|text| !text.trim().is_empty());
         let text = read.unwrap_or_default();
         let print = fingerprint(&outcome.files);
         let (errors, warnings): (Vec<Diagnostic>, Vec<Diagnostic>) = outcome
@@ -266,8 +300,9 @@ impl ConfigService {
         let changed;
         let snapshot = {
             let mut state = lock(&self.shared.state);
-            state.fingerprint = print;
+            state.fingerprint = print.0;
             state.files.clone_from(&outcome.files);
+            state.had_content = had_content;
             let previous = &state.snapshot;
             let mut next = previous.clone();
             if let Some(effective) = outcome.effective {
@@ -308,15 +343,19 @@ impl ConfigService {
     /// # Errors
     ///
     /// See [`edit::apply_patch`]: nothing is written then.
-    pub fn apply(&self, ops: &[PatchOp]) -> Result<(Applied, Snapshot), PatchError> {
+    pub fn apply(
+        &self,
+        ops: &[PatchOp],
+        caller: Caller,
+    ) -> Result<(Applied, Snapshot), PatchError> {
         let applied = {
             let _writing = lock(&self.shared.writing);
-            edit::apply_patch(&self.shared.paths, ops, self.shared.platform)?
+            edit::apply_patch(&self.shared.paths, ops, self.shared.platform, caller)?
         };
         // What is written is what is shown.
         lock(&self.shared.state).preview = None;
         let keys: Vec<&str> = ops.iter().map(PatchOp::key).collect();
-        info!(keys = ?keys, created = applied.created, "configuration changed from termx");
+        info!(keys = ?keys, caller = ?caller, created = applied.created, "configuration changed from termx");
         Ok((applied, self.reload()))
     }
 
@@ -329,10 +368,13 @@ impl ConfigService {
     /// # Errors
     ///
     /// The problems the file would have with `ops`: nothing is shown then.
-    pub fn preview(&self, ops: &[PatchOp]) -> Result<Snapshot, Vec<Diagnostic>> {
-        let text = std::fs::read_to_string(self.shared.paths.file()).unwrap_or_default();
-        edit::checked_text(&self.shared.paths, &text, ops, self.shared.platform)?;
-        lock(&self.shared.state).preview = Some(ops.to_vec());
+    pub fn preview(&self, ops: &[PatchOp], caller: Caller) -> Result<Snapshot, Vec<Diagnostic>> {
+        let text = read_bounded(&self.shared.paths.file())
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+        edit::checked_text(&self.shared.paths, &text, ops, self.shared.platform, caller)?;
+        lock(&self.shared.state).preview = Some((ops.to_vec(), caller));
         Ok(self.reload())
     }
 
@@ -382,7 +424,7 @@ impl ConfigService {
     fn watch_loop(&self, poll: Duration, debounce: Duration) {
         let mut debouncer = Debouncer::new(debounce);
         loop {
-            let (files, read) = {
+            let (files, read, had_content) = {
                 let state = lock(&self.shared.state);
                 let (state, _) = self
                     .shared
@@ -392,9 +434,15 @@ impl ConfigService {
                 if state.stopped {
                     return;
                 }
-                (state.files.clone(), state.fingerprint)
+                (state.files.clone(), state.fingerprint, state.had_content)
             };
-            if debouncer.observe(fingerprint(&files), read, Instant::now()) {
+            let (current, blank) = fingerprint(&files);
+            let wait = if blank && had_content {
+                EMPTY_GRACE.max(debounce)
+            } else {
+                debounce
+            };
+            if debouncer.observe_waiting(current, read, Instant::now(), wait) {
                 self.reload();
             }
         }

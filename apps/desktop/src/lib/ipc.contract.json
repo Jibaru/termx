@@ -929,7 +929,9 @@
       "keybinding",
       "theme",
       "contrast",
-      "version"
+      "version",
+      "requiresUser",
+      "more"
     ],
     "diffLineKind": [
       "context",

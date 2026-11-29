@@ -46,6 +46,11 @@ pub enum DiagnosticKind {
     Contrast,
     /// The version of the file.
     Version,
+    /// A key a program acting for the user may not change: the user has
+    /// to (see `edit::TOOL_DENIED`).
+    RequiresUser,
+    /// More problems than are listed.
+    More,
 }
 
 /// A problem in a configuration or theme file.
@@ -119,9 +124,17 @@ const NOT_YET: &[(&str, &str)] = &[(
 pub struct Reporter<'a> {
     text: &'a str,
     file: &'a str,
-    /// What was found.
-    pub out: Vec<Diagnostic>,
+    /// Where each line starts, built at the first position asked for.
+    lines: Option<Vec<usize>>,
+    out: Vec<Diagnostic>,
+    /// The problems past [`MAX_DIAGNOSTICS`]: errors, then warnings.
+    omitted: (usize, usize),
 }
+
+/// How many problems of a file are listed; the others are counted ("and
+/// N more"). A hundred is more than anyone reads, and keeps a file of
+/// thousands of mistakes cheap to report.
+pub const MAX_DIAGNOSTICS: usize = 100;
 
 impl<'a> Reporter<'a> {
     /// A reporter for `file`, whose content is `text`.
@@ -130,8 +143,59 @@ impl<'a> Reporter<'a> {
         Self {
             text,
             file,
+            lines: None,
             out: Vec::new(),
+            omitted: (0, 0),
         }
+    }
+
+    /// The line and the column of byte `offset`, from an index of the
+    /// starts of lines built once.
+    fn position(&mut self, offset: usize) -> (u32, u32) {
+        let text = self.text;
+        let lines = self.lines.get_or_insert_with(|| {
+            std::iter::once(0)
+                .chain(text.match_indices('\n').map(|(at, _)| at + 1))
+                .collect()
+        });
+        let offset = offset.min(text.len());
+        let line = lines.partition_point(|start| *start <= offset).max(1);
+        let start = lines[line - 1];
+        let column = text
+            .get(start..offset)
+            .map_or(0, |part| part.chars().count())
+            + 1;
+        (
+            u32::try_from(line).unwrap_or(u32::MAX),
+            u32::try_from(column).unwrap_or(u32::MAX),
+        )
+    }
+
+    /// Every problem recorded, the ones past [`MAX_DIAGNOSTICS`] as one
+    /// last line that counts them.
+    #[must_use]
+    pub fn into_diagnostics(self) -> Vec<Diagnostic> {
+        let mut out = self.out;
+        let (errors, warnings) = self.omitted;
+        if errors + warnings > 0 {
+            out.push(Diagnostic {
+                severity: if errors > 0 {
+                    Severity::Error
+                } else {
+                    Severity::Warning
+                },
+                kind: DiagnosticKind::More,
+                file: self.file.to_owned(),
+                key: None,
+                line: None,
+                column: None,
+                message: format!(
+                    "and {} more problems ({errors} errors, {warnings} warnings)",
+                    errors + warnings
+                ),
+            });
+        }
+        out
     }
 
     /// Records a problem at `span`.
@@ -143,7 +207,14 @@ impl<'a> Reporter<'a> {
         span: Option<Range<usize>>,
         message: impl Into<String>,
     ) {
-        let position = span.map(|span| line_column(self.text, span.start));
+        if self.out.len() >= MAX_DIAGNOSTICS {
+            match severity {
+                Severity::Error => self.omitted.0 += 1,
+                Severity::Warning => self.omitted.1 += 1,
+            }
+            return;
+        }
+        let position = span.map(|span| self.position(span.start));
         self.out.push(Diagnostic {
             severity,
             kind,
@@ -155,10 +226,18 @@ impl<'a> Reporter<'a> {
         });
     }
 
+    /// Whether a new problem would still be listed: past
+    /// [`MAX_DIAGNOSTICS`] it is only counted, and its message need not be
+    /// worked out.
+    #[must_use]
+    pub fn is_full(&self) -> bool {
+        self.out.len() >= MAX_DIAGNOSTICS
+    }
+
     /// Whether an error was recorded.
     #[must_use]
     pub fn has_errors(&self) -> bool {
-        self.out.iter().any(Diagnostic::is_error)
+        self.omitted.0 > 0 || self.out.iter().any(Diagnostic::is_error)
     }
 }
 
@@ -264,7 +343,11 @@ impl<'s> Checker<'s> {
             match properties.and_then(|p| p.get(key)) {
                 Some(child) => self.check_item(item, child, &child_path, reporter),
                 None => {
-                    let message = self.unknown_key_message(path, key, properties);
+                    let message = if reporter.is_full() {
+                        String::new()
+                    } else {
+                        self.unknown_key_message(path, key, properties)
+                    };
                     let severity = if closed {
                         Severity::Error
                     } else {
@@ -369,7 +452,9 @@ impl<'s> Checker<'s> {
         };
         let ok = types.iter().any(|kind| match *kind {
             "boolean" => item.as_bool().is_some(),
-            "string" => item.as_str().is_some(),
+            "string" => item
+                .as_str()
+                .is_some_and(|text| within_length(text, schema)),
             "integer" => item
                 .as_integer()
                 .is_some_and(|n| in_range(n as f64, schema)),
@@ -380,6 +465,10 @@ impl<'s> Checker<'s> {
                 .is_some_and(|n| n.is_finite() && in_range(n, schema)),
             "array" => item.as_array().is_some_and(|array| {
                 let items = schema.get("items");
+                let max = schema.get("maxItems").and_then(Json::as_u64);
+                if max.is_some_and(|max| array.len() as u64 > max) {
+                    return false;
+                }
                 array.iter().all(|value| {
                     items.is_none_or(|items| {
                         self.accepts(&Item::Value(value.clone()), items).is_ok()
@@ -452,14 +541,21 @@ impl<'s> Checker<'s> {
         };
         match kind {
             "boolean" => "true or false".to_owned(),
-            "string" => "a string (in quotes)".to_owned(),
+            "string" => match schema.get("maxLength").and_then(Json::as_u64) {
+                Some(max) => format!("a string (in quotes) of at most {max} characters"),
+                None => "a string (in quotes)".to_owned(),
+            },
             "integer" => range("a whole number"),
             "number" => range("a number"),
             "array" => {
                 let items = schema.get("items").map(|items| self.expected(items));
-                match items {
+                let list = match items {
                     Some(items) => format!("a list of {}", plural(&items)),
                     None => "a list".to_owned(),
+                };
+                match schema.get("maxItems").and_then(Json::as_u64) {
+                    Some(max) => format!("{list}, at most {max} of them"),
+                    None => list,
                 }
             }
             "object" => "a table".to_owned(),
@@ -485,6 +581,13 @@ fn number(n: f64) -> String {
 
 fn quote(text: &str) -> String {
     format!("\"{text}\"")
+}
+
+fn within_length(text: &str, schema: &Json) -> bool {
+    schema
+        .get("maxLength")
+        .and_then(Json::as_u64)
+        .is_none_or(|max| text.chars().count() as u64 <= max)
 }
 
 fn in_range(n: f64, schema: &Json) -> bool {
@@ -543,26 +646,26 @@ fn describe_item(item: &Item) -> String {
 pub fn distance(a: &str, b: &str) -> usize {
     let a: Vec<char> = a.chars().collect();
     let b: Vec<char> = b.chars().collect();
-    let mut d = vec![vec![0usize; b.len() + 1]; a.len() + 1];
-    for (i, row) in d.iter_mut().enumerate() {
-        row[0] = i;
-    }
-    for (j, cell) in d[0].iter_mut().enumerate() {
-        *cell = j;
-    }
+    // Three rows: the one before the previous one is for swaps.
+    let mut before: Vec<usize> = vec![0; b.len() + 1];
+    let mut previous: Vec<usize> = (0..=b.len()).collect();
+    let mut current: Vec<usize> = vec![0; b.len() + 1];
     for i in 1..=a.len() {
+        current[0] = i;
         for j in 1..=b.len() {
             let cost = usize::from(a[i - 1] != b[j - 1]);
-            let mut best = (d[i - 1][j] + 1)
-                .min(d[i][j - 1] + 1)
-                .min(d[i - 1][j - 1] + cost);
+            let mut best = (previous[j] + 1)
+                .min(current[j - 1] + 1)
+                .min(previous[j - 1] + cost);
             if i > 1 && j > 1 && a[i - 1] == b[j - 2] && a[i - 2] == b[j - 1] {
-                best = best.min(d[i - 2][j - 2] + 1);
+                best = best.min(before[j - 2] + 1);
             }
-            d[i][j] = best;
+            current[j] = best;
         }
+        std::mem::swap(&mut before, &mut previous);
+        std::mem::swap(&mut previous, &mut current);
     }
-    d[a.len()][b.len()]
+    previous[b.len()]
 }
 
 /// The candidate closest to `word`, if one is close enough to be a typo.

@@ -1201,7 +1201,16 @@ export type DiagnosticSeverity = "error" | "warning";
 export const DIAGNOSTIC_SEVERITIES = ["error", "warning"] as const;
 
 export type DiagnosticKind =
-  "io" | "syntax" | "invalid" | "unknownKey" | "keybinding" | "theme" | "contrast" | "version";
+  | "io"
+  | "syntax"
+  | "invalid"
+  | "unknownKey"
+  | "keybinding"
+  | "theme"
+  | "contrast"
+  | "version"
+  | "requiresUser"
+  | "more";
 export const DIAGNOSTIC_KINDS = [
   "io",
   "syntax",
@@ -1211,6 +1220,8 @@ export const DIAGNOSTIC_KINDS = [
   "theme",
   "contrast",
   "version",
+  "requiresUser",
+  "more",
 ] as const;
 
 /** A problem of the configuration file or of a theme file. */

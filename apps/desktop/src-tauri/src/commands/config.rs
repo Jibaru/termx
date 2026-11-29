@@ -1,10 +1,14 @@
 //! Commands of the configuration: reading it, changing it from the
 //! settings screen, and opening its files.
+//!
+//! All of them run off the main thread (`async`): they read and write
+//! files, and the main thread draws the window. The settings screen is the
+//! user, so its changes are [`Caller::User`]'s.
 
 use serde::{Deserialize, Serialize};
 use tauri::State;
 use termx_core::config::{
-    Diagnostic, PatchError, PatchOp, ThemeListing, list_themes, schema::Config, schema_json,
+    Caller, Diagnostic, PatchError, PatchOp, ThemeListing, list_themes, schema::Config, schema_json,
 };
 use termx_core::diagnostics::tracing::info;
 
@@ -12,14 +16,14 @@ use super::error::{CommandResult, ErrorKind, Failure, logged};
 use crate::config::{ConfigState, ConfigView, view_of};
 
 /// The configuration in effect, its problems and where its file is.
-#[tauri::command]
+#[tauri::command(async)]
 #[must_use]
 pub fn config_get(state: State<'_, ConfigState>) -> ConfigView {
     state.view()
 }
 
 /// The JSON Schema of `config.toml`, which the settings screen is drawn from.
-#[tauri::command]
+#[tauri::command(async)]
 #[must_use]
 pub fn config_schema() -> serde_json::Value {
     schema_json()
@@ -51,14 +55,14 @@ fn unavailable() -> Failure {
 /// # Errors
 ///
 /// Without a configuration folder, or when the file cannot be written.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn config_set(
     state: State<'_, ConfigState>,
     changes: Vec<PatchOp>,
 ) -> CommandResult<ConfigChange> {
     logged("config_set", || {
         let service = state.service().ok_or_else(unavailable)?;
-        match service.apply(&changes) {
+        match service.apply(&changes, Caller::User) {
             Ok((_, snapshot)) => Ok(ConfigChange {
                 applied: true,
                 problems: Vec::new(),
@@ -140,15 +144,17 @@ pub fn import_changes(prefs: &ImportedPrefs, set_keys: &[String]) -> Vec<PatchOp
 ///
 /// # Errors
 ///
-/// When the file cannot be written.
-#[tauri::command]
+/// `invalidSettings` when the file cannot take them (it has an error), so
+/// that the window keeps them for its next start; when it cannot be
+/// written; without a configuration folder.
+#[tauri::command(async)]
 pub fn config_import_prefs(
     state: State<'_, ConfigState>,
     prefs: ImportedPrefs,
 ) -> CommandResult<ConfigView> {
     logged("config_import_prefs", || {
         let Some(service) = state.service() else {
-            return Ok(state.view());
+            return Err(unavailable());
         };
         let changes = import_changes(&prefs, &service.snapshot().set_keys);
         info!(
@@ -158,10 +164,19 @@ pub fn config_import_prefs(
         if changes.is_empty() {
             return Ok(state.view());
         }
-        match service.apply(&changes) {
+        match service.apply(&changes, Caller::User) {
             Ok((_, snapshot)) => Ok(view_of(service, snapshot)),
-            // A file with an error is not made worse: imported next time.
-            Err(PatchError::Invalid(_)) => Ok(state.view()),
+            // Refused (the file has an error): the window keeps them, and
+            // tries again at its next start.
+            Err(PatchError::Invalid(problems)) => Err(Failure::new(
+                ErrorKind::InvalidSettings,
+                format!(
+                    "the preferences could not be moved into the configuration: {}",
+                    problems
+                        .first()
+                        .map_or_else(String::new, ToString::to_string)
+                ),
+            )),
             Err(PatchError::Io(error)) => Err(Failure::from(error)),
         }
     })
@@ -174,7 +189,7 @@ pub fn config_import_prefs(
 ///
 /// Without a configuration folder, or when the file cannot be written or
 /// opened.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn config_open_file(state: State<'_, ConfigState>) -> CommandResult<()> {
     logged("config_open_file", || {
         let service = state.service().ok_or_else(unavailable)?;
@@ -212,7 +227,7 @@ fn open_text_file(path: &std::path::Path) -> Result<(), Failure> {
 /// # Errors
 ///
 /// Without a configuration folder, or when it cannot be created or shown.
-#[tauri::command]
+#[tauri::command(async)]
 pub fn config_reveal_themes(state: State<'_, ConfigState>) -> CommandResult<()> {
     logged("config_reveal_themes", || {
         let service = state.service().ok_or_else(unavailable)?;
@@ -224,7 +239,7 @@ pub fn config_reveal_themes(state: State<'_, ConfigState>) -> CommandResult<()> 
 
 /// The themes that can be chosen: the built-in ones, then those of the
 /// themes folder, each with its colours or why it cannot be used.
-#[tauri::command]
+#[tauri::command(async)]
 #[must_use]
 pub fn config_list_themes(state: State<'_, ConfigState>) -> Vec<ThemeListing> {
     match state.service() {

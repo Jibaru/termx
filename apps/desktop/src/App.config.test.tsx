@@ -200,10 +200,22 @@ describe("the settings", () => {
 
     fireEvent.click(screen.getByTestId("binding-split_right-change"));
     key(window, { key: "Control", code: "ControlLeft", ctrlKey: true });
+    // An input method composing: not a chord, and left to it.
+    const composing = new KeyboardEvent("keydown", {
+      key: "Process",
+      code: "KeyK",
+      isComposing: true,
+      bubbles: true,
+      cancelable: true,
+    });
+    act(() => {
+      window.dispatchEvent(composing);
+    });
+    expect(composing.defaultPrevented).toBe(false);
     key(window, { key: "J", code: "KeyJ", ctrlKey: true, shiftKey: true });
     await flush();
     expect(view.config.callsOf("setConfig")).toEqual([
-      [[{ op: "set", key: "keybindings.split_right", value: "ctrl+shift+j" }]],
+      [[{ op: "set", key: "keybindings.split_right", value: "shift+mod+j" }]],
     ]);
     // The dialog is still open: the keys went to the capture only.
     expect(screen.getByTestId("settings")).toBeInTheDocument();

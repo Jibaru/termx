@@ -792,3 +792,24 @@ fn the_configuration_is_read_changed_and_refused_through_ipc() {
     assert_eq!(themes[0]["id"], json!("termx-dark"));
     assert_eq!(themes[1]["theme"]["appearance"], json!("light"));
 }
+
+#[test]
+fn preferences_the_file_cannot_take_are_reported_and_not_lost() {
+    let home = tempfile::tempdir().unwrap();
+    let dir = home.path().join("termx-config");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("config.toml"), "[font\n").unwrap();
+    let harness = Harness::new(home.path());
+
+    let refused = harness
+        .invoke(
+            "config_import_prefs",
+            json!({ "prefs": { "sidebarWidth": 333 } }),
+        )
+        .unwrap_err();
+    assert_eq!(refused["kind"], json!("invalidSettings"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("config.toml")).unwrap(),
+        "[font\n"
+    );
+}

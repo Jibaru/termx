@@ -27,7 +27,7 @@
 //! application (`termx_core::config` is the same thing):
 //!
 //! ```no_run
-//! use termx_config::{self as config, ConfigPaths, PatchOp, Platform};
+//! use termx_config::{self as config, Caller, ConfigPaths, PatchOp, Platform};
 //!
 //! let paths = ConfigPaths::new(config::paths::config_dir().unwrap());
 //! // What is in effect, and what is wrong with the files.
@@ -38,11 +38,14 @@
 //! // The JSON Schema of the file, the same as docs/config.schema.json.
 //! let _schema = config::schema_json();
 //! // A validated change, written without touching the rest of the file.
-//! // A running termx sees it within half a second.
+//! // A running termx sees it within half a second. A program acting for
+//! // the user is a `Caller::Tool`: the keys of `TOOL_DENIED` (those that
+//! // run programs) are refused to it with `DiagnosticKind::RequiresUser`.
 //! config::apply_patch(
 //!     &paths,
 //!     &[PatchOp::Set { key: "font.size".into(), value: 15.into() }],
 //!     Platform::current(),
+//!     Caller::Tool,
 //! )
 //! .unwrap();
 //! ```
@@ -54,6 +57,7 @@
 #![warn(missing_docs)]
 
 pub mod edit;
+pub mod files;
 mod generate;
 pub mod keys;
 pub mod load;
@@ -68,7 +72,10 @@ mod tests;
 
 use serde_json::Value as Json;
 
-pub use self::edit::{Applied, PatchError, PatchOp, apply_patch, apply_to_text, checked_text};
+pub use self::edit::{
+    Applied, Caller, PatchError, PatchOp, TOOL_DENIED, apply_patch, apply_to_text, checked_text,
+    requires_user,
+};
 pub use self::generate::{default_file, reference_markdown};
 pub use self::keys::{KeyChord, Platform};
 pub use self::load::{

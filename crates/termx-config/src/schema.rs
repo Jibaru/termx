@@ -14,6 +14,17 @@ use serde::{Deserialize, Serialize};
 
 use super::keys::{ACTIONS, KeyBinding, Platform};
 
+/// The longest chord text: `ctrl+alt+shift+cmd+bracketright` is 31.
+const MAX_CHORD_CHARS: u32 = 64;
+
+// The other limits on sizes, in the attributes below, are far above any
+// real value and far below what would cost something to hold or show:
+// a theme name is a file name (64); a CSS font list of a few fallbacks is
+// under 100 characters (256); a path to run is at most `PATH_MAX`, 4096 on
+// Linux (4096 for each argument too); no shell or editor needs more than a
+// handful of arguments (64). The file itself is at most 1 MiB
+// (`files::MAX_FILE_BYTES`).
+
 /// The version of the format this termx writes and reads.
 pub const CURRENT_VERSION: u32 = 1;
 
@@ -34,6 +45,7 @@ pub struct Config {
     /// the appearance of the system (termx-dark or termx-light), any other
     /// value names a theme: a built-in one (`termx-dark`, `termx-light`) or
     /// a file in the `themes` folder next to this file, without `.toml`.
+    #[schemars(length(max = 64))]
     pub theme: String,
     /// Font.
     pub font: Font,
@@ -91,6 +103,7 @@ pub struct Font {
     /// The font of the terminal. When it is not installed, termx falls back
     /// to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace
     /// font. A CSS font list (`"Iosevka", monospace`) is used as it is.
+    #[schemars(length(max = 256))]
     pub family: String,
     /// Font size.
     ///
@@ -215,11 +228,13 @@ pub struct Shell {
     /// Claude Code and background commands. Empty: your login shell
     /// (`$SHELL`, or PowerShell on Windows). Applies to sessions started
     /// afterwards.
+    #[schemars(length(max = 4096))]
     pub program: String,
     /// Shell arguments.
     ///
     /// The arguments of the shell of shell sessions. Empty: started as a
     /// login shell.
+    #[schemars(length(max = 64), inner(length(max = 4096)))]
     pub args: Vec<String>,
 }
 
@@ -234,6 +249,7 @@ pub struct Editor {
     /// and `{column}` are replaced: `["zed", "{file}:{line}:{column}"]`.
     /// Empty: Visual Studio Code when it is installed, else the application
     /// of the system.
+    #[schemars(length(max = 64), inner(length(max = 4096)))]
     pub command: Vec<String>,
 }
 
@@ -403,14 +419,18 @@ impl JsonSchema for KeyBinding {
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
         json_schema!({
             "anyOf": [
-                { "type": "string", "description": "A key chord for every platform, or \"none\"." },
+                {
+                    "type": "string",
+                    "maxLength": MAX_CHORD_CHARS,
+                    "description": "A key chord for every platform, or \"none\"."
+                },
                 {
                     "type": "object",
                     "description": "A key chord per platform.",
                     "properties": {
-                        "macos": { "type": "string" },
-                        "windows": { "type": "string" },
-                        "linux": { "type": "string" }
+                        "macos": { "type": "string", "maxLength": MAX_CHORD_CHARS },
+                        "windows": { "type": "string", "maxLength": MAX_CHORD_CHARS },
+                        "linux": { "type": "string", "maxLength": MAX_CHORD_CHARS }
                     },
                     "additionalProperties": false
                 }

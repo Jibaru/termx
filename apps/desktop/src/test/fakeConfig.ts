@@ -93,6 +93,15 @@ export function fakeConfig(initial: ConfigView = defaultView()) {
     },
     importConfigPrefs: (prefs: ImportedPrefs) => {
       calls.push({ command: "importConfigPrefs", args: [prefs] });
+      if (refusal) {
+        // As the Rust side answers when the file cannot take them.
+        // eslint-disable-next-line @typescript-eslint/prefer-promise-reject-errors
+        return Promise.reject({
+          command: "config_import_prefs",
+          kind: "invalidSettings",
+          message: refusal.message,
+        });
+      }
       const changes: ConfigChangeOp[] = [];
       if (prefs.sidebarWidth != null)
         changes.push({ op: "set", key: "sidebar.width", value: prefs.sidebarWidth });

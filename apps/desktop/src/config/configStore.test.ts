@@ -85,6 +85,24 @@ describe("the preferences kept in local storage before config.toml", () => {
     expect(again.callsOf("importConfigPrefs")).toEqual([]);
   });
 
+  it("stay in local storage when the file refuses them, for the next start", async () => {
+    window.localStorage.setItem(LEGACY_PREFS.sidebarWidth, "333");
+    const fake = fakeConfig();
+    fake.refuse({
+      severity: "error",
+      kind: "syntax",
+      file: "config.toml",
+      key: null,
+      line: 1,
+      column: 1,
+      message: "this is not valid TOML",
+    });
+    await new ConfigStore(fake.backend).start();
+    expect(fake.callsOf("importConfigPrefs")).toHaveLength(1);
+    expect(window.localStorage.getItem(MIGRATED_FLAG)).toBeNull();
+    expect(window.localStorage.getItem(LEGACY_PREFS.sidebarWidth)).toBe("333");
+  });
+
   it("are marked as moved when there were none", async () => {
     const fake = fakeConfig();
     await new ConfigStore(fake.backend).start();
