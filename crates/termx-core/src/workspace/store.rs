@@ -312,7 +312,7 @@ impl Store {
         let lock = match acquire_lock_waiting(dir, wait) {
             LockOutcome::Acquired(file) => {
                 // Left by the instance that held the lock before: it is gone.
-                let _ = fs::remove_file(dir.join(QUITTING_FILE));
+                remove_quitting_file(dir);
                 Some(file)
             }
             LockOutcome::Unsupported => None,
@@ -424,7 +424,8 @@ impl Store {
             return Ok(());
         }
         let marker = serde_json::json!({ "pid": std::process::id(), "at": now_ms() });
-        fs::write(dir.join(QUITTING_FILE), marker.to_string())
+        // Whole or not there: a reader never sees half of it.
+        write_replacing(&dir.join(QUITTING_FILE), marker.to_string().as_bytes())
     }
 
     /// Lets go of the lock of the state, for good: from now on nothing is
@@ -504,11 +505,30 @@ fn acquire_lock_waiting(dir: &Path, wait: Duration) -> LockOutcome {
     }
 }
 
+/// How many times [`is_quitting`] reads [`QUITTING_FILE`] when it is there
+/// but cannot be read (on Windows, while it is being renamed into place).
+const QUITTING_READS: u32 = 3;
+
 /// Whether `dir` has a [`QUITTING_FILE`] written within [`QUITTING_FRESH`]
-/// of `now` (milliseconds since the epoch). A file that cannot be read
-/// counts as none.
+/// of `now` (milliseconds since the epoch).
+///
+/// A file that is there but cannot be read is read again a few times, then
+/// counts as none. One that cannot be parsed counts as none at once: it is
+/// written whole, by a rename, so it was never complete (an older termx
+/// wrote it in place), and the next primary removes it.
 fn is_quitting(dir: &Path, now: u64) -> bool {
-    let Ok(bytes) = fs::read(dir.join(QUITTING_FILE)) else {
+    let path = dir.join(QUITTING_FILE);
+    let mut read = fs::read(&path);
+    for _ in 1..QUITTING_READS {
+        match &read {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                std::thread::sleep(Duration::from_millis(10));
+                read = fs::read(&path);
+            }
+            _ => break,
+        }
+    }
+    let Ok(bytes) = read else {
         return false;
     };
     let at = serde_json::from_slice::<Value>(&bytes)
@@ -784,15 +804,60 @@ fn temporary_prefix() -> String {
     format!("{STATE_FILE}.tmp-")
 }
 
+/// Prefix of the temporary files of [`write_replacing`] for
+/// [`QUITTING_FILE`].
+fn quitting_temporary_prefix() -> String {
+    format!("{QUITTING_FILE}.tmp-")
+}
+
+/// Removes the [`QUITTING_FILE`] the previous primary left. A failure is
+/// logged: the file would make termx started later wait for nothing.
+fn remove_quitting_file(dir: &Path) {
+    let path = dir.join(QUITTING_FILE);
+    match fs::remove_file(&path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => warn!(
+            path = %path.display(),
+            error = %error,
+            "the file of an instance that quit cannot be removed"
+        ),
+    }
+}
+
+/// Replaces `path` by a file holding `bytes` with one rename, so that a
+/// reader finds it whole or not at all. Unlike [`write_atomic`] it is not
+/// flushed to the disk: it only has to last while termx quits, and must not
+/// hold quitting up on a slow disk.
+fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let temporary = path.with_file_name(format!(
+        "{}{}-{}",
+        quitting_temporary_prefix(),
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let written = fs::write(&temporary, bytes).and_then(|()| rename_replacing(&temporary, path));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
 /// Removes what a save that was interrupted left behind. Only called by
 /// the instance that holds the lock, so no save can be in progress.
 fn remove_stale_temporaries(dir: &Path) {
     let Ok(entries) = fs::read_dir(dir) else {
         return;
     };
-    let prefix = temporary_prefix();
+    let prefixes = [temporary_prefix(), quitting_temporary_prefix()];
     for entry in entries.filter_map(Result::ok) {
-        if entry.file_name().to_string_lossy().starts_with(&prefix) {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if prefixes
+            .iter()
+            .any(|prefix| name.starts_with(prefix.as_str()))
+        {
             let _ = fs::remove_file(entry.path());
         }
     }
@@ -919,6 +984,8 @@ fn sync_dir(path: &Path) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
     use crate::workspace::layout::{Direction, Placement};
     use crate::workspace::project::ProjectKind;
 
@@ -1580,5 +1647,105 @@ mod tests {
         .unwrap();
         assert!(is_quitting(dir.path(), now));
         drop(first);
+    }
+
+    #[test]
+    fn the_quitting_file_is_written_whole_by_a_rename() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+        // Half of a marker, as an older termx could leave it: not believed.
+        let marker = dir.path().join(QUITTING_FILE);
+        fs::write(&marker, "{\"pid\": 1, \"at\": ").unwrap();
+        assert!(!is_quitting(dir.path(), now_ms()));
+
+        first.announce_quit().unwrap();
+
+        assert!(is_quitting(dir.path(), now_ms()));
+        let names: Vec<String> = fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(
+            !names.iter().any(|name| name.contains(".tmp-")),
+            "{names:?}"
+        );
+        drop(first);
+    }
+
+    #[test]
+    fn a_quitting_file_being_rewritten_is_never_read_in_part() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(QUITTING_FILE);
+        let stop = Arc::new(AtomicBool::new(false));
+        let writer = {
+            let (path, stop) = (path.clone(), Arc::clone(&stop));
+            std::thread::spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let marker =
+                        serde_json::json!({ "pid": 1, "at": now_ms(), "pad": "x".repeat(4096) });
+                    // On Windows a rename can lose against the reader.
+                    let _ = write_replacing(&path, marker.to_string().as_bytes());
+                }
+            })
+        };
+        let deadline = Instant::now() + Duration::from_millis(500);
+        let mut seen = 0;
+        while Instant::now() < deadline {
+            if let Ok(bytes) = fs::read(&path) {
+                serde_json::from_slice::<Value>(&bytes).expect("a partial quitting file");
+                seen += 1;
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        writer.join().unwrap();
+        assert!(seen > 0);
+    }
+
+    #[test]
+    fn a_quitting_file_that_cannot_be_removed_is_logged() {
+        use crate::diagnostics::{Diagnostics, LogConfig, LogLevel, log_files};
+
+        let dir = tempfile::tempdir().unwrap();
+        // A directory in the way: it cannot be removed as a file.
+        fs::create_dir(dir.path().join(QUITTING_FILE)).unwrap();
+        let logs = tempfile::tempdir().unwrap();
+        let mut config = LogConfig::new(logs.path().join("logs"), "0.0.0-test");
+        config.level = LogLevel::Info;
+        config.urgent_wait = Duration::from_secs(60);
+        let (diagnostics, dispatch) = Diagnostics::build(config).unwrap();
+
+        let (store, _) = tracing::dispatcher::with_default(&dispatch, || Store::open(dir.path()));
+        diagnostics.shutdown();
+
+        assert_eq!(*store.mode(), PersistenceMode::Primary);
+        let mut found = Vec::new();
+        for file in log_files(diagnostics.log_dir()).unwrap() {
+            let text = fs::read_to_string(&file.path).unwrap();
+            found.extend(
+                text.lines()
+                    .map(|line| serde_json::from_str::<Value>(line).unwrap())
+                    .filter(|record| {
+                        record["msg"] == "the file of an instance that quit cannot be removed"
+                    }),
+            );
+        }
+        assert!(!found.is_empty(), "no warning");
+        assert_eq!(found[0]["level"], "WARN");
+    }
+
+    #[test]
+    fn what_a_marker_left_behind_is_cleaned_up_by_the_next_primary() {
+        let dir = tempfile::tempdir().unwrap();
+        let leftover = dir
+            .path()
+            .join(format!("{}12-0", quitting_temporary_prefix()));
+        fs::write(&leftover, "{").unwrap();
+        fs::write(dir.path().join(QUITTING_FILE), "{").unwrap();
+
+        let (store, _) = Store::open(dir.path());
+
+        assert_eq!(*store.mode(), PersistenceMode::Primary);
+        assert!(!leftover.exists());
+        assert!(!dir.path().join(QUITTING_FILE).exists());
     }
 }

@@ -261,9 +261,11 @@ pub fn run() {
 
 /// Ends the sessions and saves what is to be restored, once, through the
 /// same work as quitting (see `shutdown`): before the installer of an
-/// update ends termx on Windows.
-pub(crate) fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    shutdown::finish_now(app);
+/// update ends termx on Windows. Returns whether the workspace was saved:
+/// when it was not, the save may still be under way.
+#[must_use]
+pub(crate) fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> bool {
+    shutdown::finish_now(app)
 }
 
 /// Raises the limit on open files, which caps the number of terminals: each

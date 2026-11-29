@@ -426,6 +426,27 @@ impl Updates {
         Ok(())
     }
 
+    /// Installs the update and restarts, once quitting has stopped
+    /// everything, if the workspace step finished (`saved`). When it did
+    /// not, the save may still be under way, and an installer that ends
+    /// termx could cut it short: skipped, with the warning quitting gives,
+    /// and offered again the next time termx runs.
+    ///
+    /// # Errors
+    ///
+    /// The save did not finish, nothing is downloaded, or the update could
+    /// not be installed.
+    pub fn install_after_save(&self, saved: bool) -> Result<(), String> {
+        if !saved {
+            crate::shutdown::warn_skipped("update", crate::shutdown::WORKSPACE_STEP);
+            return Err(
+                "the workspace was still being saved; the update is offered again next time"
+                    .to_owned(),
+            );
+        }
+        self.install(true)
+    }
+
     /// Installs the update when termx quits, if the user asked for it.
     /// Called once the sessions have ended and the state is saved.
     pub fn install_on_exit(&self) {
@@ -605,8 +626,8 @@ pub fn restart<R: Runtime>(app: &AppHandle<R>, force: bool) -> Result<RestartAns
         confirm_quit();
         // The installer ends termx at once: save and stop everything first,
         // as quitting does.
-        crate::shutdown(app);
-        if let Err(error) = state.0.install(true) {
+        let saved = crate::shutdown(app);
+        if let Err(error) = state.0.install_after_save(saved) {
             // The sessions are stopped already: start again, on the version
             // that runs, rather than stay without them.
             app.request_restart();
@@ -904,6 +925,43 @@ mod tests {
         updates.check(false);
 
         updates.install(true).unwrap();
+        assert_eq!(
+            source.installs.lock().unwrap().as_slice(),
+            [("0.2.0".to_owned(), 3, true)]
+        );
+    }
+
+    #[test]
+    fn restart_now_is_not_installed_while_the_save_may_still_run() {
+        let source = Arc::new(FakeSource::default());
+        release(&source, "0.2.0");
+        let (updates, _) = with(&source, InstallMode::InPlace);
+        updates.check(false);
+        let log = crate::test_support::TestLog::new();
+
+        let skipped =
+            termx_core::diagnostics::tracing::dispatcher::with_default(&log.dispatch, || {
+                updates.install_after_save(false)
+            });
+
+        assert!(skipped.is_err());
+        assert!(source.installs.lock().unwrap().is_empty());
+        // Still ready: offered again.
+        assert!(updates.ready());
+        let records = log.finish();
+        let warning = records
+            .iter()
+            .find(|record| {
+                record["msg"]
+                    .as_str()
+                    .is_some_and(|msg| msg.starts_with("a final step of quitting is skipped"))
+            })
+            .unwrap_or_else(|| panic!("no warning: {records:?}"));
+        assert_eq!(warning["level"], "WARN");
+        assert_eq!(warning["fields"]["step"], "update");
+        assert_eq!(warning["fields"]["after"], "workspace");
+
+        updates.install_after_save(true).unwrap();
         assert_eq!(
             source.installs.lock().unwrap().as_slice(),
             [("0.2.0".to_owned(), 3, true)]
