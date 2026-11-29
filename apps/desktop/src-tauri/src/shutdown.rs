@@ -41,7 +41,14 @@
 //!    once it has, it is left to end on its own.
 //!
 //! A panic in that work is caught: the exit and the fallback still follow,
-//! so that no process is left running without a window.
+//! so that no process is left running without a window. A step that panics
+//! is logged as a panic (not as out of time), counts as not finished, and
+//! the rest of its chain still runs; a panic while hiding the windows is
+//! caught as well, and the log written out after a panic has a time limit.
+//!
+//! The restart into an update on Windows does the steps on its own (see
+//! [`on_finish_now`]) and installs only if the workspace step finished,
+//! like the final step that installs on quit.
 //!
 //! An exit that does not ask first (macOS ends an application this way on
 //! logout, restart or shutdown) only reaches `RunEvent::Exit`: there the
@@ -82,7 +89,7 @@ pub const UPDATE_INSTALL_TIME: Duration = Duration::from_secs(120);
 const RELAUNCH_TIME: Duration = Duration::from_secs(2);
 
 /// The name of the step that saves the workspace and lets go of the state.
-const WORKSPACE_STEP: &str = "workspace";
+pub const WORKSPACE_STEP: &str = "workspace";
 
 /// The part of [`QUIT_DEADLINE`] kept for writing the log out.
 const LOG_TIME: Duration = Duration::from_millis(500);
@@ -190,6 +197,9 @@ pub struct Shutdown {
     exit_reached: AtomicBool,
     /// termx was asked to show itself while quitting (macOS).
     relaunch: AtomicBool,
+    /// The workspace step finished before the deadline: the state is
+    /// saved, and nothing writes it any more.
+    saved: AtomicBool,
 }
 
 impl Shutdown {
@@ -269,6 +279,29 @@ impl Shutdown {
     fn relaunch_requested(&self) -> bool {
         self.relaunch.load(Ordering::SeqCst)
     }
+
+    /// Whether the workspace step finished before the deadline. Meaningful
+    /// once quitting is done.
+    fn saved(&self) -> bool {
+        self.saved.load(Ordering::SeqCst)
+    }
+}
+
+/// Logs that the final step `step` is skipped, because the step `after`,
+/// which it must follow, did not finish in time. Also used by the restart
+/// into an update on Windows, which installs outside the final steps.
+pub fn warn_skipped(step: &str, after: &str) {
+    warn!(
+        step,
+        after, "a final step of quitting is skipped: what it must follow did not finish in time"
+    );
+}
+
+/// Hides the windows; a panic there is caught, so that quitting goes on.
+fn hide_guarded<H: Host>(host: &Arc<H>) {
+    if panic::catch_unwind(AssertUnwindSafe(|| host.hide_windows())).is_err() {
+        error!("hiding the windows panicked while quitting; termx quits anyway");
+    }
 }
 
 /// Handles an exit that is going ahead (`RunEvent::ExitRequested`, once
@@ -282,12 +315,13 @@ pub fn on_exit_requested<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) -> bo
         Begin::Done => false,
         Begin::Running(_) => true,
         Begin::Started(started) => {
-            host.hide_windows();
+            hide_guarded(host);
             let (shutdown_for_thread, host_for_thread) = (Arc::clone(shutdown), Arc::clone(host));
             let spawned = thread::Builder::new()
                 .name("termx-quit".to_owned())
                 .spawn(move || {
-                    run_guarded(&host_for_thread, started, true);
+                    let saved = run_guarded(&host_for_thread, started, true);
+                    shutdown_for_thread.saved.store(saved, Ordering::SeqCst);
                     if shutdown_for_thread.set_done() {
                         // A restart into an update: Tauri went on to
                         // `RunEvent::Exit` without waiting, and restarts
@@ -328,44 +362,64 @@ pub fn on_exit<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) {
 /// Does the work of quitting now, on this thread, without the final steps,
 /// unless it was done or is under way (then waits for it): for the restart
 /// into an update on Windows, whose installer ends termx right after.
-pub fn on_finish_now<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) {
-    finish(shutdown, host, false);
+///
+/// Returns whether the workspace step finished: when it did not, it may
+/// still be writing the state, and nothing that could end termx (the
+/// installer) may run.
+#[must_use]
+pub fn on_finish_now<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) -> bool {
+    finish(shutdown, host, false)
 }
 
-fn finish<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>, final_steps: bool) {
+/// Returns whether the workspace step finished.
+fn finish<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>, final_steps: bool) -> bool {
     match shutdown.begin(Instant::now()) {
         Begin::Done => {}
         // The final steps have no deadline: wait for them too.
         Begin::Running(_) => shutdown.wait_done(None),
         Begin::Started(started) => {
-            host.hide_windows();
-            run_guarded(host, started, final_steps);
+            hide_guarded(host);
+            let saved = run_guarded(host, started, final_steps);
+            shutdown.saved.store(saved, Ordering::SeqCst);
             shutdown.set(Phase::Done);
         }
     }
+    shutdown.saved()
 }
 
 /// [`run`], whose panic is caught and logged: what follows (the exit, and
 /// the fallback that ends the process) must happen whatever went wrong.
-fn run_guarded<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
-    if panic::catch_unwind(AssertUnwindSafe(|| run(host, started, final_steps))).is_ok() {
-        return;
+/// Returns whether the workspace step finished; not after a panic.
+fn run_guarded<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) -> bool {
+    if let Ok(saved) = panic::catch_unwind(AssertUnwindSafe(|| run(host, started, final_steps))) {
+        return saved;
     }
     error!("quitting failed; termx exits anyway");
-    // The log may not be written out yet: the last chance to.
-    if panic::catch_unwind(AssertUnwindSafe(|| host.close_log())).is_err() {
+    // The log may not be written out yet: the last chance to, within the
+    // time kept for it, since a log that hangs must not keep termx running.
+    let log_host = Arc::clone(host);
+    let log_deadline = Instant::now()
+        .checked_add(LOG_TIME)
+        .unwrap_or_else(Instant::now);
+    let log = run_chains_tracked(
+        vec![vec![Step::new("log", move || log_host.close_log())]],
+        log_deadline,
+    );
+    if !log.unfinished.is_empty() || !log.panicked.is_empty() {
         eprintln!("termx: the log could not be written out before exiting");
     }
+    false
 }
 
 /// Runs the work of quitting, started at `started`: the steps within
 /// [`QUIT_DEADLINE`] from then, then the final steps within their own time,
-/// then the log.
-fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
+/// then the log. Returns whether the workspace step finished.
+fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) -> bool {
     let deadline = started.checked_add(QUIT_DEADLINE).unwrap_or(started);
     let steps_deadline = deadline.checked_sub(LOG_TIME).unwrap_or(deadline);
     let outcome = run_chains_tracked(host.steps(steps_deadline), steps_deadline);
     let steps_ms = millis(started.elapsed());
+    let saved = outcome.finished.contains(&WORKSPACE_STEP);
     if !outcome.unfinished.is_empty() {
         warn!(
             steps = %outcome.unfinished.join(", "),
@@ -386,15 +440,15 @@ fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
             {
                 // Never while it may still be running: an installer could
                 // end termx, or replace it, in the middle of the save.
-                warn!(
-                    step = name,
-                    after,
-                    "a final step of quitting is skipped: what it must follow did not finish in time"
-                );
+                warn_skipped(name, after);
                 continue;
             }
             let until = Instant::now().checked_add(time).unwrap_or(deadline);
-            if !run_chains(vec![vec![step]], until).is_empty() {
+            // A panic is logged where it is caught.
+            if !run_chains_tracked(vec![vec![step]], until)
+                .unfinished
+                .is_empty()
+            {
                 warn!(
                     step = name,
                     time_ms = millis(time),
@@ -410,14 +464,15 @@ fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
     let log_deadline = Instant::now()
         .checked_add(LOG_TIME)
         .map_or(deadline, |at| at.max(deadline));
-    let log = run_chains(
+    let log = run_chains_tracked(
         vec![vec![Step::new("log", move || log_host.close_log())]],
         log_deadline,
     );
-    if !log.is_empty() {
+    if !log.unfinished.is_empty() || !log.panicked.is_empty() {
         // The log is what did not finish: nowhere else to say it.
         eprintln!("termx: the log could not be written out before exiting");
     }
+    saved
 }
 
 fn millis(duration: Duration) -> u64 {
@@ -426,7 +481,8 @@ fn millis(duration: Duration) -> u64 {
 
 /// Runs `chains` side by side, each on a thread of its own, until they are
 /// all done or `deadline` has come. Returns the names of the steps that
-/// were still running then, which are left to finish on their own.
+/// were still running then, which are left to finish on their own. A step
+/// that panics is logged as such, and the rest of its chain still runs.
 pub fn run_chains(chains: Vec<Chain>, deadline: Instant) -> Vec<&'static str> {
     run_chains_tracked(chains, deadline).unfinished
 }
@@ -437,11 +493,15 @@ struct Outcome {
     unfinished: Vec<&'static str>,
     /// The steps that had finished.
     finished: Vec<&'static str>,
+    /// The steps that panicked: neither finished nor out of time.
+    panicked: Vec<&'static str>,
 }
 
-/// [`run_chains`], telling which steps finished as well.
+/// [`run_chains`], telling which steps finished, and which panicked, as
+/// well. The steps that panicked are logged here, on the calling thread.
 fn run_chains_tracked(chains: Vec<Chain>, deadline: Instant) -> Outcome {
     let finished = Arc::new(Mutex::new(Vec::new()));
+    let panicked = Arc::new(Mutex::new(Vec::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
     let mut running: Vec<Arc<Mutex<Option<&'static str>>>> = Vec::new();
     for chain in chains {
@@ -453,18 +513,18 @@ fn run_chains_tracked(chains: Vec<Chain>, deadline: Instant) -> Outcome {
         // Kept here as well, to be run on this thread if no thread starts.
         let work = Arc::new(Mutex::new(Some(chain)));
         let (thread_work, done) = (Arc::clone(&work), done_tx.clone());
-        let thread_finished = Arc::clone(&finished);
+        let (thread_finished, thread_panicked) = (Arc::clone(&finished), Arc::clone(&panicked));
         let spawned = thread::Builder::new()
             .name("termx-quit-step".to_owned())
             .spawn(move || {
-                run_chain(&thread_work, &current, &thread_finished);
+                run_chain(&thread_work, &current, &thread_finished, &thread_panicked);
                 let _ = done.send(());
             });
         if let Err(error) = spawned {
             warn!(error = %error, "could not start a thread to quit; running the step here");
             let current = running.last().map(Arc::clone);
             if let Some(current) = current {
-                run_chain(&work, &current, &finished);
+                run_chain(&work, &current, &finished, &panicked);
             }
         }
     }
@@ -479,7 +539,7 @@ fn run_chains_tracked(chains: Vec<Chain>, deadline: Instant) -> Outcome {
         }
         match done_rx.recv_timeout(remaining) {
             Ok(()) => {}
-            // Every thread is done, or one panicked: the names say which.
+            // The deadline has come, or every thread is done.
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
         }
     }
@@ -487,9 +547,17 @@ fn run_chains_tracked(chains: Vec<Chain>, deadline: Instant) -> Outcome {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone();
+    let panicked = panicked
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    if !panicked.is_empty() {
+        error!(steps = %panicked.join(", "), "a step of quitting panicked");
+    }
     Outcome {
         unfinished: running.iter().filter_map(|current| take(current)).collect(),
         finished,
+        panicked,
     }
 }
 
@@ -501,15 +569,23 @@ fn run_chain(
     work: &Mutex<Option<Chain>>,
     current: &Mutex<Option<&'static str>>,
     finished: &Mutex<Vec<&'static str>>,
+    panicked: &Mutex<Vec<&'static str>>,
 ) {
     let chain = work.lock().unwrap_or_else(PoisonError::into_inner).take();
     for step in chain.into_iter().flatten() {
-        *current.lock().unwrap_or_else(PoisonError::into_inner) = Some(step.name);
-        (step.run)();
-        finished
+        let name = step.name;
+        *current.lock().unwrap_or_else(PoisonError::into_inner) = Some(name);
+        let outcome = if panic::catch_unwind(AssertUnwindSafe(step.run)).is_ok() {
+            finished
+        } else {
+            // Not out of time: reported as a panic by `run_chains_tracked`.
+            // The rest of the chain is still to be done.
+            panicked
+        };
+        outcome
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .push(step.name);
+            .push(name);
     }
     *current.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
@@ -717,11 +793,12 @@ pub fn exited<R: Runtime>(app: &AppHandle<R>) {
     }
 }
 
-/// [`on_finish_now`] for the application.
-pub fn finish_now<R: Runtime>(app: &AppHandle<R>) {
-    if let Some(shutdown) = app.try_state::<Arc<Shutdown>>() {
-        on_finish_now(&shutdown, &Arc::new(App(app.clone())));
-    }
+/// [`on_finish_now`] for the application. Returns whether the workspace
+/// step finished; `true` when there is nothing to quit.
+#[must_use]
+pub fn finish_now<R: Runtime>(app: &AppHandle<R>) -> bool {
+    app.try_state::<Arc<Shutdown>>()
+        .is_none_or(|shutdown| on_finish_now(&shutdown, &Arc::new(App(app.clone()))))
 }
 
 /// termx was asked to show itself (macOS, `RunEvent::Reopen`): see
@@ -760,6 +837,12 @@ mod tests {
         panics: bool,
         /// How long the fake installer of an update takes, if there is one.
         install: Option<Duration>,
+        /// Whether hiding the windows panics.
+        hide_panics: bool,
+        /// Whether the workspace step panics.
+        workspace_panics: bool,
+        /// Whether writing the log out never ends.
+        log_hangs: bool,
         exits: AtomicUsize,
     }
 
@@ -819,6 +902,7 @@ mod tests {
     impl Host for FakeHost {
         fn hide_windows(&self) {
             self.0.note("hide");
+            assert!(!self.0.hide_panics, "hiding the windows panicked");
         }
 
         fn steps(&self, _deadline: Instant) -> Vec<Chain> {
@@ -832,6 +916,7 @@ mod tests {
                 })],
                 vec![Step::new("workspace", move || {
                     workspace.note("workspace started");
+                    assert!(!workspace.workspace_panics, "the save panicked");
                     if workspace.stuck {
                         thread::sleep(Duration::from_secs(3600));
                     }
@@ -862,6 +947,9 @@ mod tests {
 
         fn close_log(&self) {
             self.0.note("log");
+            if self.0.log_hangs {
+                thread::sleep(Duration::from_secs(3600));
+            }
         }
 
         fn exit(&self) {
@@ -1207,13 +1295,141 @@ mod tests {
         let (fake, host) = installing(Duration::ZERO, false, Some(Duration::ZERO));
         let shutdown = Arc::new(Shutdown::default());
 
-        on_finish_now(&shutdown, &host);
+        assert!(on_finish_now(&shutdown, &host), "the workspace was saved");
 
         assert!(fake.event("sessions").is_some());
         assert!(fake.event("log").is_some());
         assert!(fake.event("install started").is_none());
         // What follows does it all again for nothing.
         assert!(!on_exit_requested(&shutdown, &host));
+    }
+
+    #[test]
+    fn finishing_before_an_installer_says_when_the_save_was_abandoned() {
+        let _serial = one_at_a_time();
+        // The restart into an update on Windows: the save never finishes,
+        // so the installer, which ends termx, must not run.
+        let (fake, host) = fake(Duration::ZERO, true);
+        let shutdown = Arc::new(Shutdown::default());
+
+        assert!(!on_finish_now(&shutdown, &host));
+        assert!(fake.event("workspace started").is_some());
+        assert!(fake.event("log").is_some());
+        // Asked again (the work is done): the same answer.
+        assert!(!on_finish_now(&shutdown, &host));
+    }
+
+    #[test]
+    fn finishing_while_quitting_runs_waits_and_tells_whether_it_saved() {
+        let _serial = one_at_a_time();
+        let (fake, host) = fake(Duration::from_millis(300), false);
+        let shutdown = Arc::new(Shutdown::default());
+
+        assert!(on_exit_requested(&shutdown, &host));
+        assert!(on_finish_now(&shutdown, &host));
+        assert!(fake.event("workspace").is_some());
+        // Let the quitting thread end, so that it does not outlive the test.
+        fake.wait_for("exit", Duration::from_secs(5));
+    }
+
+    #[test]
+    fn a_step_that_panics_is_reported_as_a_panic_and_its_final_step_skipped() {
+        let _serial = one_at_a_time();
+        let fake = Arc::new(Fake {
+            workspace_panics: true,
+            install: Some(Duration::ZERO),
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
+        let shutdown = Arc::new(Shutdown::default());
+        let log = crate::test_support::TestLog::new();
+
+        let started = Instant::now();
+        termx_core::diagnostics::tracing::dispatcher::with_default(&log.dispatch, || {
+            on_exit(&shutdown, &host);
+        });
+
+        // At once, not at the deadline.
+        assert!(started.elapsed() < Duration::from_secs(2));
+        assert!(fake.event("sessions").is_some());
+        assert!(fake.event("install started").is_none());
+        assert!(fake.event("log").is_some());
+        assert!(!shutdown.saved());
+        let records = log.finish();
+        let panicked = record(&records, "a step of quitting panicked");
+        assert_eq!(panicked["level"], "ERROR");
+        assert_eq!(panicked["fields"]["steps"], "workspace");
+        assert!(
+            !records
+                .iter()
+                .any(|record| record["msg"]
+                    == "quitting ran out of time; what was left is abandoned"),
+            "{records:?}"
+        );
+        let skipped = record(&records, "a final step of quitting is skipped");
+        assert_eq!(skipped["fields"]["after"], "workspace");
+    }
+
+    #[test]
+    fn a_chain_goes_on_after_a_step_that_panics() {
+        let ran = Arc::new(AtomicBool::new(false));
+        let after = Arc::clone(&ran);
+        let outcome = run_chains_tracked(
+            vec![vec![
+                Step::new("first", || panic!("the first step panicked")),
+                Step::new("second", move || after.store(true, Ordering::SeqCst)),
+            ]],
+            Instant::now() + Duration::from_secs(5),
+        );
+
+        assert!(ran.load(Ordering::SeqCst));
+        assert!(outcome.unfinished.is_empty(), "{:?}", outcome.unfinished);
+        assert_eq!(outcome.panicked, ["first"]);
+        assert_eq!(outcome.finished, ["second"]);
+    }
+
+    #[test]
+    fn a_panic_while_hiding_the_windows_does_not_stop_quitting() {
+        let _serial = one_at_a_time();
+        let fake = Arc::new(Fake {
+            hide_panics: true,
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
+
+        // On the thread of the event loop: the handler returns.
+        let shutdown = Arc::new(Shutdown::default());
+        assert!(on_exit_requested(&shutdown, &host));
+        fake.wait_for("exit", Duration::from_secs(5));
+        assert!(fake.event("workspace").is_some());
+
+        // At the end of the event loop.
+        let (fake, host) = (Arc::clone(&fake), Arc::clone(&host));
+        let shutdown = Arc::new(Shutdown::default());
+        assert!(on_finish_now(&shutdown, &host));
+        assert_eq!(
+            fake.names().iter().filter(|name| *name == "hide").count(),
+            2
+        );
+    }
+
+    #[test]
+    fn the_log_after_a_panic_has_a_time_limit() {
+        let _serial = one_at_a_time();
+        let fake = Arc::new(Fake {
+            panics: true,
+            log_hangs: true,
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
+        let shutdown = Arc::new(Shutdown::default());
+
+        let started = Instant::now();
+        on_exit(&shutdown, &host);
+        let took = started.elapsed();
+
+        assert!(fake.event("log").is_some());
+        assert!(took < LOG_TIME + Duration::from_millis(300), "{took:?}");
     }
 
     #[test]
