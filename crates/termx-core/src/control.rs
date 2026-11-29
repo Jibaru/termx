@@ -15,6 +15,12 @@
 //! What is answered never includes what a terminal printed, what was typed
 //! in it, the command line of a session or the content of a file.
 //!
+//! The `caller` of a request is not checked: any program with the ticket
+//! can name any session. It only chooses defaults (the folder of a new
+//! session, where `open` looks, which session a notification names), and
+//! never allows anything: see "What `caller` is worth" in
+//! `docs/protocol.md`.
+//!
 //! # Limits
 //!
 //! - `notify`: [`NOTIFY_BURST`] at once, then one every
