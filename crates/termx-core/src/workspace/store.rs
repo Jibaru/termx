@@ -30,6 +30,13 @@
 //! one owner and no lost update; the price is that what is opened in a
 //! second instance is not there after a restart.
 //!
+//! An instance that is quitting writes [`QUITTING_FILE`] first (see
+//! [`Store::announce_quit`]), then lets go of the lock once it has saved.
+//! Only when that file is there, and recent, does an instance that finds
+//! the lock taken try again for a moment, to be the primary with the
+//! sessions; otherwise it starts as a secondary at once. The next primary
+//! removes the file.
+//!
 //! # A file that cannot be used
 //!
 //! Whatever is in the file, loading never fails and never panics, and
@@ -75,6 +82,15 @@ pub const STATE_FILE: &str = "state.json";
 
 /// Name of the file whose lock marks the instance that owns the state.
 pub const LOCK_FILE: &str = "state.lock";
+
+/// Name of the file an instance that is quitting writes, before it lets go
+/// of the lock: see [`Store::announce_quit`].
+pub const QUITTING_FILE: &str = "state.quitting";
+
+/// How long after it was written [`QUITTING_FILE`] is believed. Longer
+/// than an instance takes to quit (five seconds at most); an older file
+/// was left by one that never let go of the lock, or died.
+pub const QUITTING_FRESH: Duration = Duration::from_secs(10);
 
 /// The version of the format this build reads and writes.
 pub const CURRENT_VERSION: u32 = 1;
@@ -260,10 +276,12 @@ impl Store {
         Self::open_waiting(dir, Duration::ZERO)
     }
 
-    /// [`open`](Self::open), trying again for up to `wait` while another
-    /// instance holds the lock: one that is quitting lets go of it once
-    /// it has saved (see [`release`](Self::release)), so termx started
-    /// again right after quitting still gets its sessions back.
+    /// [`open`](Self::open), trying again for up to `wait` while the
+    /// instance that holds the lock is quitting: it lets go of it once it
+    /// has saved (see [`release`](Self::release)), so termx started again
+    /// right after quitting still gets its sessions back. An instance that
+    /// is not quitting (see [`announce_quit`](Self::announce_quit)) is not
+    /// waited for: this one starts as a secondary at once.
     #[must_use]
     pub fn open_waiting(dir: &Path, wait: Duration) -> (Self, PersistedState) {
         Self::open_with(dir, MIGRATIONS, CURRENT_VERSION, wait)
@@ -291,8 +309,12 @@ impl Store {
             );
         }
 
-        let lock = match acquire_lock_waiting(&dir.join(LOCK_FILE), wait) {
-            LockOutcome::Acquired(file) => Some(file),
+        let lock = match acquire_lock_waiting(dir, wait) {
+            LockOutcome::Acquired(file) => {
+                // Left by the instance that held the lock before: it is gone.
+                let _ = fs::remove_file(dir.join(QUITTING_FILE));
+                Some(file)
+            }
             LockOutcome::Unsupported => None,
             LockOutcome::Taken => {
                 warn!(
@@ -381,6 +403,30 @@ impl Store {
 }
 
 impl Store {
+    /// Says that this instance is quitting, and lets go of the state
+    /// shortly: termx started meanwhile waits for it instead of starting
+    /// as a secondary. Writes [`QUITTING_FILE`]; does nothing unless this
+    /// store is the [`Primary`](PersistenceMode::Primary) and still holds
+    /// the lock. Call it as soon as quitting starts.
+    ///
+    /// # Errors
+    ///
+    /// The error of the file system. termx started meanwhile then starts as
+    /// a secondary, as it did before.
+    pub fn announce_quit(&self) -> io::Result<()> {
+        let (PersistenceMode::Primary, Some(dir)) = (&self.mode, &self.dir) else {
+            return Ok(());
+        };
+        // Held while writing: `release` waits for it, so the file never
+        // appears after the lock is gone (and the next primary removed it).
+        let held = lock(&self.lock);
+        if self.released.load(Ordering::Acquire) || held.is_none() {
+            return Ok(());
+        }
+        let marker = serde_json::json!({ "pid": std::process::id(), "at": now_ms() });
+        fs::write(dir.join(QUITTING_FILE), marker.to_string())
+    }
+
     /// Lets go of the lock of the state, for good: from now on nothing is
     /// written, and another instance may take the state over. Called once
     /// the last save is done, when termx quits, so that termx started again
@@ -441,17 +487,36 @@ enum LockOutcome {
 /// How often a lock held by another instance is tried again.
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 
-/// [`acquire_lock`], trying again for up to `wait` while it is taken.
-fn acquire_lock_waiting(path: &Path, wait: Duration) -> LockOutcome {
+/// [`acquire_lock`] on the lock of `dir`, trying again for up to `wait`
+/// while it is taken by an instance that is quitting.
+fn acquire_lock_waiting(dir: &Path, wait: Duration) -> LockOutcome {
+    let path = dir.join(LOCK_FILE);
     let deadline = Instant::now().checked_add(wait);
     loop {
-        match acquire_lock(path) {
-            LockOutcome::Taken if deadline.is_some_and(|at| Instant::now() < at) => {
+        match acquire_lock(&path) {
+            LockOutcome::Taken
+                if deadline.is_some_and(|at| Instant::now() < at) && is_quitting(dir, now_ms()) =>
+            {
                 std::thread::sleep(LOCK_RETRY);
             }
             outcome => return outcome,
         }
     }
+}
+
+/// Whether `dir` has a [`QUITTING_FILE`] written within [`QUITTING_FRESH`]
+/// of `now` (milliseconds since the epoch). A file that cannot be read
+/// counts as none.
+fn is_quitting(dir: &Path, now: u64) -> bool {
+    let Ok(bytes) = fs::read(dir.join(QUITTING_FILE)) else {
+        return false;
+    };
+    let at = serde_json::from_slice::<Value>(&bytes)
+        .ok()
+        .and_then(|marker| marker.get("at").and_then(Value::as_u64));
+    let fresh = u64::try_from(QUITTING_FRESH.as_millis()).unwrap_or(u64::MAX);
+    // Either way: a clock set back must not make it fresh for ever.
+    at.is_some_and(|at| now.abs_diff(at) <= fresh)
 }
 
 fn acquire_lock(path: &Path) -> LockOutcome {
@@ -1435,5 +1500,85 @@ mod tests {
             .unwrap(),
             serde_json::json!({ "mode": "disabled", "reason": "why" })
         );
+    }
+
+    #[test]
+    fn a_start_does_not_wait_for_an_instance_that_is_not_quitting() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+
+        // As termx starts: ready to wait for one that quits.
+        let started = Instant::now();
+        let (second, _) = Store::open_waiting(dir.path(), Duration::from_secs(3));
+
+        assert_eq!(*second.mode(), PersistenceMode::Secondary);
+        let took = started.elapsed();
+        assert!(took < Duration::from_millis(500), "{took:?}");
+        // A secondary never says it quits: the primary is not quitting.
+        second.announce_quit().unwrap();
+        assert!(!dir.path().join(QUITTING_FILE).exists());
+        drop(first);
+    }
+
+    #[test]
+    fn a_start_waits_for_an_instance_that_said_it_quits() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+        assert!(first.save(&sample()).unwrap());
+        first.announce_quit().unwrap();
+        assert!(is_quitting(dir.path(), now_ms()));
+        let quitting = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(300));
+            first.release();
+            first
+        });
+
+        let started = Instant::now();
+        let (second, state) = Store::open_waiting(dir.path(), Duration::from_secs(3));
+
+        assert_eq!(*second.mode(), PersistenceMode::Primary);
+        assert_eq!(state, sample());
+        let took = started.elapsed();
+        assert!(took >= Duration::from_millis(250), "{took:?}");
+        assert!(took < Duration::from_secs(2), "{took:?}");
+        // Removed by the new primary, and never written again by the old.
+        assert!(!dir.path().join(QUITTING_FILE).exists());
+        let first = quitting.join().unwrap();
+        first.announce_quit().unwrap();
+        assert!(!dir.path().join(QUITTING_FILE).exists());
+    }
+
+    #[test]
+    fn an_old_or_unreadable_quitting_file_is_not_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+        let marker = dir.path().join(QUITTING_FILE);
+        let now = now_ms();
+        let fresh = u64::try_from(QUITTING_FRESH.as_millis()).unwrap();
+
+        for written in [
+            serde_json::json!({ "pid": 1, "at": now - fresh - 1_000 }).to_string(),
+            // Written by a clock far ahead.
+            serde_json::json!({ "pid": 1, "at": now + fresh + 1_000 }).to_string(),
+            "not json".to_owned(),
+            String::new(),
+        ] {
+            fs::write(&marker, &written).unwrap();
+            assert!(!is_quitting(dir.path(), now), "{written}");
+
+            let started = Instant::now();
+            let (second, _) = Store::open_waiting(dir.path(), Duration::from_secs(3));
+
+            assert_eq!(*second.mode(), PersistenceMode::Secondary, "{written}");
+            let took = started.elapsed();
+            assert!(took < Duration::from_millis(500), "{written}: {took:?}");
+        }
+        fs::write(
+            &marker,
+            serde_json::json!({ "pid": 1, "at": now - 1_000 }).to_string(),
+        )
+        .unwrap();
+        assert!(is_quitting(dir.path(), now));
+        drop(first);
     }
 }

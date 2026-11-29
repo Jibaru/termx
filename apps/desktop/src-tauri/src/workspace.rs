@@ -217,6 +217,13 @@ impl WorkspaceState {
         }
     }
 
+    /// Says that termx is quitting, so that termx started meanwhile waits
+    /// for the state: see [`Workspace::announce_quit`]. Called as soon as
+    /// quitting starts.
+    pub fn announce_quit(&self) {
+        self.workspace.announce_quit();
+    }
+
     /// Saves the workspace and ends every subscription. Called when the
     /// application exits.
     pub fn shutdown(&self) {

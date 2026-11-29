@@ -24,13 +24,24 @@
 //!    and lets go of the state, so that termx started again at once gets
 //!    its sessions. A step still running at the deadline is abandoned, and
 //!    named in a warning.
+//!    The first step says that termx quits (see
+//!    `termx_core::workspace::Workspace::announce_quit`), so that termx
+//!    started again meanwhile waits for the state instead of starting
+//!    without its sessions.
 //! 3. Then the [final steps](Host::final_steps), one after the other, each
 //!    with a time of its own that the deadline does not cut short:
 //!    installing the update the user chose to install on quit, and, on
-//!    macOS, starting termx again when its icon was clicked meanwhile.
-//! 4. The log is written out, and the event loop asked to exit for good.
-//!    If it has not reached `RunEvent::Exit` [`EXIT_FALLBACK`] later, the
-//!    process is ended; once it has, it is left to end on its own.
+//!    macOS, starting termx again when its icon was clicked meanwhile. A
+//!    final step that must follow a step which was abandoned (the update
+//!    follows the save of the workspace) is skipped, with a warning.
+//! 4. The log is written out, and the event loop asked to exit for good,
+//!    unless it has reached `RunEvent::Exit` already (a restart into an
+//!    update does not wait: Tauri ignores holding back its exit). If it
+//!    has not reached it [`EXIT_FALLBACK`] later, the process is ended;
+//!    once it has, it is left to end on its own.
+//!
+//! A panic in that work is caught: the exit and the fallback still follow,
+//! so that no process is left running without a window.
 //!
 //! An exit that does not ask first (macOS ends an application this way on
 //! logout, restart or shutdown) only reaches `RunEvent::Exit`: there the
@@ -40,6 +51,7 @@
 //! A second request to quit while this runs (Cmd+Q again) is held back as
 //! well: the work in progress ends the application.
 
+use std::panic::{self, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -48,7 +60,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use tauri::{AppHandle, Manager, Runtime};
-use termx_core::diagnostics::tracing::{info, warn};
+use termx_core::diagnostics::tracing::{error, info, warn};
 
 /// The longest the steps of quitting and the log take together, from the
 /// moment quitting starts. The [final steps](Host::final_steps) have times
@@ -68,6 +80,9 @@ pub const UPDATE_INSTALL_TIME: Duration = Duration::from_secs(120);
 
 /// The time of the final step that starts termx again (macOS).
 const RELAUNCH_TIME: Duration = Duration::from_secs(2);
+
+/// The name of the step that saves the workspace and lets go of the state.
+const WORKSPACE_STEP: &str = "workspace";
 
 /// The part of [`QUIT_DEADLINE`] kept for writing the log out.
 const LOG_TIME: Duration = Duration::from_millis(500);
@@ -100,6 +115,9 @@ pub type Chain = Vec<Step>;
 pub struct FinalStep {
     step: Step,
     time: Duration,
+    /// The step it must follow: when that one was abandoned, still running,
+    /// this one is skipped.
+    after: Option<&'static str>,
 }
 
 impl FinalStep {
@@ -108,7 +126,16 @@ impl FinalStep {
         Self {
             step: Step::new(name, run),
             time,
+            after: None,
         }
+    }
+
+    /// Runs only if the step named `step` finished before the deadline:
+    /// never while it may still be running.
+    #[must_use]
+    pub fn after(mut self, step: &'static str) -> Self {
+        self.after = Some(step);
+        self
     }
 }
 
@@ -187,6 +214,23 @@ impl Shutdown {
         self.changed.notify_all();
     }
 
+    /// Marks quitting done. Returns whether the event loop has reached
+    /// `RunEvent::Exit` already: then it is not asked to exit again. Under
+    /// the same lock as [`reach_exit`](Self::reach_exit), so that the two
+    /// never miss each other.
+    fn set_done(&self) -> bool {
+        let mut phase = self.phase();
+        *phase = Phase::Done;
+        self.changed.notify_all();
+        self.exit_reached.load(Ordering::SeqCst)
+    }
+
+    /// The event loop has reached `RunEvent::Exit`: it ends the process.
+    fn reach_exit(&self) {
+        let _phase = self.phase();
+        self.exit_reached.store(true, Ordering::SeqCst);
+    }
+
     /// Waits until quitting is done, or until `until` if there is one.
     fn wait_done(&self, until: Option<Instant>) {
         let mut phase = self.phase();
@@ -243,8 +287,14 @@ pub fn on_exit_requested<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) -> bo
             let spawned = thread::Builder::new()
                 .name("termx-quit".to_owned())
                 .spawn(move || {
-                    run(&host_for_thread, started, true);
-                    shutdown_for_thread.set(Phase::Done);
+                    run_guarded(&host_for_thread, started, true);
+                    if shutdown_for_thread.set_done() {
+                        // A restart into an update: Tauri went on to
+                        // `RunEvent::Exit` without waiting, and restarts
+                        // once that is done. Asking for an exit now could
+                        // only end the process in the middle of it.
+                        return;
+                    }
                     host_for_thread.exit();
                     // The event loop ends the process; this only runs if it
                     // never got to `RunEvent::Exit`. Once it has, what runs
@@ -271,7 +321,7 @@ pub fn on_exit_requested<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) -> bo
 /// process ends: does the work of quitting if nothing started it, or waits
 /// for the work in progress to be done.
 pub fn on_exit<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>) {
-    shutdown.exit_reached.store(true, Ordering::SeqCst);
+    shutdown.reach_exit();
     finish(shutdown, host, true);
 }
 
@@ -289,9 +339,22 @@ fn finish<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>, final_steps: bool) {
         Begin::Running(_) => shutdown.wait_done(None),
         Begin::Started(started) => {
             host.hide_windows();
-            run(host, started, final_steps);
+            run_guarded(host, started, final_steps);
             shutdown.set(Phase::Done);
         }
+    }
+}
+
+/// [`run`], whose panic is caught and logged: what follows (the exit, and
+/// the fallback that ends the process) must happen whatever went wrong.
+fn run_guarded<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
+    if panic::catch_unwind(AssertUnwindSafe(|| run(host, started, final_steps))).is_ok() {
+        return;
+    }
+    error!("quitting failed; termx exits anyway");
+    // The log may not be written out yet: the last chance to.
+    if panic::catch_unwind(AssertUnwindSafe(|| host.close_log())).is_err() {
+        eprintln!("termx: the log could not be written out before exiting");
     }
 }
 
@@ -301,23 +364,35 @@ fn finish<H: Host>(shutdown: &Arc<Shutdown>, host: &Arc<H>, final_steps: bool) {
 fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
     let deadline = started.checked_add(QUIT_DEADLINE).unwrap_or(started);
     let steps_deadline = deadline.checked_sub(LOG_TIME).unwrap_or(deadline);
-    let unfinished = run_chains(host.steps(steps_deadline), steps_deadline);
-    let elapsed_ms = millis(started.elapsed());
-    if !unfinished.is_empty() {
+    let outcome = run_chains_tracked(host.steps(steps_deadline), steps_deadline);
+    let steps_ms = millis(started.elapsed());
+    if !outcome.unfinished.is_empty() {
         warn!(
-            steps = %unfinished.join(", "),
+            steps = %outcome.unfinished.join(", "),
             deadline_ms = millis(QUIT_DEADLINE),
             "quitting ran out of time; what was left is abandoned"
         );
     }
-    info!(elapsed_ms, "termx exited after {elapsed_ms} ms");
+    info!(steps_ms, "the steps of quitting took {steps_ms} ms");
     if final_steps {
         let steps = host.final_steps();
         if !steps.is_empty() {
             host.flush_log();
         }
-        for FinalStep { step, time } in steps {
+        for FinalStep { step, time, after } in steps {
             let name = step.name;
+            if let Some(after) = after
+                && !outcome.finished.contains(&after)
+            {
+                // Never while it may still be running: an installer could
+                // end termx, or replace it, in the middle of the save.
+                warn!(
+                    step = name,
+                    after,
+                    "a final step of quitting is skipped: what it must follow did not finish in time"
+                );
+                continue;
+            }
             let until = Instant::now().checked_add(time).unwrap_or(deadline);
             if !run_chains(vec![vec![step]], until).is_empty() {
                 warn!(
@@ -328,6 +403,9 @@ fn run<H: Host>(host: &Arc<H>, started: Instant, final_steps: bool) {
             }
         }
     }
+    // After the final steps: the time termx really took.
+    let elapsed_ms = millis(started.elapsed());
+    info!(elapsed_ms, steps_ms, "termx exited after {elapsed_ms} ms");
     let log_host = Arc::clone(host);
     let log_deadline = Instant::now()
         .checked_add(LOG_TIME)
@@ -350,6 +428,20 @@ fn millis(duration: Duration) -> u64 {
 /// all done or `deadline` has come. Returns the names of the steps that
 /// were still running then, which are left to finish on their own.
 pub fn run_chains(chains: Vec<Chain>, deadline: Instant) -> Vec<&'static str> {
+    run_chains_tracked(chains, deadline).unfinished
+}
+
+/// What [`run_chains_tracked`] found at the deadline.
+struct Outcome {
+    /// The steps still running, one per chain that was not done.
+    unfinished: Vec<&'static str>,
+    /// The steps that had finished.
+    finished: Vec<&'static str>,
+}
+
+/// [`run_chains`], telling which steps finished as well.
+fn run_chains_tracked(chains: Vec<Chain>, deadline: Instant) -> Outcome {
+    let finished = Arc::new(Mutex::new(Vec::new()));
     let (done_tx, done_rx) = mpsc::channel::<()>();
     let mut running: Vec<Arc<Mutex<Option<&'static str>>>> = Vec::new();
     for chain in chains {
@@ -361,17 +453,18 @@ pub fn run_chains(chains: Vec<Chain>, deadline: Instant) -> Vec<&'static str> {
         // Kept here as well, to be run on this thread if no thread starts.
         let work = Arc::new(Mutex::new(Some(chain)));
         let (thread_work, done) = (Arc::clone(&work), done_tx.clone());
+        let thread_finished = Arc::clone(&finished);
         let spawned = thread::Builder::new()
             .name("termx-quit-step".to_owned())
             .spawn(move || {
-                run_chain(&thread_work, &current);
+                run_chain(&thread_work, &current, &thread_finished);
                 let _ = done.send(());
             });
         if let Err(error) = spawned {
             warn!(error = %error, "could not start a thread to quit; running the step here");
             let current = running.last().map(Arc::clone);
             if let Some(current) = current {
-                run_chain(&work, &current);
+                run_chain(&work, &current, &finished);
             }
         }
     }
@@ -390,18 +483,33 @@ pub fn run_chains(chains: Vec<Chain>, deadline: Instant) -> Vec<&'static str> {
             Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
         }
     }
-    running.iter().filter_map(|current| take(current)).collect()
+    let finished = finished
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone();
+    Outcome {
+        unfinished: running.iter().filter_map(|current| take(current)).collect(),
+        finished,
+    }
 }
 
 fn take(current: &Mutex<Option<&'static str>>) -> Option<&'static str> {
     *current.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn run_chain(work: &Mutex<Option<Chain>>, current: &Mutex<Option<&'static str>>) {
+fn run_chain(
+    work: &Mutex<Option<Chain>>,
+    current: &Mutex<Option<&'static str>>,
+    finished: &Mutex<Vec<&'static str>>,
+) {
     let chain = work.lock().unwrap_or_else(PoisonError::into_inner).take();
     for step in chain.into_iter().flatten() {
         *current.lock().unwrap_or_else(PoisonError::into_inner) = Some(step.name);
         (step.run)();
+        finished
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(step.name);
     }
     *current.lock().unwrap_or_else(PoisonError::into_inner) = None;
 }
@@ -474,6 +582,7 @@ impl<R: Runtime> Host for App<R> {
         let config = self.0.clone();
         let claude = self.0.clone();
         let workspace = self.0.clone();
+        let announce = self.0.clone();
         vec![
             // No shell may outlive the application.
             vec![Step::new("sessions", move || {
@@ -493,6 +602,16 @@ impl<R: Runtime> Host for App<R> {
                 }
             })],
             vec![
+                // First of all: termx started again meanwhile waits for the
+                // state, which is let go of below, instead of starting
+                // without its sessions.
+                Step::new("announce quit", move || {
+                    if let Some(workspace) =
+                        announce.try_state::<crate::workspace::WorkspaceState>()
+                    {
+                        workspace.announce_quit();
+                    }
+                }),
                 // The hooks of the sessions that are ending, then no more
                 // reports: the workspace saves what is to be restored, and
                 // lets go of the state.
@@ -502,7 +621,7 @@ impl<R: Runtime> Host for App<R> {
                         claude.shutdown();
                     }
                 }),
-                Step::new("workspace", move || {
+                Step::new(WORKSPACE_STEP, move || {
                     if let Some(workspace) =
                         workspace.try_state::<crate::workspace::WorkspaceState>()
                     {
@@ -518,12 +637,18 @@ impl<R: Runtime> Host for App<R> {
         let updates = self.0.clone();
         if self.0.try_state::<crate::updates::UpdatesState>().is_some() {
             // Only does something when the user chose Update on quit. On
-            // Windows its installer ends termx here.
-            steps.push(FinalStep::new("update", UPDATE_INSTALL_TIME, move || {
-                if let Some(state) = updates.try_state::<crate::updates::UpdatesState>() {
-                    state.0.install_on_exit();
-                }
-            }));
+            // Windows its installer ends termx here. Never while the save
+            // may still be under way: skipped, with a warning, when it was
+            // abandoned at the deadline. The update is found again, and
+            // offered, the next time termx runs.
+            steps.push(
+                FinalStep::new("update", UPDATE_INSTALL_TIME, move || {
+                    if let Some(state) = updates.try_state::<crate::updates::UpdatesState>() {
+                        state.0.install_on_exit();
+                    }
+                })
+                .after(WORKSPACE_STEP),
+            );
         }
         let relaunch = self
             .0
@@ -629,6 +754,10 @@ mod tests {
         sessions: Duration,
         /// Whether the workspace step never finishes.
         stuck: bool,
+        /// How long the workspace step takes, when it finishes.
+        save: Duration,
+        /// Whether the steps cannot even be listed: a panic.
+        panics: bool,
         /// How long the fake installer of an update takes, if there is one.
         install: Option<Duration>,
         exits: AtomicUsize,
@@ -693,6 +822,7 @@ mod tests {
         }
 
         fn steps(&self, _deadline: Instant) -> Vec<Chain> {
+            assert!(!self.0.panics, "the steps of quitting panicked");
             let (sessions, workspace) = (Arc::clone(&self.0), Arc::clone(&self.0));
             vec![
                 vec![Step::new("sessions", move || {
@@ -705,6 +835,7 @@ mod tests {
                     if workspace.stuck {
                         thread::sleep(Duration::from_secs(3600));
                     }
+                    thread::sleep(workspace.save);
                     workspace.note("workspace");
                 })],
             ]
@@ -715,15 +846,14 @@ mod tests {
                 return Vec::new();
             };
             let fake = Arc::clone(&self.0);
-            vec![FinalStep::new(
-                "update",
-                time + Duration::from_secs(5),
-                move || {
+            vec![
+                FinalStep::new("update", time + Duration::from_secs(5), move || {
                     fake.note("install started");
                     thread::sleep(time);
                     fake.note("install");
-                },
-            )]
+                })
+                .after("workspace"),
+            ]
         }
 
         fn flush_log(&self) {
@@ -874,13 +1004,35 @@ mod tests {
         assert_eq!(warning["fields"]["steps"], "workspace");
     }
 
+    /// The one record of `records` whose message starts with `message`.
+    fn record<'a>(records: &'a [serde_json::Value], message: &str) -> &'a serde_json::Value {
+        let found: Vec<&serde_json::Value> = records
+            .iter()
+            .filter(|record| {
+                record["msg"]
+                    .as_str()
+                    .is_some_and(|msg| msg.starts_with(message))
+            })
+            .collect();
+        assert_eq!(found.len(), 1, "{message}: {records:?}");
+        found[0]
+    }
+
     #[test]
     fn an_update_installs_after_the_state_is_saved_and_is_never_cut_short() {
         let _serial = one_at_a_time();
-        // The steps use up the whole deadline, and the installer takes
-        // longer than what is left of it, and than the fallback.
+        // The save finishes just before the deadline of the steps, and the
+        // installer takes longer than what is left of the deadline, and
+        // than the fallback.
         let install = EXIT_FALLBACK + Duration::from_millis(500);
-        let (fake, host) = installing(Duration::from_millis(100), true, Some(install));
+        let save = QUIT_DEADLINE - LOG_TIME - Duration::from_millis(700);
+        let fake = Arc::new(Fake {
+            sessions: Duration::from_millis(100),
+            save,
+            install: Some(install),
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
         let shutdown = Arc::new(Shutdown::default());
 
         let started = Instant::now();
@@ -894,15 +1046,23 @@ mod tests {
                 .position(|name| name == what)
                 .unwrap_or_else(|| panic!("no {what}: {names:?}"))
         };
+        // Saved, completely, before the installer starts.
         assert!(position("sessions") < position("install started"));
-        // Saved (or given up on at the deadline) first; the log is written
-        // out before the installer, which may end termx on Windows.
+        assert!(position("workspace") < position("install started"));
+        let (_, saved_at) = fake.event("workspace").unwrap();
+        let (_, install_started_at) = fake.event("install started").unwrap();
+        assert!(saved_at <= install_started_at);
+        assert!(saved_at.duration_since(started) >= save);
+        // The log is written out before the installer, which may end termx
+        // on Windows.
         assert!(position("flush") < position("install started"));
         assert!(position("install") < position("log"));
         assert!(position("log") < position("exit"));
         assert!(fake.event("end process").is_none(), "{names:?}");
+        // Past the deadline, and not cut short.
         let (_, installed_at) = fake.event("install").unwrap();
         assert!(installed_at.duration_since(started) > QUIT_DEADLINE);
+        assert!(installed_at.duration_since(install_started_at) >= install);
         assert!(exit_at >= installed_at);
 
         // The event loop reaches `RunEvent::Exit`: the fallback stands down,
@@ -910,6 +1070,122 @@ mod tests {
         on_exit(&shutdown, &host);
         thread::sleep(EXIT_FALLBACK + Duration::from_millis(300));
         assert!(fake.event("end process").is_none());
+    }
+
+    #[test]
+    fn an_update_is_not_installed_while_the_save_is_still_running() {
+        let _serial = one_at_a_time();
+        // The save never finishes: it is abandoned at the deadline, and
+        // still running when the final steps come.
+        let (fake, host) = installing(Duration::ZERO, true, Some(Duration::ZERO));
+        let shutdown = Arc::new(Shutdown::default());
+        let log = crate::test_support::TestLog::new();
+
+        let started = Instant::now();
+        termx_core::diagnostics::tracing::dispatcher::with_default(&log.dispatch, || {
+            on_exit(&shutdown, &host);
+        });
+        let took = started.elapsed();
+
+        assert!(fake.event("workspace started").is_some());
+        assert!(fake.event("workspace").is_none());
+        assert!(
+            fake.event("install started").is_none(),
+            "{:?}",
+            fake.names()
+        );
+        assert!(fake.event("log").is_some());
+        assert!(
+            took <= QUIT_DEADLINE + Duration::from_millis(200),
+            "{took:?}"
+        );
+        let records = log.finish();
+        let skipped = record(&records, "a final step of quitting is skipped");
+        assert_eq!(skipped["level"], "WARN");
+        assert_eq!(skipped["fields"]["step"], "update");
+        assert_eq!(skipped["fields"]["after"], "workspace");
+    }
+
+    #[test]
+    fn the_exit_is_logged_with_the_time_of_the_final_steps() {
+        let _serial = one_at_a_time();
+        let install = Duration::from_millis(400);
+        let (fake, host) = installing(Duration::ZERO, false, Some(install));
+        let shutdown = Arc::new(Shutdown::default());
+        let log = crate::test_support::TestLog::new();
+
+        termx_core::diagnostics::tracing::dispatcher::with_default(&log.dispatch, || {
+            on_exit(&shutdown, &host);
+        });
+
+        assert!(fake.event("install").is_some());
+        let records = log.finish();
+        let steps = record(&records, "the steps of quitting took ");
+        let exited = record(&records, "termx exited after ");
+        let steps_ms = steps["fields"]["steps_ms"].as_u64().unwrap();
+        let elapsed_ms = exited["fields"]["elapsed_ms"].as_u64().unwrap();
+        assert_eq!(exited["fields"]["steps_ms"].as_u64(), Some(steps_ms));
+        assert!(
+            elapsed_ms >= steps_ms + millis(install),
+            "{elapsed_ms} {steps_ms}"
+        );
+    }
+
+    #[test]
+    fn a_restart_that_did_not_wait_is_not_asked_to_exit_again() {
+        let _serial = one_at_a_time();
+        // A restart into an update: Tauri ignores holding back its exit,
+        // and goes on to `RunEvent::Exit` while quitting runs elsewhere.
+        let (fake, host) = fake(Duration::from_millis(300), false);
+        let shutdown = Arc::new(Shutdown::default());
+
+        assert!(on_exit_requested(&shutdown, &host));
+        on_exit(&shutdown, &host);
+
+        // `RunEvent::Exit` waited for the work, which is all done.
+        assert!(fake.event("sessions").is_some());
+        assert!(fake.event("log").is_some());
+        // The quitting thread neither asks for an exit (Tauri could end the
+        // process in the middle of the restart) nor ends the process.
+        thread::sleep(EXIT_FALLBACK + Duration::from_millis(300));
+        assert_eq!(fake.exits.load(Ordering::SeqCst), 0, "{:?}", fake.names());
+        assert!(fake.event("end process").is_none());
+    }
+
+    #[test]
+    fn a_panic_while_quitting_still_ends_in_the_exit_and_the_fallback() {
+        let _serial = one_at_a_time();
+        let fake = Arc::new(Fake {
+            panics: true,
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
+        let shutdown = Arc::new(Shutdown::default());
+
+        assert!(on_exit_requested(&shutdown, &host));
+
+        let (_, exit_at) = fake.wait_for("exit", Duration::from_secs(5));
+        let (_, ended_at) = fake.wait_for("end process", EXIT_FALLBACK + Duration::from_secs(2));
+        assert!(ended_at.duration_since(exit_at) >= EXIT_FALLBACK);
+        // The log is written out all the same.
+        assert!(fake.event("log").is_some());
+        assert!(!on_exit_requested(&shutdown, &host));
+    }
+
+    #[test]
+    fn a_panic_while_quitting_at_the_end_of_the_event_loop_is_caught() {
+        let _serial = one_at_a_time();
+        let fake = Arc::new(Fake {
+            panics: true,
+            ..Fake::default()
+        });
+        let host = Arc::new(FakeHost(Arc::clone(&fake)));
+        let shutdown = Arc::new(Shutdown::default());
+
+        on_exit(&shutdown, &host);
+
+        assert!(fake.event("log").is_some());
+        assert!(!on_exit_requested(&shutdown, &host));
     }
 
     #[test]

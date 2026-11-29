@@ -84,6 +84,28 @@ export const MAX_HIGHLIGHT_LINES = 20_000;
 
 let core: Promise<HLJSApi> | null = null;
 const loaded = new Map<string, Promise<boolean>>();
+/** Loads of highlight.js or of a language that have not finished yet. */
+const inFlight = new Set<Promise<unknown>>();
+
+function track<T>(work: Promise<T>): Promise<T> {
+  inFlight.add(work);
+  const done = () => {
+    inFlight.delete(work);
+  };
+  work.then(done, done);
+  return work;
+}
+
+/**
+ * Resolves once no load of highlight.js or of a language is under way. For
+ * tests: a test that ends while one runs would otherwise let the import
+ * finish after its environment is gone.
+ */
+export async function highlightingIdle(): Promise<void> {
+  while (inFlight.size > 0) {
+    await Promise.allSettled([...inFlight]);
+  }
+}
 
 /** The name highlight.js knows `language` by, if termx highlights it. */
 export function languageOf(language: string | undefined): string | null {
@@ -125,7 +147,7 @@ export async function highlightLines(
   const name = languageOf(language);
   if (name === null || text.length > MAX_HIGHLIGHT_BYTES) return null;
   if (countLines(text) > MAX_HIGHLIGHT_LINES) return null;
-  const hljs = await ready(name);
+  const hljs = await track(ready(name));
   if (!hljs) return null;
   try {
     return splitHtmlLines(hljs.highlight(text, { language: name, ignoreIllegals: true }).value);

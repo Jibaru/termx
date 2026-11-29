@@ -1158,6 +1158,8 @@ fn termx_started_while_another_quits_waits_for_its_state() {
     let app = folders.make("app");
     let first = Workspace::open(quiet(Some(&folders.state_dir())));
     let session = create(&first, SessionKind::Shell, &app);
+    // As soon as quitting starts; the state is let go of once saved.
+    first.announce_quit();
     let quitting = std::thread::spawn(move || {
         std::thread::sleep(Duration::from_millis(500));
         first.shutdown();
@@ -1171,9 +1173,32 @@ fn termx_started_while_another_quits_waits_for_its_state() {
 
     assert_eq!(second.persistence(), PersistenceMode::Primary);
     assert_eq!(second.snapshot().sessions[0].id, session.id);
-    assert!(started.elapsed() < Duration::from_secs(3));
+    let took = started.elapsed();
+    assert!(took >= Duration::from_millis(400), "{took:?}");
+    assert!(took < Duration::from_secs(3), "{took:?}");
     second.shutdown();
     drop(quitting.join().unwrap());
+}
+
+#[test]
+fn a_second_instance_started_on_purpose_is_not_kept_waiting() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let first = Workspace::open(quiet(Some(&folders.state_dir())));
+    create(&first, SessionKind::Shell, &app);
+
+    // The first one runs on, and never says it quits.
+    let mut config = quiet(Some(&folders.state_dir()));
+    config.lock_wait = Duration::from_secs(5);
+    let started = Instant::now();
+    let second = Workspace::open(config);
+
+    assert_eq!(second.persistence(), PersistenceMode::Secondary);
+    assert!(second.snapshot().sessions.is_empty());
+    let took = started.elapsed();
+    assert!(took < Duration::from_millis(500), "{took:?}");
+    second.shutdown();
+    first.shutdown();
 }
 
 #[test]

@@ -62,10 +62,11 @@ pub const GIT_DETECT_BUDGET: Duration = Duration::from_secs(2);
 /// to stop, and then for the last save, before it gives up on each.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
-/// How long a workspace that finds its state taken by another instance
-/// tries again before it starts as a secondary one: an instance that is
-/// quitting lets go of the state once it has saved, a moment after its
-/// window is gone (see [`Workspace::shutdown`]).
+/// How long a workspace that finds its state taken by an instance that is
+/// quitting tries again before it starts as a secondary one: that instance
+/// lets go of the state once it has saved, a moment after its window is
+/// gone (see [`Workspace::announce_quit`] and [`Workspace::shutdown`]). An
+/// instance that is not quitting is not waited for.
 pub const LOCK_WAIT: Duration = Duration::from_secs(3);
 
 /// How long the script of a session has to say that it runs its command
@@ -2041,6 +2042,17 @@ impl Workspace {
     /// The error of the file system. The state file is then unchanged.
     pub fn flush(&self) -> io::Result<bool> {
         self.shared.flush()
+    }
+
+    /// Says that termx is quitting: termx started again before this
+    /// workspace has [shut down](Self::shutdown) waits up to
+    /// [`WorkspaceConfig::lock_wait`] for its state instead of starting as a
+    /// secondary instance. Call it as soon as quitting starts. Does nothing
+    /// unless this workspace owns the state.
+    pub fn announce_quit(&self) {
+        if let Err(error) = self.shared.store.announce_quit() {
+            warn!(error = %error, "could not say that termx is quitting; termx started meanwhile will not wait for the state");
+        }
     }
 
     /// Stops the thread of the workspace, saves, and ends every
