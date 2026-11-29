@@ -54,11 +54,25 @@ use crate::workspace::{
 };
 pub use termx_protocol::service::{Applied, ConfigError, ConfigService};
 
-/// How many notifications may be asked for at once.
+/// How many notifications may be asked for at once, all sessions together.
 pub const NOTIFY_BURST: u32 = 3;
 
-/// How often a notification may be asked for after the burst.
+/// How often a notification may be asked for after the burst, all
+/// sessions together.
 pub const NOTIFY_INTERVAL: Duration = Duration::from_secs(10);
+
+/// How many notifications one session may ask for at once.
+pub const NOTIFY_SESSION_BURST: u32 = 2;
+
+/// How often one session may ask for a notification after its burst.
+pub const NOTIFY_SESSION_INTERVAL: Duration = Duration::from_secs(60);
+
+/// The most sessions whose notifications are counted; past it the counts
+/// start again (the global limit still holds).
+const MAX_COUNTED_SESSIONS: usize = 512;
+
+/// The longest session name in the title of a notification.
+const MAX_SESSION_NAME_CHARS: usize = 40;
 
 /// The longest path `open` takes, in bytes.
 pub const MAX_PATH_BYTES: usize = 4096;
@@ -132,6 +146,8 @@ pub struct Controller {
     ui: Arc<dyn Ui>,
     home: Option<PathBuf>,
     notify_limit: Mutex<RateLimiter>,
+    /// Per calling session (`""` for none).
+    session_limits: Mutex<std::collections::HashMap<String, RateLimiter>>,
     preview: Arc<Mutex<Preview>>,
     /// One second of a preview; shorter in tests.
     preview_second: Duration,
@@ -162,6 +178,7 @@ impl Controller {
             ui,
             home: std::env::home_dir(),
             notify_limit: Mutex::new(RateLimiter::new(NOTIFY_BURST, NOTIFY_INTERVAL)),
+            session_limits: Mutex::new(std::collections::HashMap::new()),
             preview: Arc::new(Mutex::new(Preview::default())),
             preview_second: Duration::from_secs(1),
             previews: AtomicU64::new(0),
@@ -352,42 +369,93 @@ impl Controller {
                         })?;
                 Ok(Response::with_result(&opened))
             }
-            Op::Notify { title, body } => {
-                let title = notification_text(&title, MAX_TITLE_CHARS, false)
-                    .filter(|title| !title.is_empty())
-                    .ok_or_else(|| {
-                        Refusal::new(
-                            ErrorKind::Invalid,
-                            format!(
-                                "a title is 1 to {MAX_TITLE_CHARS} characters on one line, without control characters"
-                            ),
-                        )
-                    })?;
-                let body = notification_text(body.as_deref().unwrap_or(""), MAX_BODY_CHARS, true)
-                    .ok_or_else(|| {
-                        Refusal::new(
-                            ErrorKind::Invalid,
-                            format!(
-                                "a body is at most {MAX_BODY_CHARS} characters, without control characters"
-                            ),
-                        )
-                    })?;
-                if let Err(wait) = lock(&self.notify_limit).take(Instant::now()) {
-                    let seconds = u32::try_from(wait.as_secs()).unwrap_or(u32::MAX).max(1);
-                    return Err(Refusal {
-                        kind: ErrorKind::RateLimited,
-                        message: format!("too many notifications: try again in {seconds} s"),
-                        details: serde_json::to_value(RetryAfter {
-                            retry_after_seconds: seconds,
-                        })
-                        .ok(),
-                    });
-                }
-                self.ui
-                    .notify(&title, &body, caller.map(|caller| &caller.id));
-                Ok(Response::with_result(&serde_json::json!({})))
-            }
+            Op::Notify { title, body } => self.notify(&title, body.as_deref(), caller),
         }
+    }
+
+    /// Shows a notification a program asked for: see `notify` in
+    /// `docs/protocol.md`.
+    fn notify(
+        &self,
+        title: &str,
+        body: Option<&str>,
+        caller: Option<&Session>,
+    ) -> Result<Response, Refusal> {
+        let too_long = |text: &str, max: usize| clean_text(text, true).chars().count() > max;
+        if too_long(title, MAX_TITLE_CHARS) || title.contains('\n') {
+            return Err(Refusal::new(
+                ErrorKind::Invalid,
+                format!("a title is 1 to {MAX_TITLE_CHARS} characters on one line"),
+            ));
+        }
+        if too_long(body.unwrap_or(""), MAX_BODY_CHARS) {
+            return Err(Refusal::new(
+                ErrorKind::Invalid,
+                format!("a body is at most {MAX_BODY_CHARS} characters"),
+            ));
+        }
+        let title = clean_text(title, false);
+        if title.is_empty() {
+            return Err(Refusal::new(
+                ErrorKind::Invalid,
+                "a title needs at least one visible character",
+            ));
+        }
+        let body = clean_text(body.unwrap_or(""), true);
+        // The user turned them off: a program does not turn them back on.
+        if let Some(config) = &self.config
+            && let Ok((Value::Bool(false), _)) = config.get(Some("notifications.enabled"))
+        {
+            return Err(Refusal::new(
+                ErrorKind::Unavailable,
+                "the user turned notifications off in termx (notifications.enabled): none was shown",
+            ));
+        }
+        let now = Instant::now();
+        let session_wait = {
+            let mut limits = lock(&self.session_limits);
+            if limits.len() >= MAX_COUNTED_SESSIONS {
+                limits.clear();
+            }
+            limits
+                .entry(
+                    caller
+                        .map(|caller| caller.id.to_string())
+                        .unwrap_or_default(),
+                )
+                .or_insert_with(|| RateLimiter::new(NOTIFY_SESSION_BURST, NOTIFY_SESSION_INTERVAL))
+                .take(now)
+        };
+        if let Err(wait) = session_wait.and_then(|()| lock(&self.notify_limit).take(now)) {
+            let seconds = u32::try_from(wait.as_secs()).unwrap_or(u32::MAX).max(1);
+            return Err(Refusal {
+                kind: ErrorKind::RateLimited,
+                message: format!("too many notifications: try again in {seconds} s"),
+                details: serde_json::to_value(RetryAfter {
+                    retry_after_seconds: seconds,
+                })
+                .ok(),
+            });
+        }
+        // Always said to come from termx and from which session, so that a
+        // program cannot pass for the system or another application.
+        let from: String = match caller {
+            Some(caller) => {
+                let name = clean_text(&self.info(caller, &[], None).title, false);
+                let mut name: String = name.chars().take(MAX_SESSION_NAME_CHARS).collect();
+                if name.is_empty() {
+                    name = "a session".to_owned();
+                }
+                name
+            }
+            None => "a program".to_owned(),
+        };
+        self.ui.notify(
+            &format!("termx · {from}: {title}"),
+            &body,
+            caller.map(|caller| &caller.id),
+        );
+        Ok(Response::with_result(&serde_json::json!({})))
     }
 
     /// Opens the Claude Code session that configures termx in the folder
@@ -789,12 +857,38 @@ fn starting_a_program_needs_the_user() -> Refusal {
     }
 }
 
-/// `text` trimmed, if it is at most `max` characters without control
-/// characters (new lines allowed when `lines`).
-fn notification_text(text: &str, max: usize, lines: bool) -> Option<String> {
-    let text = text.trim();
-    let allowed = |c: char| !c.is_control() || (lines && c == '\n');
-    (text.chars().count() <= max && text.chars().all(allowed)).then(|| text.to_owned())
+/// Whether `c` is invisible, or changes the direction or the shape of the
+/// text around it: format characters (Cf), bidirectional controls, zero
+/// widths, tags. A notification could otherwise show something else than
+/// it says.
+fn is_invisible(c: char) -> bool {
+    matches!(c,
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}' | '\u{17B4}' | '\u{17B5}'
+        | '\u{180B}'..='\u{180F}' | '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0F}' | '\u{FEFF}' | '\u{FFA0}'
+        | '\u{FFF9}'..='\u{FFFB}' | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}')
+}
+
+/// `text` as a notification shows it: without control characters (new
+/// lines kept when `lines`), invisible or bidirectional characters, and
+/// with nothing a notification server could make a link or markup of
+/// (`://` is written `[:]//`, `<`, `>` and `&` as look-alikes). Trimmed.
+fn clean_text(text: &str, lines: bool) -> String {
+    let kept: String = text
+        .chars()
+        .filter(|c| !is_invisible(*c))
+        .map(|c| match c {
+            '\n' if lines => '\n',
+            '\t' => ' ',
+            '<' => '\u{2039}',
+            '>' => '\u{203A}',
+            '&' => '\u{FF06}',
+            c if c.is_control() => ' ',
+            c => c,
+        })
+        .collect();
+    kept.replace("://", "[:]//").trim().to_owned()
 }
 
 /// Whether two paths name the same folder.

@@ -56,24 +56,24 @@ ask you instead. Claude can still read them.
 
 Inside a terminal of termx (and in Claude's Bash tool):
 
-| Command                                                              | What it does                                                                           |
-| -------------------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| `termx config get [key]`                                             | The configuration in effect, or one key or table of it.                                |
-| `termx config set <key> <value> [--dry-run]`                         | Changes a key; the value is JSON when it reads as JSON (`16`, `true`), text otherwise. |
-| `termx config unset <key> [--dry-run]`                               | Removes a key from the file: its default again.                                        |
-| `termx config path`                                                  | The path of `config.toml`.                                                             |
-| `termx config validate [file]`                                       | Checks a file (the one in use by default).                                             |
-| `termx config schema`                                                | The JSON Schema of `config.toml`.                                                      |
-| `termx theme list`                                                   | The themes; the current one is marked with `*`.                                        |
-| `termx theme preview <name> [--seconds N]`                           | Shows a theme for a while without saving it.                                           |
-| `termx theme keep` / `termx theme revert`                            | Saves the theme previewed, or goes back now.                                           |
-| `termx theme set <name>`                                             | Saves a theme.                                                                         |
-| `termx keys list`                                                    | Actions, their keys, and the reserved keys.                                            |
-| `termx keys set <action> <chord>` / `termx keys reset <action>`      | Binds a chord (`cmd+shift+t`, `none`), or gives the default back.                      |
-| `termx session list`                                                 | Sessions: identifier, kind, state, title, folder.                                      |
-| `termx session new [--kind claude\|shell] [--cwd DIR] [--name NAME]` | Opens a session and shows it.                                                          |
-| `termx open <path[:line[:column]]>`                                  | Shows a file in the preview pane, next to this session.                                |
-| `termx notify <title> [body]`                                        | A notification of the system; a few at once, then one every 10 s.                      |
+| Command                                                              | What it does                                                                                         |
+| -------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `termx config get [key]`                                             | The configuration in effect, or one key or table of it.                                              |
+| `termx config set <key> <value> [--dry-run]`                         | Changes a key; the value is JSON when it reads as JSON (`16`, `true`), text otherwise.               |
+| `termx config unset <key> [--dry-run]`                               | Removes a key from the file: its default again.                                                      |
+| `termx config path`                                                  | The path of `config.toml`.                                                                           |
+| `termx config validate [file]`                                       | Checks a file (the one in use by default).                                                           |
+| `termx config schema`                                                | The JSON Schema of `config.toml`.                                                                    |
+| `termx theme list`                                                   | The themes; the current one is marked with `*`.                                                      |
+| `termx theme preview <name> [--seconds N]`                           | Shows a theme for a while without saving it.                                                         |
+| `termx theme keep` / `termx theme revert`                            | Saves the theme previewed, or goes back now.                                                         |
+| `termx theme set <name>`                                             | Saves a theme.                                                                                       |
+| `termx keys list`                                                    | Actions, their keys, and the reserved keys.                                                          |
+| `termx keys set <action> <chord>` / `termx keys reset <action>`      | Binds a chord (`cmd+shift+t`, `none`), or gives the default back.                                    |
+| `termx session list`                                                 | Sessions: identifier, kind, state, title, folder.                                                    |
+| `termx session new [--kind claude\|shell] [--cwd DIR] [--name NAME]` | Opens a session and shows it.                                                                        |
+| `termx open <path[:line[:column]]>`                                  | Shows a file in the preview pane, next to this session.                                              |
+| `termx notify <title> [body]`                                        | A notification of the system, titled `termx · <session>:`; 2 at once per session, then one a minute. |
 
 `--json` prints JSON for programs (errors as `{"error": {"kind",
 "message", "details"}}`), and `--help` works on every command.

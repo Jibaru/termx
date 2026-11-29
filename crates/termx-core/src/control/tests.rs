@@ -724,30 +724,131 @@ fn a_file_is_opened_through_the_preview_of_the_calling_session() {
 }
 
 #[test]
-fn notifications_are_checked_and_limited() {
+fn notifications_are_cleaned_and_say_they_come_from_termx_and_the_session() {
     let f = fixture();
-    let notify = |title: &str| {
-        f.controller.answer(
+    let mut new = NewSession::new(SessionKind::Shell, f.dir.path());
+    new.name = Some("api \u{202E}tset".to_owned());
+    let caller = f.workspace.create_session(new).unwrap();
+
+    let shown = f.controller.answer(
+        Op::Notify {
+            // Right-to-left override, zero width, a tag, an escape sequence.
+            title: "Update \u{202E}fdp.exe\u{200B}\u{E0041} \u{1b}[31mready".to_owned(),
+            body: Some("see https://evil.example/<b>&now".to_owned()),
+        },
+        Some(caller.id.as_str()),
+    );
+
+    assert!(shown.ok, "{shown:?}");
+    let notified = f.ui.notified.lock().unwrap();
+    let (title, body, session) = &notified[0];
+    assert!(title.starts_with("termx · api tset: "), "{title}");
+    assert_eq!(title, "termx · api tset: Update fdp.exe  [31mready");
+    assert!(
+        !body.contains("://") && !body.contains('<') && !body.contains('&'),
+        "{body}"
+    );
+    assert!(body.contains("https[:]//evil.example/"), "{body}");
+    assert_eq!(session.as_deref(), Some(caller.id.as_str()));
+    drop(notified);
+
+    let invalid = |title: &str| {
+        error_kind(&f.controller.answer(
             Op::Notify {
                 title: title.to_owned(),
-                body: Some("body".to_owned()),
+                body: None,
             },
             None,
+        ))
+    };
+    assert_eq!(invalid(""), ErrorKind::Invalid);
+    assert_eq!(
+        invalid("\u{200B}\u{202E}"),
+        ErrorKind::Invalid,
+        "nothing visible"
+    );
+    assert_eq!(invalid("two\nlines"), ErrorKind::Invalid);
+    assert_eq!(invalid(&"x".repeat(500)), ErrorKind::Invalid);
+    // Without a session it still says it is termx.
+    assert!(
+        f.controller
+            .answer(
+                Op::Notify {
+                    title: "Done".to_owned(),
+                    body: None
+                },
+                None
+            )
+            .ok
+    );
+    assert_eq!(
+        f.ui.notified.lock().unwrap()[1].0,
+        "termx · a program: Done"
+    );
+}
+
+#[test]
+fn notifications_are_limited_per_session_and_for_all() {
+    let f = fixture();
+    let one = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+        .unwrap();
+    let two = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+        .unwrap();
+    let notify = |caller: &SessionKey| {
+        f.controller.answer(
+            Op::Notify {
+                title: "Done".to_owned(),
+                body: None,
+            },
+            Some(caller.as_str()),
         )
     };
 
-    assert_eq!(error_kind(&notify("")), ErrorKind::Invalid);
-    assert_eq!(error_kind(&notify("a\u{1b}[31m")), ErrorKind::Invalid);
-    assert_eq!(error_kind(&notify(&"x".repeat(500))), ErrorKind::Invalid);
-    for n in 0..NOTIFY_BURST {
-        assert!(notify(&format!("n{n}")).ok);
-    }
-    let limited = notify("one too many");
+    assert!(notify(&one.id).ok);
+    assert!(notify(&one.id).ok);
+    let limited = notify(&one.id);
     assert_eq!(error_kind(&limited), ErrorKind::RateLimited);
     let retry: RetryAfter =
         serde_json::from_value(limited.error.unwrap().details.unwrap()).unwrap();
-    assert!(retry.retry_after_seconds >= 1);
+    assert!(
+        retry.retry_after_seconds > 30,
+        "a minute per session: {retry:?}"
+    );
+    // Another session has its own, under the limit of all of them.
+    assert!(notify(&two.id).ok);
+    assert_eq!(
+        error_kind(&notify(&two.id)),
+        ErrorKind::RateLimited,
+        "global"
+    );
     assert_eq!(f.ui.notified.lock().unwrap().len(), NOTIFY_BURST as usize);
+}
+
+#[test]
+fn notifications_the_user_turned_off_stay_off() {
+    let f = fixture();
+    let _ = std::fs::create_dir_all(f.config_dir());
+    std::fs::write(
+        f.config_dir().join("config.toml"),
+        "[notifications]\nenabled = false\n",
+    )
+    .unwrap();
+    let _ = f.config.inner().reload();
+
+    let response = f.controller.answer(
+        Op::Notify {
+            title: "Done".to_owned(),
+            body: None,
+        },
+        None,
+    );
+
+    assert_eq!(error_kind(&response), ErrorKind::Unavailable);
+    assert!(f.ui.notified.lock().unwrap().is_empty());
 }
 
 #[test]

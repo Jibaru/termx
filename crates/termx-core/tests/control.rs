@@ -233,7 +233,7 @@ fn notifications_are_limited_over_the_socket() {
         )
     };
 
-    let answers: Vec<Response> = (0..termx_core::control::NOTIFY_BURST + 1)
+    let answers: Vec<Response> = (0..termx_core::control::NOTIFY_SESSION_BURST + 1)
         .map(|_| notify())
         .collect();
 

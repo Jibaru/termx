@@ -268,7 +268,7 @@ fn notifications_are_limited_with_their_own_exit_status() {
         })
         .collect();
 
-    assert_eq!(statuses, [Some(0), Some(0), Some(0), Some(5)]);
+    assert_eq!(statuses, [Some(0), Some(0), Some(5), Some(5)]);
 }
 
 #[test]
