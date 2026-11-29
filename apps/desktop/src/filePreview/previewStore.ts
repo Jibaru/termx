@@ -1,5 +1,6 @@
 import type { PathResolver } from "../links/pathResolver";
 import { reportError } from "../lib/errorReporting";
+import type { Platform } from "../lib/platform";
 import {
   describeError,
   type GitFileDiff,
@@ -35,7 +36,7 @@ export type PreviewTarget =
 
 /** Why something cannot be shown, in a few kinds the pane has words for. */
 export interface PreviewError {
-  kind: "notFound" | "tooLarge" | "notPermitted" | "other";
+  kind: "notFound" | "tooLarge" | "notPermitted" | "tokenExpired" | "other";
   message: string;
 }
 
@@ -62,7 +63,20 @@ export interface PreviewState {
   revision: number;
   /** Counts the requests to search in the file (Cmd+F, Ctrl+F in the pane). */
   findRequest: number;
+  /**
+   * The file shown is no longer watched although nothing asked for it
+   * (`preview-unwatched`: too many previews watched, or its session
+   * closed): it no longer follows the disk until it is refreshed.
+   */
+  liveStopped: boolean;
 }
+
+/** What an image of a Markdown file is, for the view: where to load it from, or why not yet. */
+export type MarkdownImage =
+  | { kind: "url"; url: string }
+  /** Outside the folders of the session: shown only once the user asks, naming where it is. */
+  | { kind: "outside"; path: string }
+  | { kind: "none" };
 
 /** How many targets the history keeps. */
 export const HISTORY_LIMIT = 50;
@@ -76,11 +90,14 @@ const INITIAL: PreviewState = {
   changes: null,
   revision: 0,
   findRequest: 0,
+  liveStopped: false,
 };
 
 export interface PreviewStoreOptions {
   /** Says something short to the user (a hint, announced too). */
   hint?: (text: string) => void;
+  /** For the name of the file manager: Finder, Explorer. */
+  platform?: Platform;
 }
 
 export class PreviewStore {
@@ -91,6 +108,7 @@ export class PreviewStore {
   private watched: string | null = null;
   private listening: Promise<() => void> | null = null;
   private readonly hint: (text: string) => void;
+  private readonly platform: Platform;
 
   constructor(
     readonly backend: PreviewBackend,
@@ -98,6 +116,7 @@ export class PreviewStore {
     options: PreviewStoreOptions = {},
   ) {
     this.hint = options.hint ?? (() => undefined);
+    this.platform = options.platform ?? "linux";
   }
 
   subscribe = (listener: () => void): (() => void) => {
@@ -187,14 +206,17 @@ export class PreviewStore {
 
   /**
    * Where an image of the Markdown file shown, relative to it, can be
-   * loaded from: the termx-preview URL of the file, or `null` when it is not an
-   * image termx may show.
+   * loaded from: the termx-preview URL of the file, or `none` when it is
+   * not an image termx may show. An image outside the folders of the
+   * session is `outside` until the user asks for it (`allowOutside`):
+   * rendering a page must not read system files behind their back.
    */
-  imageUrlFor = async (src: string): Promise<string | null> => {
+  imageFor = async (src: string, allowOutside = false): Promise<MarkdownImage> => {
+    const none: MarkdownImage = { kind: "none" };
     const current = this.current;
-    if (current?.kind !== "file") return null;
+    if (current?.kind !== "file") return none;
     const path = src.split(/[?#]/, 1)[0] ?? "";
-    if (path === "") return null;
+    if (path === "") return none;
     let decoded = path;
     try {
       decoded = decodeURIComponent(path);
@@ -202,23 +224,27 @@ export class PreviewStore {
       // As written.
     }
     // Never looked up on another machine, however the file spelled it.
-    if (isSuspiciousLink(path) || isSuspiciousLink(decoded)) return null;
+    if (isSuspiciousLink(path) || isSuspiciousLink(decoded)) return none;
     const absolute = decoded.startsWith("/")
       ? decoded
       : joinPath(parentOf(current.file.path), decoded);
     const resolved = await this.resolver.first(current.sessionId, [normalise(absolute)]);
-    if (!resolved) return null;
+    if (!resolved) return none;
+    if (resolved.outside && !allowOutside) return { kind: "outside", path: resolved.path };
     try {
-      const content = await this.backend.readPreview({ token: resolved.token });
+      const content = await this.backend.readPreview({
+        token: resolved.token,
+        sessionId: current.sessionId,
+      });
       return content.kind === "image" && content.imageUrl && isLocalImageUrl(content.imageUrl)
-        ? content.imageUrl
-        : null;
+        ? { kind: "url", url: content.imageUrl }
+        : none;
     } catch {
-      return null;
+      return none;
     }
   };
 
-  /** Reads what is shown again. */
+  /** Reads what is shown again, and follows the disk again if it had stopped. */
   refresh = (): void => {
     this.load(true);
   };
@@ -281,15 +307,19 @@ export class PreviewStore {
 
   // --- Actions on the file shown -------------------------------------------------
 
-  /** Opens a file in the editor, at its line. */
-  openExternally = async (file: ResolvedPath): Promise<void> => {
+  /**
+   * Opens a file in the editor, at its line. The Rust side may show it in
+   * the file manager instead, when opening it would run it: that is said.
+   */
+  openExternally = async (file: ResolvedPath, sessionId?: SessionId): Promise<void> => {
     try {
       const { opened } = await this.backend.openExternal({
         token: file.token,
         ...(file.line === undefined ? {} : { line: file.line }),
         ...(file.column === undefined ? {} : { column: file.column }),
+        ...(sessionId === undefined ? {} : { sessionId }),
       });
-      this.hint(opened === "vscode" ? "Opened in VS Code." : "Opened in the default application.");
+      this.hint(openedText(opened, this.platform, file.displayPath));
     } catch (error) {
       if (!isCommandError(error)) reportError("preview-open-external", error);
       this.hint(`Could not open ${file.displayPath}: ${describeError(error)}`);
@@ -348,7 +378,7 @@ export class PreviewStore {
     }
 
     const { file } = target;
-    this.watch(file.kind === "file" ? file.token : null);
+    this.watch(file.kind === "file" ? file.token : null, target.sessionId);
     const keep = <T>(value: Loadable<T> | null): Loadable<T> =>
       again && value?.status === "ready" ? value : { status: "loading" };
     const wantDiff = target.mode === "diff";
@@ -359,9 +389,9 @@ export class PreviewStore {
     });
 
     const expired = (error: unknown) =>
-      isCommandError(error) && (error.kind as string) === "tokenExpired" && !retried;
+      isCommandError(error) && error.kind === "tokenExpired" && !retried;
 
-    this.backend.readPreview({ token: file.token }).then(
+    this.backend.readPreview({ token: file.token, sessionId: target.sessionId }).then(
       (content) => {
         if (live())
           this.set({
@@ -379,7 +409,7 @@ export class PreviewStore {
       },
     );
     if (!wantDiff) return;
-    this.backend.gitFileDiff({ token: file.token }).then(
+    this.backend.gitFileDiff({ token: file.token, sessionId: target.sessionId }).then(
       (diff) => {
         if (live()) this.set({ diff: { status: "ready", value: diff }, ...this.bumped(again) });
       },
@@ -423,23 +453,40 @@ export class PreviewStore {
   // --- Watching ------------------------------------------------------------------
 
   private listen(): void {
-    this.listening ??= this.backend
+    const failed = (error: unknown) => {
+      reportError("preview-listen", error);
+      return () => undefined;
+    };
+    const changed = this.backend
       .onPreviewChanged((token) => {
         const current = this.current;
         if (current?.kind === "file" && current.file.token === token) this.load(true);
       })
-      .catch((error: unknown) => {
-        reportError("preview-listen", error);
-        return () => undefined;
-      });
+      .catch(failed);
+    const unwatched = this.backend
+      .onPreviewUnwatched((token) => {
+        if (token !== this.watched) return;
+        // The Rust side stopped on its own: refreshing watches it again.
+        this.watched = null;
+        this.set({ liveStopped: true });
+      })
+      .catch(failed);
+    this.listening ??= Promise.all([changed, unwatched]).then((stops) => () => {
+      for (const stop of stops) stop();
+    });
   }
 
-  private watch(token: string | null): void {
+  private watch(token: string | null, sessionId?: SessionId): void {
+    if (this.state.liveStopped) this.set({ liveStopped: false });
     if (token === this.watched) return;
     const previous = this.watched;
     this.watched = token;
     if (previous !== null) void this.backend.unwatchPreview({ token: previous }).catch(ignore);
-    if (token !== null) void this.backend.watchPreview({ token }).catch(ignore);
+    if (token !== null) {
+      void this.backend
+        .watchPreview({ token, ...(sessionId === undefined ? {} : { sessionId }) })
+        .catch(ignore);
+    }
   }
 
   /** Stops watching and listening. */
@@ -459,17 +506,43 @@ function sameTarget(a: PreviewTarget, b: PreviewTarget): boolean {
   return a.file.path === b.file.path && a.mode === b.mode;
 }
 
+/** What the hint says once `openExternal` did its job. */
+export function openedText(opened: string, platform: Platform, displayPath: string): string {
+  switch (opened) {
+    case "vscode":
+      return "Opened in VS Code.";
+    case "revealed": {
+      const manager =
+        platform === "macos" ? "Finder" : platform === "windows" ? "Explorer" : "the file manager";
+      return `Shown in ${manager} instead of opened: opening ${displayPath} would run it.`;
+    }
+    default:
+      return "Opened in the default application.";
+  }
+}
+
 /** What the pane says about a failure to read. */
 export function toPreviewError(error: unknown): PreviewError {
-  const kind = isCommandError(error) ? (error.kind as string) : null;
+  const kind = isCommandError(error) ? error.kind : null;
   switch (kind) {
+    case "tokenExpired":
+      return {
+        kind: "tokenExpired",
+        message: "This link expired: click the path in the terminal again.",
+      };
     case "notFound":
       return { kind: "notFound", message: "This file no longer exists." };
     case "tooLarge":
       return { kind: "tooLarge", message: "This file is too large to preview." };
     case "notPermitted":
     case "permissionDenied":
-      return { kind: "notPermitted", message: "termx may not show this file." };
+      return {
+        kind: "notPermitted",
+        message:
+          kind === "permissionDenied"
+            ? "You are not allowed to read this file."
+            : "termx may not show this file: it belongs to another session, or is no link.",
+      };
     default:
       return { kind: "other", message: describeError(error) };
   }

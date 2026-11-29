@@ -2,13 +2,14 @@ import { type KeyboardEvent, useRef, useState } from "react";
 
 import { ChangeIcon } from "../icons/ChangeIcon";
 import { changeText } from "../icons/changeText";
-import { ActualSizeIcon, FileIcon, FolderIcon } from "../icons/glyphs";
+import { ActualSizeIcon, FileIcon, FolderIcon, SymlinkIcon, WarningIcon } from "../icons/glyphs";
 import type {
-  GitChangedFile,
   DiffLine,
-  GitFileDiff,
   FilePreview,
+  GitChangedFile,
+  GitFileDiff,
   GitRepoChanges,
+  GitUnavailable,
 } from "../lib/ipc";
 import { isLocalImageUrl } from "./urls";
 
@@ -17,6 +18,11 @@ import { isLocalImageUrl } from "./urls";
 export function ImageView({ content }: { content: FilePreview }) {
   const [actualSize, setActualSize] = useState(false);
   const url = content.imageUrl;
+  if (!url && content.truncated) {
+    return (
+      <p className="preview-message">This image is larger than 20 MiB: termx does not show it.</p>
+    );
+  }
   if (!url || !isLocalImageUrl(url)) {
     return <p className="preview-message">This image cannot be shown here.</p>;
   }
@@ -50,38 +56,93 @@ export function DirectoryView({
   content: FilePreview;
   onOpen: (name: string) => void;
 }) {
-  const entries = [...(content.entries ?? [])].sort(
-    (a, b) =>
-      Number(b.kind === "directory") - Number(a.kind === "directory") ||
-      a.name.localeCompare(b.name),
-  );
+  // In the order the Rust side gives: folders first, then by name.
+  const entries = content.entries ?? [];
   if (entries.length === 0) return <p className="preview-message">This folder is empty.</p>;
   return (
-    <ul className="directory-view" aria-label={`Contents of ${content.displayPath}`}>
-      {entries.map((entry) => (
-        <li key={entry.name}>
-          <button
-            type="button"
-            className="directory-entry"
-            onClick={() => {
-              onOpen(entry.name);
-            }}
-          >
-            {entry.kind === "directory" ? <FolderIcon /> : <FileIcon />}
-            <span dir="auto">
-              {entry.name}
-              {entry.kind === "directory" ? "/" : ""}
-            </span>
-          </button>
-        </li>
-      ))}
-    </ul>
+    <>
+      {content.truncated && (
+        <p className="preview-note" role="status">
+          Only the first 2000 entries are listed.
+        </p>
+      )}
+      <ul className="directory-view" aria-label={`Contents of ${content.displayPath}`}>
+        {entries.map((entry) => (
+          <li key={entry.name}>
+            {entry.kind === "file" || entry.kind === "directory" || entry.kind === "symlink" ? (
+              <button
+                type="button"
+                className="directory-entry"
+                data-kind={entry.kind}
+                aria-label={entry.kind === "symlink" ? `${entry.name}, a link` : undefined}
+                onClick={() => {
+                  onOpen(entry.name);
+                }}
+              >
+                {entry.kind === "directory" ? (
+                  <FolderIcon />
+                ) : entry.kind === "symlink" ? (
+                  <SymlinkIcon />
+                ) : (
+                  <FileIcon />
+                )}
+                <span dir="auto">
+                  {entry.name}
+                  {entry.kind === "directory" ? "/" : ""}
+                </span>
+              </button>
+            ) : (
+              // A device, a pipe, a socket, or a kind this version does not
+              // know: listed, never opened.
+              <span className="directory-entry" data-kind="other" aria-disabled="true">
+                <FileIcon />
+                <span dir="auto">{entry.name}</span>
+                <span className="directory-other">not a file or folder</span>
+              </span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+/**
+ * Why Git said nothing, as the Rust side words it. A repository termx will
+ * not run git in (it points to a network location) is a warning, not a
+ * plain message.
+ */
+export function GitUnavailableMessage({
+  reason,
+  reasonKind,
+  fallback,
+}: {
+  reason: string | undefined;
+  reasonKind: GitUnavailable | undefined;
+  fallback: string;
+}) {
+  const unsafe = reasonKind === "unsafeRepository";
+  return (
+    <p
+      className="preview-message"
+      data-reason-kind={reasonKind}
+      data-testid="git-unavailable"
+      {...(unsafe ? { role: "alert" } : {})}
+    >
+      {unsafe && <WarningIcon tone="warning" />} {reason ?? fallback}
+    </p>
   );
 }
 
 export function DiffView({ diff }: { diff: GitFileDiff }) {
   if (!diff.available) {
-    return <p className="preview-message">{diff.reason ?? "There is no diff to show."}</p>;
+    return (
+      <GitUnavailableMessage
+        reason={diff.reason}
+        reasonKind={diff.reasonKind}
+        fallback="There is no diff to show."
+      />
+    );
   }
   if (diff.binary)
     return <p className="preview-message">This file is binary: it has no text diff.</p>;
@@ -96,6 +157,11 @@ export function DiffView({ diff }: { diff: GitFileDiff }) {
       tabIndex={0}
       data-testid="diff-view"
     >
+      {diff.status && (
+        <p className="diff-status" data-testid="diff-status">
+          <ChangeIcon status={diff.status} decorative /> {changeText(diff.status).label}
+        </p>
+      )}
       {diff.hunks.map((hunk, index) => (
         <section key={index} className="diff-hunk">
           <div className="diff-hunk-header">{hunk.header}</div>
@@ -142,9 +208,11 @@ export function ChangesView({
   const list = useRef<HTMLUListElement>(null);
   if (!changes.available) {
     return (
-      <p className="preview-message">
-        {changes.reason ?? "This session is not in a Git repository."}
-      </p>
+      <GitUnavailableMessage
+        reason={changes.reason}
+        reasonKind={changes.reasonKind}
+        fallback="This session is not in a Git repository."
+      />
     );
   }
   if (changes.files.length === 0) {
@@ -165,36 +233,43 @@ export function ChangesView({
   };
 
   return (
-    <ul
-      ref={list}
-      className="changes-view"
-      aria-label={`${String(changes.files.length)} changed files`}
-      data-testid="changes-view"
-      onKeyDown={onKeyDown}
-    >
-      {changes.files.map((file) => (
-        <li key={`${file.status}:${file.path}`}>
-          <button
-            type="button"
-            className="change-item"
-            data-status={file.status}
-            aria-label={`${changeText(file.status).label}: ${file.path}${file.oldPath ? `, from ${file.oldPath}` : ""}`}
-            onClick={() => {
-              onOpen(file);
-            }}
-          >
-            <ChangeIcon status={file.status} decorative />
-            <span className="change-path" dir="auto">
-              {file.path}
-            </span>
-            {file.oldPath && (
-              <span className="change-old-path" dir="auto">
-                from {file.oldPath}
+    <>
+      {changes.truncated && (
+        <p className="preview-note" role="status" data-testid="changes-truncated">
+          More than 5000 files changed: only the first 5000 are listed.
+        </p>
+      )}
+      <ul
+        ref={list}
+        className="changes-view"
+        aria-label={`${String(changes.files.length)} changed files`}
+        data-testid="changes-view"
+        onKeyDown={onKeyDown}
+      >
+        {changes.files.map((file) => (
+          <li key={`${file.status}:${file.path}`}>
+            <button
+              type="button"
+              className="change-item"
+              data-status={file.status}
+              aria-label={`${changeText(file.status).label}: ${file.path}${file.oldPath ? `, from ${file.oldPath}` : ""}`}
+              onClick={() => {
+                onOpen(file);
+              }}
+            >
+              <ChangeIcon status={file.status} decorative />
+              <span className="change-path" dir="auto">
+                {file.path}
               </span>
-            )}
-          </button>
-        </li>
-      ))}
-    </ul>
+              {file.oldPath && (
+                <span className="change-old-path" dir="auto">
+                  from {file.oldPath}
+                </span>
+              )}
+            </button>
+          </li>
+        ))}
+      </ul>
+    </>
   );
 }

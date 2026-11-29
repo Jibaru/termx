@@ -193,8 +193,8 @@ describe("the preview pane", () => {
           "t:src": content("src", {
             kind: "directory",
             entries: [
-              { name: "a.ts", kind: "file" },
               { name: "lib", kind: "directory" },
+              { name: "a.ts", kind: "file" },
             ],
           }),
           "t:src/a.ts": content("src/a.ts"),
@@ -238,7 +238,7 @@ describe("the preview pane", () => {
 
   it.each([
     ["tooLarge", "This file is too large to preview.", true],
-    ["notPermitted", "termx may not show this file.", true],
+    ["notPermitted", "termx may not show this file", true],
     ["notFound", "This file no longer exists.", false],
   ])("says why a file cannot be read (%s)", async (kind, message, external) => {
     await open({ contents: { "t:a.ts": commandError(kind) } }, resolved("a.ts"));
@@ -279,7 +279,9 @@ describe("the preview pane", () => {
     fireEvent.click(within(pane()).getByRole("button", { name: "Copy the path" }));
     await flush();
 
-    expect(app.preview.callsOf("openExternal")).toEqual([{ token: "t:a.ts", line: 7 }]);
+    expect(app.preview.callsOf("openExternal")).toEqual([
+      { token: "t:a.ts", line: 7, sessionId: "s-1" },
+    ]);
     expect(app.preview.callsOf("writeClipboardText")).toEqual(["/repo/a.ts"]);
   });
 
@@ -447,7 +449,9 @@ describe("the changes view", () => {
     fireEvent.click(items[1] ?? document.body);
     await flush();
 
-    expect(app.preview.callsOf("gitFileDiff")).toEqual([{ token: "c:src/new.ts" }]);
+    expect(app.preview.callsOf("gitFileDiff")).toEqual([
+      { token: "c:src/new.ts", sessionId: "s-1" },
+    ]);
     expect(within(pane()).getByText("No changes: the file is as Git has it.")).toBeInTheDocument();
     expect(within(pane()).getByText("src/new.ts")).toBeInTheDocument();
   });
@@ -617,5 +621,168 @@ describe("the keys of the preview", () => {
 
     expect(Number(resizer.getAttribute("aria-valuenow"))).toBe(before + 16);
     expect(window.localStorage.getItem("termx.previewWidth")).toBe(String(before + 16));
+  });
+});
+
+describe("what the backend that landed tells the pane", () => {
+  it("warns, naming the location, when a file is outside the session's folders", async () => {
+    await open(
+      { contents: { "t:hosts": content("hosts", { kind: "text", path: "/etc/hosts" }) } },
+      resolved("hosts", { path: "/etc/hosts", displayPath: "/etc/hosts", outside: true }),
+    );
+
+    expect(screen.getByTestId("preview-outside")).toHaveTextContent(
+      "Outside the folders of this session and its project: /etc/hosts",
+    );
+    expect(screen.getByTestId("preview-outside")).toHaveAttribute("role", "alert");
+  });
+
+  it("has no warning for a file of the project", async () => {
+    await open({ contents: { "t:a.ts": content("a.ts") } }, resolved("a.ts"));
+
+    expect(screen.queryByTestId("preview-outside")).toBeNull();
+  });
+
+  it("says when live refresh stopped, and follows the file again on Refresh", async () => {
+    const app = await open({ contents: { "t:a.ts": content("a.ts") } }, resolved("a.ts"));
+
+    act(() => {
+      app.preview.fireUnwatched("t:a.ts");
+    });
+    expect(screen.getByTestId("preview-live-stopped")).toHaveTextContent("Live refresh stopped");
+
+    fireEvent.click(
+      within(screen.getByTestId("preview-live-stopped")).getByRole("button", { name: "Refresh" }),
+    );
+    await flush();
+    expect(screen.queryByTestId("preview-live-stopped")).toBeNull();
+    expect(app.preview.callsOf("watchPreview")).toHaveLength(2);
+  });
+
+  it("says when bytes were not text, and how the text was read", async () => {
+    await open(
+      {
+        contents: {
+          "t:a.txt": content("a.txt", { kind: "text", lossy: true, encoding: "utf16le" }),
+        },
+      },
+      resolved("a.txt"),
+    );
+
+    expect(screen.getByTestId("preview-lossy")).toHaveTextContent("shown as �");
+    expect(screen.getByTestId("preview-encoding")).toHaveTextContent("Read as UTF-16 LE.");
+  });
+
+  it("says nothing about the text of a file read as plain UTF-8", async () => {
+    await open({ contents: { "t:a.ts": content("a.ts", { encoding: "utf8" }) } }, resolved("a.ts"));
+
+    expect(screen.queryByTestId("preview-lossy")).toBeNull();
+    expect(screen.queryByTestId("preview-encoding")).toBeNull();
+  });
+
+  it("lists links and special files in a folder, and opens only what can be opened", async () => {
+    await open(
+      {
+        contents: {
+          "t:src": content("src", {
+            kind: "directory",
+            truncated: true,
+            entries: [
+              { name: "lib", kind: "directory" },
+              { name: "current", kind: "symlink" },
+              { name: "a.ts", kind: "file" },
+              { name: "fifo", kind: "other" },
+            ],
+          }),
+        },
+      },
+      resolved("src", { path: "/repo/src", kind: "directory" }),
+    );
+
+    expect(within(pane()).getByRole("button", { name: "current, a link" })).toBeInTheDocument();
+    expect(within(pane()).queryByRole("button", { name: /fifo/ })).toBeNull();
+    expect(within(pane()).getByText("fifo").closest("[data-kind]")).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+    expect(within(pane()).getByText("Only the first 2000 entries are listed.")).toBeInTheDocument();
+  });
+
+  it("says when an image is too large to show", async () => {
+    await open(
+      { contents: { "t:big.png": content("big.png", { kind: "image", truncated: true }) } },
+      resolved("big.png"),
+    );
+
+    expect(
+      within(pane()).getByText("This image is larger than 20 MiB: termx does not show it."),
+    ).toBeInTheDocument();
+  });
+
+  it("shows how a file changed above its diff", async () => {
+    await open(
+      {
+        contents: { "t:a.ts": content("a.ts") },
+        diffs: {
+          "t:a.ts": {
+            available: true,
+            truncated: false,
+            binary: false,
+            status: "added",
+            hunks: [{ header: "@@ -0,0 +1 @@", lines: [{ kind: "add", newLine: 1, text: "x" }] }],
+          },
+        },
+      },
+      resolved("a.ts"),
+    );
+    fireEvent.click(screen.getByTestId("preview-diff"));
+    await flush();
+
+    expect(screen.getByTestId("diff-status")).toHaveTextContent("Added");
+  });
+
+  it("warns with the backend's words when termx will not run git in a repository", async () => {
+    const reason =
+      "termx won't run git in this repository because it points outside to a network location.";
+    const preview = fakePreview({
+      changes: {
+        available: false,
+        reason,
+        reasonKind: "unsafeRepository",
+        root: "",
+        truncated: false,
+        files: [],
+      },
+    });
+    const app = await renderApp(workspace([running]), { preview });
+    act(() => {
+      app.workbench.openChanges();
+    });
+    await flush();
+
+    const message = screen.getByTestId("git-unavailable");
+    expect(message).toHaveTextContent(reason);
+    expect(message).toHaveAttribute("role", "alert");
+    expect(message).toHaveAttribute("data-reason-kind", "unsafeRepository");
+  });
+
+  it("says when more files changed than are listed", async () => {
+    const preview = fakePreview({
+      changes: {
+        available: true,
+        root: "/work/app",
+        truncated: true,
+        files: [changedFile("a.ts", "modified")],
+      },
+    });
+    const app = await renderApp(workspace([running]), { preview });
+    act(() => {
+      app.workbench.openChanges();
+    });
+    await flush();
+
+    expect(screen.getByTestId("changes-truncated")).toHaveTextContent(
+      "More than 5000 files changed",
+    );
   });
 });

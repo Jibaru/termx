@@ -212,7 +212,11 @@ export class FileLinkProvider implements ILinkProvider {
       ordered.flatMap((candidate) => candidate.paths),
     );
     for (const candidate of ordered) {
-      const resolved = candidate.paths.map((path) => answers.get(path)).find(Boolean);
+      // A path outside the folders of the session opens only on a click on
+      // it, never from a key that did not name it.
+      const resolved = candidate.paths
+        .map((path) => answers.get(path))
+        .find((answer) => answer && !answer.outside);
       if (resolved) return withPosition(resolved, candidate);
     }
     return null;
@@ -282,7 +286,8 @@ export function withPosition(resolved: ResolvedPath, candidate: PathCandidate): 
 export function tooltipText(target: ResolvedPath, platform: Platform): string {
   const keys = linkModifier(platform);
   const where = target.line === undefined ? "" : ` at line ${String(target.line)}`;
-  return `${target.kind === "directory" ? "Show the folder" : "Preview"} (${keys.preview}) · Open in the editor${where} (${keys.external})`;
+  const outside = target.outside ? "Outside the project: " : "";
+  return `${outside}${target.kind === "directory" ? "Show the folder" : "Preview"} (${keys.preview}) · Open in the editor${where} (${keys.external})`;
 }
 
 /**

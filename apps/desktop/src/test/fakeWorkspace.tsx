@@ -189,6 +189,7 @@ export async function renderApp(
     focus: options.focus ?? manualFocusSource(),
     config: config.backend,
     preview: preview.backend,
+    platform: options.platform ?? "linux",
   });
   const view = render(
     <App
