@@ -98,8 +98,9 @@ that they need termx and exit with 3.
 
 `termx open` shows a file the way a link the session printed is shown: the
 path is looked for in the folders of the session, network places are
-refused, and a file outside the project or home (or a secret such as
-`~/.ssh`) is shown only after you confirm in the window.
+refused, and the file opens in the preview pane at its line. A file outside
+the project or home (or a secret such as `~/.ssh`) is not shown: as for a
+path printed in the terminal, termx shows it only when you click it.
 
 The command is the program `termx-cli`, which termx ships next to itself;
 the plugin's `bin/termx` runs its copy of it.
