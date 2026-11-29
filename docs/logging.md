@@ -131,17 +131,17 @@ innocent.
   current user. For another account, a user name that contains spaces is only
   cut at the first space.
 
-### Planned, not done yet
+### Paths of the machine that built termx
 
-- **Paths of the machine that built termx.** A program contains the source
-  paths of the machine it was built on, and they show up in crash
-  backtraces. There are no official builds of termx yet. When there are, they
-  are to be built with `--remap-path-prefix`; the flags are ready in
-  [`release-rustflags.sh`](../.github/scripts/release-rustflags.sh), and the
-  release workflow has a note where to use them, but nothing applies them
-  today. Until then, and in any build you make yourself, backtraces contain
-  the builder's paths, with the home directory rules above applied to them
-  when they are logged (`/Users/<user>/.cargo/registry/...`).
+A program contains the source paths of the machine it was built on, and they
+show up in crash backtraces. The installers of a release are built with
+`--remap-path-prefix` ([`release-rustflags.sh`](../.github/scripts/release-rustflags.sh)):
+the repository becomes `.`, the Cargo home `/cargo`, the rustup home
+`/rustup` and the home directory `~`, and the release fails if a binary still
+contains any of those paths (see [Releasing termx](releasing.md#what-the-checks-assert)).
+In a build you make yourself, backtraces contain your paths, with the home
+directory rules above applied to them when they are logged
+(`/Users/<user>/.cargo/registry/...`).
 
 ### Rules the code follows, which no filter can enforce
 
