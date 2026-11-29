@@ -130,6 +130,18 @@
           },
           "x-termx-scope": "global"
         },
+        "find_in_preview": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Find in the preview (while it has the focus). Default: cmd+f on macOS, ctrl+f on Windows and Linux.",
+          "title": "Find in the preview (while it has the focus)",
+          "x-termx-command": "findInPreview",
+          "x-termx-defaults": {
+            "linux": "ctrl+f",
+            "macos": "cmd+f",
+            "windows": "ctrl+f"
+          },
+          "x-termx-scope": "preview"
+        },
         "focus_pane_down": {
           "$ref": "#/$defs/KeyBinding",
           "description": "Focus the pane below. Default: alt+cmd+down on macOS, ctrl+shift+down on Windows and Linux.",
@@ -358,6 +370,18 @@
           },
           "x-termx-scope": "global"
         },
+        "open_changes": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Show the changes of the repository. Default: cmd+shift+g on macOS, ctrl+shift+g on Windows and Linux.",
+          "title": "Show the changes of the repository",
+          "x-termx-command": "openChanges",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+g",
+            "macos": "cmd+shift+g",
+            "windows": "ctrl+shift+g"
+          },
+          "x-termx-scope": "global"
+        },
         "open_settings": {
           "$ref": "#/$defs/KeyBinding",
           "description": "Open the settings. Default: cmd+comma on macOS, ctrl+comma on Windows and Linux.",
@@ -367,6 +391,18 @@
             "linux": "ctrl+comma",
             "macos": "cmd+comma",
             "windows": "ctrl+comma"
+          },
+          "x-termx-scope": "global"
+        },
+        "preview_last_path": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Preview the last file path printed. Default: cmd+shift+o on macOS, ctrl+shift+o on Windows and Linux.",
+          "title": "Preview the last file path printed",
+          "x-termx-command": "previewLastPath",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+o",
+            "macos": "cmd+shift+o",
+            "windows": "ctrl+shift+o"
           },
           "x-termx-scope": "global"
         },
@@ -418,6 +454,18 @@
           },
           "x-termx-scope": "global"
         },
+        "toggle_preview": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Show or hide the preview. Default: cmd+shift+p on macOS, ctrl+shift+p on Windows and Linux.",
+          "title": "Show or hide the preview",
+          "x-termx-command": "togglePreview",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+p",
+            "macos": "cmd+shift+p",
+            "windows": "ctrl+shift+p"
+          },
+          "x-termx-scope": "global"
+        },
         "toggle_sidebar": {
           "$ref": "#/$defs/KeyBinding",
           "description": "Show or hide the sidebar. Default: cmd+b on macOS, ctrl+shift+b on Windows and Linux.",
@@ -459,7 +507,11 @@
         "rename_session",
         "jump_to_waiting_session",
         "next_waiting_session",
-        "open_settings"
+        "open_settings",
+        "toggle_preview",
+        "open_changes",
+        "preview_last_path",
+        "find_in_preview"
       ]
     },
     "Log": {
