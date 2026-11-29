@@ -23,6 +23,8 @@ const HOSTILE = [
   "//?/UNC/attacker/share",
   "/net/attacker/share/x.txt",
   "/NET/attacker",
+  "/Network/attacker/share",
+  "/network",
 ];
 
 describe("paths on other machines", () => {
@@ -37,7 +39,7 @@ describe("paths on other machines", () => {
     "./a",
     "~/a",
     "/Volumes/Backup/a.txt",
-    "/network/a.txt",
+    "/networks/a.txt",
     "a%20b.txt",
   ])("leave local paths alone: %s", (path) => {
     expect(isNetworkPath(path)).toBe(false);
