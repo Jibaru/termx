@@ -36,11 +36,15 @@ first stable release.
 
 The updater only installs an update signed by the key whose public half is
 in `plugins.updater.pubkey` of
-[`tauri.conf.json`](../apps/desktop/src-tauri/tauri.conf.json). Until it is
-set there, the release workflow refuses to run, and builds do not look for
-updates.
+[`tauri.conf.json`](../apps/desktop/src-tauri/tauri.conf.json). It is set:
+its public key (minisign key ID `CF64CBCB9353F933`) is in `tauri.conf.json`.
+If that value is ever empty or back to the placeholder
+`REPLACE_WITH_THE_UPDATER_PUBLIC_KEY`, the release workflow refuses to run,
+and builds do not look for updates.
 
-Once, on a trusted machine:
+The key pair was generated once, on a trusted machine, as below; generate a
+new one only to rotate the key. The `release` environment and its secrets
+(step 1) must hold the private half of that same key:
 
 ```sh
 pnpm tauri signer generate -w ~/.tauri/termx-updater.key
@@ -63,9 +67,9 @@ It asks for a password (use a long one) and writes the private key
    Do not add them as repository secrets: those would be readable by a run
    of the workflow on any branch.
 
-2. Replace `REPLACE_WITH_THE_UPDATER_PUBLIC_KEY` in `tauri.conf.json` with
-   the content of `termx-updater.key.pub` (one line of base64), in a pull
-   request.
+2. Put the content of `termx-updater.key.pub` (one line of base64) in
+   `plugins.updater.pubkey` of `tauri.conf.json`, in a pull request. This is
+   done for the current key.
 3. Keep the private key and the password somewhere safe besides the
    secrets (a password manager). **If they are lost, no installed termx can
    ever be updated again**: users would have to download a new version by

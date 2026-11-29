@@ -47,7 +47,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IENGNjRDQkNCOTM1M0Y5MzMKUldReitWT1R5OHRrenkvNForMm5YZDQxYU5LbmVubGpsNGtaM2lYVlBBc3hUMXYrQ2d5Q3QwTUkK",
       "endpoints": ["https://github.com/Jibaru/termx/releases/latest/download/latest.json"],
       "windows": {
         "installMode": "passive"
