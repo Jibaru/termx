@@ -419,7 +419,11 @@ impl Updates {
             .install(&found, &bytes, restart)
             .inspect_err(|error| {
                 warn!(error = %redact::text(error), "the update could not be installed");
-            })
+            })?;
+        // Installed: quitting (the restart, on macOS and Linux) must not
+        // install the same bundle a second time.
+        self.inner().install_on_quit = false;
+        Ok(())
     }
 
     /// Installs the update when termx quits, if the user asked for it.
@@ -900,6 +904,24 @@ mod tests {
         updates.check(false);
 
         updates.install(true).unwrap();
+        assert_eq!(
+            source.installs.lock().unwrap().as_slice(),
+            [("0.2.0".to_owned(), 3, true)]
+        );
+    }
+
+    #[test]
+    fn restart_now_after_update_on_quit_installs_once() {
+        let source = Arc::new(FakeSource::default());
+        release(&source, "0.2.0");
+        let (updates, _) = with(&source, InstallMode::InPlace);
+        updates.check(false);
+        updates.set_install_on_quit(true);
+
+        // Restart now, then the exit of the restart.
+        updates.install(true).unwrap();
+        updates.install_on_exit();
+
         assert_eq!(
             source.installs.lock().unwrap().as_slice(),
             [("0.2.0".to_owned(), 3, true)]
