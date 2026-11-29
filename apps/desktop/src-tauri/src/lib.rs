@@ -116,6 +116,10 @@ mod test_support;
 pub mod updates;
 pub mod workspace;
 
+/// Written to the log by builds with debug assertions only: see `run`.
+#[cfg(debug_assertions)]
+const DEBUG_ASSERTIONS_MARKER: &str = "termx was built with debug assertions";
+
 /// Builds and runs the Tauri application. Blocks until the app exits.
 ///
 /// # Panics
@@ -126,6 +130,10 @@ pub fn run() {
     // to build the application or to create its window is recorded.
     let state = logging::start();
     let diagnostics = state.diagnostics().cloned();
+    // In every build with debug assertions, and in no other: the release
+    // workflow fails when a binary it built contains this text.
+    #[cfg(debug_assertions)]
+    tracing::debug!("{}", DEBUG_ASSERTIONS_MARKER);
 
     raise_open_file_limit();
 

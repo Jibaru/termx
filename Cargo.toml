@@ -22,3 +22,15 @@ all = { level = "warn", priority = -1 }
 dbg_macro = "warn"
 todo = "warn"
 unwrap_used = "warn"
+
+# What the installers are built with (`tauri build`, `cargo build --release`).
+# The defaults, written out because the release workflow checks them: no
+# debug assertions (they would also let the test-only `e2e` feature
+# compile), no overflow checks, no debug info. Panics unwind, so that a
+# panic is logged with its backtrace. Source paths are remapped by the
+# workflow (`.github/scripts/release-rustflags.sh`): `trim-paths` is not
+# stable yet.
+[profile.release]
+debug-assertions = false
+overflow-checks = false
+debug = false

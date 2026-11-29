@@ -36,7 +36,14 @@
       "icons/128x128@2x.png",
       "icons/icon.icns",
       "icons/icon.ico"
-    ]
+    ],
+    "publisher": "The termx contributors",
+    "copyright": "Copyright (c) the termx contributors. MIT License.",
+    "homepage": "https://github.com/Jibaru/termx",
+    "license": "MIT",
+    "category": "DeveloperTool",
+    "shortDescription": "A terminal for running many Claude Code sessions at once",
+    "longDescription": "termx is an open-source terminal emulator for Windows, Linux and macOS, designed for running many Claude Code sessions at once: a sidebar of sessions grouped by project, split panes, and a mark on every session that needs you."
   },
   "plugins": {
     "updater": {
