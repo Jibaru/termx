@@ -52,6 +52,7 @@ termx-protocol = { workspace = true }
 # three platforms (tauri-plugin-notification, built on it, does not on the
 # desktop). D-Bus through zbus, in Rust, on Linux.
 notify-rust = { version = "4.19.0", default-features = false, features = ["z"] }
+tauri-plugin-updater = "2.14.1"
 
 # Quitting without asking when the Mac logs out, restarts or shuts down
 # (`quit::watch_power_off`). Already part of the dependency tree, through

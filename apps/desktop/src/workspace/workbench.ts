@@ -3,6 +3,8 @@ import { AttentionMonitor } from "../attention/monitor";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
 import { NotificationPrefs } from "../attention/notificationPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
+import { NO_UPDATES, type UpdatesBackend } from "../updates/backend";
+import { UpdateStore } from "../updates/updateStore";
 import { type ConfigBackend, NO_CONFIG } from "../config/backend";
 import { ConfigStore } from "../config/configStore";
 import { ClaudeIntegrationStore } from "../claude/integration";
@@ -121,6 +123,8 @@ export interface WorkbenchOptions {
   preview?: PreviewBackend;
   /** The platform, for what the window calls things; the webview's when omitted. */
   platform?: Platform;
+  /** The commands about updates of termx; none when omitted. */
+  updates?: UpdatesBackend;
 }
 
 export class Workbench {
@@ -146,6 +150,8 @@ export class Workbench {
   private readonly previewBackend: PreviewBackend;
   /** What the file paths of the terminals open. */
   readonly links: LinkHost;
+  /** New versions of termx, and what the user chose about them. */
+  readonly updates: UpdateStore;
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -172,6 +178,7 @@ export class Workbench {
       platform: options.platform ?? detectPlatform(),
     });
     this.links = { resolver, openPath: this.openPath };
+    this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     terminals.setLinkHost(this.links);
   }
 
@@ -329,6 +336,7 @@ export class Workbench {
 
   private async bootstrapOnce(): Promise<void> {
     void this.config.start();
+    void this.updates.start();
     this.attention.start();
     this.notificationPermission.start(this.focus);
     this.claude.start(this.focus);

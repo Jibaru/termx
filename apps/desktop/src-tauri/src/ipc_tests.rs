@@ -50,6 +50,7 @@ impl Harness {
             .manage(DiagnosticsState::new())
             .manage(TerminalState::start())
             .manage(crate::quit::QuitState::default())
+            .manage(crate::updates::UpdatesState::disabled())
             .manage(state)
             .manage(previews)
             .manage(crate::config::ConfigState::in_dir(
@@ -832,4 +833,30 @@ fn configuring_with_claude_opens_one_session_then_shows_it() {
     assert_eq!(first["id"], second["id"]);
     assert!(home.path().join(".config").join("termx").is_dir());
     assert_eq!(app.workspace.snapshot().sessions.len(), 1);
+}
+
+#[test]
+fn updates_are_read_checked_and_answered_by_their_commands() {
+    let home = tempfile::tempdir().unwrap();
+    let app = Harness::new(home.path());
+
+    let status = app.ok("updates_status", json!({}));
+    assert_eq!(status["state"], "unavailable", "{status}");
+    assert!(app.invoke("updates_check", json!({})).is_ok());
+    assert!(
+        app.invoke("updates_install_on_quit", json!({ "enabled": true }))
+            .is_ok()
+    );
+    // Nothing is downloaded: nothing restarts, with or without `force`.
+    for force in [false, true] {
+        let error = app
+            .invoke("updates_restart", json!({ "force": force }))
+            .unwrap_err();
+        assert!(
+            error["message"]
+                .as_str()
+                .is_some_and(|message| message.contains("no update is ready")),
+            "{error}"
+        );
+    }
 }

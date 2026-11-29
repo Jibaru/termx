@@ -8,6 +8,7 @@ import type { Platform } from "../lib/platform";
 import { type FocusSource, manualFocusSource } from "../lib/windowFocus";
 import { type ControllerFactory, SessionStore } from "../terminal/sessionStore";
 import type { AutoStart, TerminalController, TerminalStatus } from "../terminal/TerminalController";
+import type { UpdatesBackend } from "../updates/backend";
 import { Workbench } from "../workspace/workbench";
 import { type WorkspaceBackend, WorkspaceStore } from "../workspace/workspaceStore";
 import { fakeClaude } from "./fakeClaude";
@@ -176,6 +177,8 @@ export async function renderApp(
     config?: ReturnType<typeof fakeConfig>;
     /** The preview commands; none when omitted. */
     preview?: ReturnType<typeof fakePreview>;
+    /** The commands about updates; none when omitted. */
+    updates?: UpdatesBackend;
   } = {},
 ) {
   const ipc = recordIPC((command) => (command === "core_version" ? "0.0.0" : undefined));
@@ -190,6 +193,7 @@ export async function renderApp(
     config: config.backend,
     preview: preview.backend,
     platform: options.platform ?? "linux",
+    updates: options.updates,
   });
   const view = render(
     <App

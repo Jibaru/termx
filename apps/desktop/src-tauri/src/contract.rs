@@ -50,6 +50,7 @@ use crate::notify::NotificationClicked;
 use crate::notify::permission::NotificationPermission;
 use crate::preview::PreviewChanged;
 use crate::terminal::SessionEvent;
+use crate::updates::{RestartAnswer, Status as UpdateStatus};
 
 /// Where the contract is kept, next to the types it guards.
 const CONTRACT_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/ipc.contract.json");
@@ -625,6 +626,35 @@ fn contract() -> Value {
             NotificationPermission::Denied,
             NotificationPermission::Prompt,
             NotificationPermission::Unbundled,
+        ],
+        "updateStatuses": [
+            UpdateStatus::Idle,
+            UpdateStatus::Checking { manual: true },
+            UpdateStatus::UpToDate { version: "0.1.0".to_owned() },
+            UpdateStatus::Downloading {
+                version: "0.2.0".to_owned(),
+                received: 1_048_576,
+                total: Some(12_582_912),
+            },
+            UpdateStatus::Ready {
+                version: "0.2.0".to_owned(),
+                install_on_quit: true,
+            },
+            UpdateStatus::Available {
+                version: "0.2.0".to_owned(),
+                url: crate::updates::release_url("0.2.0"),
+            },
+            UpdateStatus::Failed {
+                message: "error sending request".to_owned(),
+                manual: true,
+            },
+            UpdateStatus::Unavailable {
+                reason: "development builds do not update themselves".to_owned(),
+            },
+        ],
+        "restartAnswers": [
+            RestartAnswer::Restarting,
+            RestartAnswer::SessionsRunning { running: 2 },
         ],
         "startedSession": StartedSession {
             terminal: 7,

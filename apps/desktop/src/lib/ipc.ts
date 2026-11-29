@@ -1139,6 +1139,73 @@ export function onMenuCommand(handler: (command: string) => void): Promise<() =>
   });
 }
 
+// --- Updates ----------------------------------------------------------------
+//
+// termx looks for new releases itself (see `src-tauri/src/updates.rs`); the
+// window shows what it found and passes on what the user chooses. It never
+// names what to download, install or open.
+
+/** What termx knows about updates: `UpdateStatus` of the Rust side. */
+export type UpdateStatus =
+  | { state: "idle" }
+  | { state: "checking"; manual: boolean }
+  | { state: "upToDate"; version: string }
+  | { state: "downloading"; version: string; received: number; total: number | null }
+  | { state: "ready"; version: string; installOnQuit: boolean }
+  | { state: "available"; version: string; url: string }
+  | { state: "failed"; message: string; manual: boolean }
+  | { state: "unavailable"; reason: string };
+
+export const UPDATE_STATES = [
+  "idle",
+  "checking",
+  "upToDate",
+  "downloading",
+  "ready",
+  "available",
+  "failed",
+  "unavailable",
+] as const satisfies readonly UpdateStatus["state"][];
+
+/** The answer to `restartToUpdate`. */
+export type RestartAnswer =
+  { outcome: "restarting" } | { outcome: "sessionsRunning"; running: number };
+
+/** The status now; later changes come to `onUpdateStatus`. */
+export function getUpdateStatus(): Promise<UpdateStatus> {
+  return call("updates_status");
+}
+
+/** Looks for a new version now; the answer comes to `onUpdateStatus`. */
+export function checkForUpdates(): Promise<void> {
+  return call("updates_check");
+}
+
+/**
+ * Installs the downloaded update and restarts termx. With sessions running
+ * and without `force`, nothing happens and the answer says how many run.
+ */
+export function restartToUpdate(force: boolean): Promise<RestartAnswer> {
+  return call("updates_restart", { force });
+}
+
+/** Whether to install the downloaded update when termx quits. */
+export function installUpdateOnQuit(enabled: boolean): Promise<void> {
+  return call("updates_install_on_quit", { enabled });
+}
+
+/** Opens the page of the release found in the browser. */
+export function openUpdatePage(): Promise<void> {
+  return call("updates_open_page");
+}
+
+/** Calls `handler` with every new status. Resolves with how to stop listening. */
+export function onUpdateStatus(handler: (status: UpdateStatus) => void): Promise<() => void> {
+  return listen<UpdateStatus>("updates-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
 // --- Configuration ----------------------------------------------------------
 
 /**
@@ -1168,6 +1235,7 @@ export interface Config {
   keybindings: Record<string, string | { macos?: string; windows?: string; linux?: string }>;
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
   sessions: { kill_grace_ms: number };
+  updates: { check: boolean };
 }
 
 export type ThemeAppearance = "dark" | "light";

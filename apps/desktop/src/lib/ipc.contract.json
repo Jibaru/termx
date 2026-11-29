@@ -188,6 +188,9 @@
           "scrollback": 10000
         },
         "theme": "termx-dark",
+        "updates": {
+          "check": true
+        },
         "version": 1
       },
       "keybindings": {
@@ -564,6 +567,9 @@
             "scrollback": 10000
           },
           "theme": "termx-dark",
+          "updates": {
+            "check": true
+          },
           "version": 1
         },
         "keybindings": {
@@ -1463,6 +1469,15 @@
       }
     ]
   },
+  "restartAnswers": [
+    {
+      "outcome": "restarting"
+    },
+    {
+      "outcome": "sessionsRunning",
+      "running": 2
+    }
+  ],
   "snapshot": {
     "layout": {
       "focused": 2,
@@ -1769,6 +1784,44 @@
       "error": "themes/broken.toml:2:10: ui.accent: \"blue\" is not a colour",
       "id": "broken",
       "theme": null
+    }
+  ],
+  "updateStatuses": [
+    {
+      "state": "idle"
+    },
+    {
+      "manual": true,
+      "state": "checking"
+    },
+    {
+      "state": "upToDate",
+      "version": "0.1.0"
+    },
+    {
+      "received": 1048576,
+      "state": "downloading",
+      "total": 12582912,
+      "version": "0.2.0"
+    },
+    {
+      "installOnQuit": true,
+      "state": "ready",
+      "version": "0.2.0"
+    },
+    {
+      "state": "available",
+      "url": "https://github.com/Jibaru/termx/releases/tag/v0.2.0",
+      "version": "0.2.0"
+    },
+    {
+      "manual": true,
+      "message": "error sending request",
+      "state": "failed"
+    },
+    {
+      "reason": "development builds do not update themselves",
+      "state": "unavailable"
     }
   ]
 }

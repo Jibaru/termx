@@ -187,6 +187,7 @@ describe("the configuration of the window", () => {
       "keybindings",
       "log",
       "sessions",
+      "updates",
     ]);
     const font = sections().find((section) => section.key === "font");
     expect(

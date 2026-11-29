@@ -83,12 +83,15 @@ pub enum Caller {
 /// - `log` decides what is written to the log the user shares in bug
 ///   reports.
 /// - `version` belongs to termx: it says which format the file is in.
+/// - `updates` decides whether termx learns of the releases that fix its
+///   security problems: a tool has no reason to turn that off, and one
+///   steered by something it read could keep termx on a vulnerable version.
 ///
 /// Any new key that names a program, a path to run, arguments or an
 /// environment variable goes here: a test fails for an option whose name
 /// says it is one (`program`, `args`, `command`, `exec`, `env`, `path`) or
 /// that is a list of strings, if it is not covered.
-pub const TOOL_DENIED: &[&str] = &["version", "shell", "editor", "log"];
+pub const TOOL_DENIED: &[&str] = &["version", "shell", "editor", "log", "updates"];
 
 /// Whether a [`Caller::Tool`] may not change `key`.
 #[must_use]
@@ -103,7 +106,7 @@ pub fn requires_user(key: &str) -> bool {
 
 /// What a tool is told about a key of [`TOOL_DENIED`].
 fn requires_user_message(key: &str) -> &'static str {
-    if key == "version" || key.starts_with("log") {
+    if key == "version" || key.starts_with("log") || key.starts_with("updates") {
         "This setting belongs to termx and to you; change it yourself in Settings"
     } else {
         "This setting runs programs; change it yourself in Settings"

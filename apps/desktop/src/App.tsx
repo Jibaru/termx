@@ -34,6 +34,7 @@ import { LayoutView } from "./components/LayoutView";
 import { NewSessionDialog } from "./components/NewSessionDialog";
 import { SettingsDialog } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
+import { UpdateBanner } from "./components/UpdateBanner";
 import { SidebarResizer } from "./components/SidebarResizer";
 import {
   type Binding,
@@ -392,6 +393,7 @@ function Window() {
         </nav>
       )}
       <main className="main-area" aria-label="Terminals">
+        <UpdateBanner />
         <ConfigBanner />
         <PersistenceBanner />
         <ClaudeConsentBanner />

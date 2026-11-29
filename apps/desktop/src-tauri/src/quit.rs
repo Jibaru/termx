@@ -57,6 +57,9 @@ pub const MENU_COMMAND_EVENT: &str = "menu-command";
 /// The id of the Quit item, handled here rather than by the window.
 const QUIT_ITEM: &str = "quit";
 
+/// The id of the Check for Updates item, handled here (`crate::updates`).
+const CHECK_UPDATES_ITEM: &str = "check-for-updates";
+
 /// How long the page has to show the question before a repeated close or
 /// quit is let through (see the module documentation).
 pub const UNANSWERED_GRACE: Duration = Duration::from_secs(3);
@@ -326,9 +329,17 @@ pub fn build_menu<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let app_items = items_of("App")?;
     let file_items = items_of("File")?;
     let view_items = items_of("View")?;
-    // Settings…, right after About, as in every Mac application.
+    // Check for Updates… and Settings…, right after About, as in every Mac
+    // application.
     let mut application_items = vec![
         MenuItemKind::Predefined(PredefinedMenuItem::about(app, None, None)?),
+        MenuItemKind::MenuItem(MenuItem::with_id(
+            app,
+            CHECK_UPDATES_ITEM,
+            "Check for Updates…",
+            true,
+            None::<&str>,
+        )?),
         MenuItemKind::Predefined(separator()?),
     ];
     if !app_items.is_empty() {
@@ -390,6 +401,12 @@ pub fn on_menu_event<R: Runtime>(app: &AppHandle<R>, id: &str) {
     if id == QUIT_ITEM {
         if !ask_before_quitting(app) {
             quit(app);
+        }
+        return;
+    }
+    if id == CHECK_UPDATES_ITEM {
+        if let Some(updates) = app.try_state::<crate::updates::UpdatesState>() {
+            updates.check_now();
         }
         return;
     }

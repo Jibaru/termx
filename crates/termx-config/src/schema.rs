@@ -74,6 +74,8 @@ pub struct Config {
     pub log: Log,
     /// Sessions.
     pub sessions: Sessions,
+    /// Updates.
+    pub updates: Updates,
 }
 
 impl Default for Config {
@@ -90,6 +92,7 @@ impl Default for Config {
             keybindings: Keybindings::default(),
             log: Log::default(),
             sessions: Sessions::default(),
+            updates: Updates::default(),
         }
     }
 }
@@ -351,6 +354,25 @@ impl Default for Sessions {
             // `termx_core::pty::DEFAULT_KILL_GRACE`; a test there keeps the two equal.
             kill_grace_ms: 3000,
         }
+    }
+}
+
+/// Whether termx looks for new versions of itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Updates {
+    /// Check for updates.
+    ///
+    /// Whether termx asks GitHub, when it starts and every few hours, if a
+    /// new version was released, and offers to install it. The request
+    /// says nothing about you, your sessions or your files. **Check for
+    /// Updates…** in the menu still works when this is off.
+    pub check: bool,
+}
+
+impl Default for Updates {
+    fn default() -> Self {
+        Self { check: true }
     }
 }
 

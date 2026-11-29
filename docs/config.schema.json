@@ -754,6 +754,21 @@
         "copy_on_select",
         "osc52_write"
       ]
+    },
+    "Updates": {
+      "description": "Whether termx looks for new versions of itself.",
+      "properties": {
+        "check": {
+          "default": true,
+          "description": "Whether termx asks GitHub, when it starts and every few hours, if a new version was released, and offers to install it. The request says nothing about you, your sessions or your files. **Check for Updates…** in the menu still works when this is off.",
+          "title": "Check for updates",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "check"
+      ]
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -839,6 +854,13 @@
       "title": "Theme",
       "type": "string"
     },
+    "updates": {
+      "$ref": "#/$defs/Updates",
+      "default": {
+        "check": true
+      },
+      "title": "Updates"
+    },
     "version": {
       "default": 1,
       "description": "The version of the format of this file. termx writes it and updates files of an older version; leave it as it is.",
@@ -861,6 +883,7 @@
     "sidebar",
     "keybindings",
     "log",
-    "sessions"
+    "sessions",
+    "updates"
   ]
 }

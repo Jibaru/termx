@@ -11,7 +11,7 @@
 //! Every change, preview and check goes through one private helper,
 //! [`AsTool`], whose caller is [`Caller::Tool`]: the configuration refuses
 //! the keys only the user may change (`termx_config::edit::TOOL_DENIED`:
-//! `shell`, `editor`, `log`, `version`) with diagnostics of kind
+//! `shell`, `editor`, `log`, `updates`, `version`) with diagnostics of kind
 //! [`DiagnosticKind::RequiresUser`], which come back as
 //! [`ConfigError::RequiresUser`] with their message for the user. The
 //! adapter refuses those keys itself too, before asking. It never writes
@@ -275,7 +275,7 @@ pub fn is_user_only(key: &str) -> bool {
 pub fn user_only_message(keys: &[String]) -> String {
     format!(
         "nothing was changed: only you can change {} in termx, in Settings (or by editing config.toml yourself): \
-         {} what termx runs or records, so a program or Claude may not change {} through termx",
+         {} what termx runs, records or installs, so a program or Claude may not change {} through termx",
         keys.join(", "),
         if keys.len() == 1 {
             "it decides"

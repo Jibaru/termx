@@ -147,8 +147,9 @@ change up within half a second.
 
 A program that acts for you, driven by a model (the `termx` command, its MCP
 server), cannot change the keys that run programs or belong to termx:
-`shell.*`, `editor.*`, `log.*` and `version`. It is told _"This setting runs
-programs; change it yourself in Settings"_ (or, for `log` and `version`,
+`shell.*`, `editor.*`, `log.*`, `updates.*` and `version`. It is told _"This
+setting runs programs; change it yourself in Settings"_ (or, for `log`,
+`updates` and `version`,
 _"This setting belongs to termx and to you; change it yourself in
 Settings"_), with the kind `requiresUser`. Only you, in the settings or the
 file, can.
@@ -262,6 +263,12 @@ option applies at once.
 | Key | Default | Description |
 | --- | --- | --- |
 | `sessions.kill_grace_ms` | `3000` | **Kill grace period.** In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards. From 0 to 60000. |
+
+### Updates: `[updates]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `updates.check` | `true` | **Check for updates.** Whether termx asks GitHub, when it starts and every few hours, if a new version was released, and offers to install it. The request says nothing about you, your sessions or your files. **Check for Updates…** in the menu still works when this is off. |
 
 <!-- prettier-ignore-end -->
 <!-- END GENERATED REFERENCE -->
