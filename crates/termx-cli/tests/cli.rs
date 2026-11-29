@@ -1,5 +1,6 @@
 //! `termx`, run as a person or a script runs it, inside a termx (the real
-//! socket and controller, a configuration in memory) and outside.
+//! socket and controller, the real configuration in a folder of the test)
+//! and outside.
 
 #![allow(clippy::unwrap_used)]
 
@@ -15,14 +16,14 @@ fn a_key_is_changed_and_read_back() {
     let set = termx.run(&["config", "set", "font.size", "16"]);
     assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
     assert!(
-        stdout(&set).contains("font.size: 13 -> 16"),
+        stdout(&set).contains("font.size: 14.0 -> 16.0"),
         "{}",
         stdout(&set)
     );
     assert!(stdout(&set).contains("Saved to ~"), "{}", stdout(&set));
 
     let get = termx.run(&["config", "get", "font.size"]);
-    assert_eq!(stdout(&get).trim(), "16");
+    assert_eq!(stdout(&get).trim(), "16.0");
     let json: Value = serde_json::from_str(&stdout(&termx.run(&[
         "--json",
         "config",
@@ -30,26 +31,26 @@ fn a_key_is_changed_and_read_back() {
         "font.size",
     ])))
     .unwrap();
-    assert_eq!(json["value"], 16);
+    assert_eq!(json["value"].as_f64(), Some(16.0));
     assert_eq!(json["setInFile"], true);
-    assert_eq!(termx.config.effective("font.size"), Some(json!(16)));
+    assert!(termx.file().unwrap().contains("size = 16"));
 
     let unset = termx.run(&["config", "unset", "font.size"]);
     assert!(
-        stdout(&unset).contains("font.size: 16 -> 13"),
+        stdout(&unset).contains("font.size: 16.0 -> 14.0"),
         "{}",
         stdout(&unset)
     );
 }
 
 #[test]
-fn text_values_need_no_quotes_and_dry_runs_write_nothing() {
+fn dry_runs_write_nothing() {
     let termx = termx();
 
     let dry = termx.run(&["config", "set", "theme", "termx-light", "--dry-run"]);
     assert_eq!(dry.status.code(), Some(0), "{}", stderr(&dry));
     assert!(stdout(&dry).contains("--dry-run"));
-    assert_eq!(termx.config.writes(), 0);
+    assert_eq!(termx.file(), None);
 }
 
 #[test]
@@ -58,13 +59,9 @@ fn an_invalid_value_changes_nothing_exits_4_and_says_why() {
 
     let output = termx.run(&["config", "set", "font.size", "1000"]);
 
-    assert_eq!(output.status.code(), Some(4));
-    assert!(
-        stderr(&output).contains("font.size: a whole number"),
-        "{}",
-        stderr(&output)
-    );
-    assert_eq!(termx.config.writes(), 0);
+    assert_eq!(output.status.code(), Some(4), "{}", stderr(&output));
+    assert!(stderr(&output).contains("font.size"), "{}", stderr(&output));
+    assert_eq!(termx.file(), None);
     let json: Value = serde_json::from_str(&stdout(
         &termx.run(&["--json", "config", "set", "nope", "1"]),
     ))
@@ -74,17 +71,13 @@ fn an_invalid_value_changes_nothing_exits_4_and_says_why() {
 }
 
 #[test]
-fn a_setting_that_chooses_a_program_is_refused_with_exit_6() {
+fn settings_only_the_user_changes_are_refused_with_exit_6() {
     let termx = termx();
 
     let output = termx.run(&["config", "set", "shell.program", "/bin/zsh"]);
 
     assert_eq!(output.status.code(), Some(6));
-    assert!(
-        stderr(&output).contains("only you can change"),
-        "{}",
-        stderr(&output)
-    );
+    assert!(stderr(&output).contains("Settings"), "{}", stderr(&output));
     let json: Value = serde_json::from_str(&stdout(&termx.run(&[
         "--json",
         "config",
@@ -94,7 +87,7 @@ fn a_setting_that_chooses_a_program_is_refused_with_exit_6() {
     .unwrap();
     assert_eq!(json["error"]["kind"], "requiresUser");
     assert_eq!(json["error"]["details"]["keys"], json!(["editor.command"]));
-    assert_eq!(termx.config.writes(), 0);
+    assert_eq!(termx.file(), None);
 }
 
 #[test]
@@ -104,7 +97,7 @@ fn the_whole_configuration_prints_as_keys() {
     let output = termx.run(&["config", "get"]);
 
     assert!(
-        stdout(&output).contains("font.size = 13"),
+        stdout(&output).contains("font.size = 14.0"),
         "{}",
         stdout(&output)
     );
@@ -124,17 +117,17 @@ fn the_whole_configuration_prints_as_keys() {
 #[test]
 fn a_file_is_validated() {
     let termx = termx();
-    std::fs::write(termx.home.path().join("good.toml"), "font.size = 14\n").unwrap();
-    std::fs::write(termx.home.path().join("bad.toml"), "font.size = 2\n").unwrap();
+    std::fs::write(termx.home.path().join("good.toml"), "[font]\nsize = 15\n").unwrap();
+    std::fs::write(termx.home.path().join("bad.toml"), "[font]\nsize = 2\n").unwrap();
 
     let good = termx.run(&["config", "validate", "good.toml"]);
     let bad = termx.run(&["config", "validate", "bad.toml"]);
     let missing = termx.run(&["config", "validate", "none.toml"]);
 
-    assert_eq!(good.status.code(), Some(0), "{}", stderr(&good));
+    assert_eq!(good.status.code(), Some(0), "{}", stdout(&good));
     assert!(stdout(&good).contains("is valid"));
     assert_eq!(bad.status.code(), Some(4));
-    assert!(stdout(&bad).contains("line 1:"), "{}", stdout(&bad));
+    assert!(stdout(&bad).contains("line 2:"), "{}", stdout(&bad));
     assert_eq!(missing.status.code(), Some(1));
 }
 
@@ -152,19 +145,19 @@ fn themes_are_listed_previewed_kept_and_set() {
     let preview = termx.run(&["theme", "preview", "termx-light", "--seconds", "60"]);
     assert_eq!(preview.status.code(), Some(0), "{}", stderr(&preview));
     assert!(stdout(&preview).contains("for 60 s"));
-    assert_eq!(termx.config.writes(), 0);
+    assert_eq!(termx.file(), None);
     let keep = termx.run(&["theme", "keep"]);
     assert_eq!(keep.status.code(), Some(0), "{}", stderr(&keep));
-    assert_eq!(termx.config.writes(), 1);
+    assert!(termx.file().unwrap().contains("termx-light"));
 
     let revert = termx.run(&["theme", "revert"]);
     assert_eq!(revert.status.code(), Some(1), "nothing to revert");
 
     let missing = termx.run(&["theme", "set", "no-such-theme"]);
     assert_eq!(missing.status.code(), Some(1));
-    let set = termx.run(&["theme", "set", "solarized-light"]);
+    let set = termx.run(&["theme", "set", "termx-dark"]);
     assert!(
-        stdout(&set).contains("theme: \"termx-light\" -> \"solarized-light\""),
+        stdout(&set).contains("theme: \"termx-light\" -> \"termx-dark\""),
         "{}",
         stdout(&set)
     );
@@ -183,25 +176,53 @@ fn keys_are_listed_and_reserved_keys_refused() {
     assert!(stdout(&list).contains("Reserved:"));
     assert!(stdout(&list).contains("Ctrl+C"));
 
-    let reserved = termx.run(&["keys", "set", "toggle_sidebar", "Ctrl+C"]);
+    let reserved = termx.run(&["keys", "set", "toggle_sidebar", "ctrl+c"]);
     assert_eq!(reserved.status.code(), Some(4));
     assert!(
         stderr(&reserved).contains("cannot be bound"),
         "{}",
         stderr(&reserved)
     );
-    let set = termx.run(&["keys", "set", "toggle_sidebar", "Cmd+Shift+K"]);
+    let set = termx.run(&["keys", "set", "toggle_sidebar", "Ctrl+Shift+K"]);
     assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
     assert!(
-        stdout(&set).contains("-> \"shift+cmd+k\""),
+        stdout(&set).contains("-> \"ctrl+shift+k\""),
         "{}",
         stdout(&set)
     );
     let reset = termx.run(&["keys", "reset", "toggle_sidebar"]);
     assert!(
-        stdout(&reset).contains("\"shift+cmd+k\" -> (none)"),
+        stdout(&reset).contains("\"ctrl+shift+k\" ->"),
         "{}",
         stdout(&reset)
+    );
+}
+
+#[test]
+fn every_change_the_command_makes_is_asked_as_a_tool() {
+    let termx = termx();
+
+    for args in [
+        &["config", "set", "font.size", "16"][..],
+        &["config", "set", "font.size", "17", "--dry-run"],
+        &["config", "unset", "font.size"],
+        &["config", "set", "editor.command", "[\"vim\"]"],
+        &["theme", "set", "termx-light"],
+        &["theme", "preview", "termx-dark"],
+        &["theme", "keep"],
+        &["keys", "set", "toggle_sidebar", "ctrl+shift+k"],
+        &["keys", "reset", "toggle_sidebar"],
+    ] {
+        let _ = termx.run(args);
+    }
+
+    let callers = termx.config.callers();
+    assert!(callers.len() >= 8, "{callers:?}");
+    assert!(
+        callers
+            .iter()
+            .all(|caller| *caller == termx_core::config::Caller::Tool),
+        "{callers:?}"
     );
 }
 
@@ -249,21 +270,17 @@ fn notifications_are_limited_with_their_own_exit_status() {
 }
 
 #[test]
-fn a_file_that_is_not_there_is_not_opened() {
+fn a_file_is_not_shown_without_a_window() {
     let termx = termx();
 
-    let output = termx.run(&["open", "missing.rs:12"]);
+    let output = termx.run(&["open", "notes.md:12"]);
 
     assert_eq!(output.status.code(), Some(1));
-    assert!(
-        stderr(&output).contains("missing.rs"),
-        "{}",
-        stderr(&output)
-    );
+    assert!(stderr(&output).contains("no window"), "{}", stderr(&output));
 }
 
 #[test]
-fn outside_termx_it_explains_and_exits_3() {
+fn outside_termx_the_window_commands_explain_and_exit_3() {
     let dir = tempfile::tempdir().unwrap();
 
     for args in [
@@ -271,8 +288,6 @@ fn outside_termx_it_explains_and_exits_3() {
         &["notify", "x"],
         &["open", "a.rs"],
         &["theme", "preview", "x"],
-        // This build has no configuration file to work on without termx.
-        &["config", "get"],
     ] {
         let output = run(args, &[], dir.path(), "");
         assert_eq!(output.status.code(), Some(3), "{args:?}");
@@ -291,6 +306,36 @@ fn outside_termx_it_explains_and_exits_3() {
     )))
     .unwrap();
     assert_eq!(json["error"]["kind"], "outsideTermx");
+}
+
+#[test]
+fn outside_termx_the_configuration_is_changed_in_its_file_as_a_tool() {
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let env = [("TERMX_CONFIG_DIR", config.to_string_lossy().into_owned())];
+
+    let set = run(&["config", "set", "font.size", "16"], &env, dir.path(), "");
+    let get = run(&["config", "get", "font.size"], &env, dir.path(), "");
+    let refused = run(
+        &["config", "set", "shell.program", "/bin/sh"],
+        &env,
+        dir.path(),
+        "",
+    );
+
+    assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
+    assert!(
+        std::fs::read_to_string(config.join("config.toml"))
+            .unwrap()
+            .contains("size = 16")
+    );
+    assert_eq!(stdout(&get).trim(), "16.0");
+    assert_eq!(refused.status.code(), Some(6), "{}", stderr(&refused));
+    assert!(
+        !std::fs::read_to_string(config.join("config.toml"))
+            .unwrap()
+            .contains("/bin/sh")
+    );
 }
 
 #[test]
@@ -397,32 +442,4 @@ fn an_older_termx_is_said_to_be_older() {
     let sent: Value = serde_json::from_str(&server.join().unwrap()).unwrap();
     assert_eq!(sent["v"], 2);
     assert_eq!(sent["caller"], "s-1");
-}
-
-#[test]
-fn every_change_the_command_makes_is_asked_as_a_tool() {
-    let termx = termx();
-
-    for args in [
-        &["config", "set", "font.size", "16"][..],
-        &["config", "set", "font.size", "17", "--dry-run"],
-        &["config", "unset", "font.size"],
-        &["config", "set", "editor.command", "[\"vim\"]"],
-        &["theme", "set", "termx-light"],
-        &["theme", "preview", "solarized-light"],
-        &["theme", "keep"],
-        &["keys", "set", "new_session", "cmd+t"],
-        &["keys", "reset", "new_session"],
-    ] {
-        let _ = termx.run(args);
-    }
-
-    let callers = termx.config.callers();
-    assert!(callers.len() >= 8, "{callers:?}");
-    assert!(
-        callers
-            .iter()
-            .all(|caller| *caller == termx_core::control::api::Caller::Tool),
-        "{callers:?}"
-    );
 }

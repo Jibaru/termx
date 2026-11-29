@@ -459,10 +459,6 @@ fn describe_failure(failure: &Failure) -> String {
     {
         for problem in problems {
             message.push_str("\n- ");
-            if let Some(key) = &problem.key {
-                message.push_str(key);
-                message.push_str(": ");
-            }
             message.push_str(&describe_problem(&problem));
         }
     }

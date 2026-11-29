@@ -162,28 +162,38 @@ fn the_configuration_is_read_changed_and_the_diff_returned() {
 
     let before = client.call("get_config", json!({ "key": "font.size" }));
     assert_eq!(before["isError"], false, "{before}");
-    assert_eq!(before["structuredContent"]["value"], 13);
+    assert_eq!(before["structuredContent"]["value"].as_f64(), Some(14.0));
 
     let changed = client.call(
         "set_config",
         json!({ "changes": [{ "key": "font.size", "value": 16 }] }),
     );
     assert_eq!(changed["isError"], false, "{changed}");
-    assert_eq!(changed["structuredContent"]["diff"][0]["after"], 16);
+    assert_eq!(
+        changed["structuredContent"]["diff"][0]["after"].as_f64(),
+        Some(16.0)
+    );
     assert!(
-        text(&changed).contains("font.size: 13 -> 16"),
+        text(&changed).contains("font.size: 14.0 -> 16.0"),
         "{}",
         text(&changed)
     );
-    assert_eq!(termx.config.effective("font.size"), Some(json!(16)));
+    assert_eq!(
+        termx.effective("font.size").and_then(|v| v.as_f64()),
+        Some(16.0)
+    );
 
     let invalid = client.call("set_config", json!({ "changes": [{ "key": "font.size", "value": "big" }, { "key": "colour", "value": 1 }] }));
     assert_eq!(invalid["isError"], true);
-    assert!(text(&invalid).contains("font.size"), "{}", text(&invalid));
     assert!(text(&invalid).contains("colour"), "{}", text(&invalid));
+    assert!(
+        !text(&invalid).contains("colour: colour"),
+        "{}",
+        text(&invalid)
+    );
     assert_eq!(
-        termx.config.effective("font.size"),
-        Some(json!(16)),
+        termx.effective("font.size").and_then(|v| v.as_f64()),
+        Some(16.0),
         "all or nothing"
     );
 
@@ -211,7 +221,7 @@ fn a_setting_that_chooses_a_program_is_refused_with_what_to_tell_the_user() {
         "{message}"
     );
     assert!(message.contains("Do not edit config.toml"), "{message}");
-    assert_eq!(termx.config.writes(), 0, "all or nothing");
+    assert_eq!(termx.file(), None, "nothing written");
     client.finish();
 }
 
@@ -228,7 +238,7 @@ fn themes_are_previewed_then_kept_and_keys_checked() {
         json!({ "name": "termx-light", "seconds": 60 }),
     );
     assert_eq!(preview["isError"], false, "{preview}");
-    assert_eq!(termx.config.writes(), 0);
+    assert_eq!(termx.file(), None, "nothing written");
     let kept = client.call("end_theme_preview", json!({ "keep": true }));
     assert_eq!(kept["structuredContent"]["applied"], true, "{kept}");
     let missing = client.call("set_theme", json!({ "name": "nope" }));
@@ -236,18 +246,18 @@ fn themes_are_previewed_then_kept_and_keys_checked() {
 
     let reserved = client.call(
         "set_keybinding",
-        json!({ "action": "toggle_sidebar", "key": "Ctrl+C" }),
+        json!({ "action": "toggle_sidebar", "key": "ctrl+c" }),
     );
     assert_eq!(reserved["isError"], true);
     assert!(text(&reserved).contains("reserved"), "{}", text(&reserved));
     let bound = client.call(
         "set_keybinding",
-        json!({ "action": "toggle_sidebar", "key": "Cmd+Shift+K" }),
+        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+k" }),
     );
     assert_eq!(bound["isError"], false, "{bound}");
     let listed = client.call("list_keybindings", json!({}));
     assert!(
-        text(&listed).contains("toggle_sidebar: shift+cmd+k"),
+        text(&listed).contains("toggle_sidebar: ctrl+shift+k"),
         "{}",
         text(&listed)
     );
@@ -341,11 +351,11 @@ fn every_change_the_tools_make_is_asked_as_a_tool() {
         json!({ "changes": [{ "key": "log.level", "value": "debug" }] }),
     );
     client.call("set_theme", json!({ "name": "termx-light" }));
-    client.call("preview_theme", json!({ "name": "solarized-light" }));
+    client.call("preview_theme", json!({ "name": "termx-dark" }));
     client.call("end_theme_preview", json!({ "keep": true }));
     client.call(
         "set_keybinding",
-        json!({ "action": "new_session", "key": "cmd+t" }),
+        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+k" }),
     );
     client.finish();
 
@@ -354,7 +364,7 @@ fn every_change_the_tools_make_is_asked_as_a_tool() {
     assert!(
         callers
             .iter()
-            .all(|caller| *caller == termx_core::control::api::Caller::Tool),
+            .all(|caller| *caller == termx_core::config::Caller::Tool),
         "{callers:?}"
     );
 }

@@ -34,7 +34,7 @@ zip = { version = "9.8.2", default-features = false, features = ["deflate-flate2
 # The local socket the hooks of Claude Code talk to (`socket`): Unix
 # domain sockets and named pipes with timeouts, on one thread. Already part
 # of the dependency tree, through Tauri.
-termx-protocol = { workspace = true }
+termx-protocol = { workspace = true, features = ["config"] }
 tokio = { version = "1.54.1", default-features = false, features = ["io-util", "macros", "net", "rt", "sync", "time"] }
 # The ticket of the socket, from the random generator of the system.
 # Already part of the dependency tree.

@@ -17,12 +17,14 @@
 //! [`CHECK_INTERVAL`] for changes made elsewhere.
 
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::claude::{Integration, IntegrationStatus, Paths};
-use termx_core::control::{Controller, Ui, UiError};
+use termx_core::control::configure::TermxConfig;
+use termx_core::control::{Controller, OpenedPreview, Ui, UiError};
 use termx_core::diagnostics::tracing::{info, warn};
+use termx_core::preview::Previews;
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{AgentChannel, SessionKey, Workspace};
 
@@ -43,10 +45,17 @@ pub const CHANGED_EVENT: &str = "claude-integration-changed";
 
 impl ClaudeState {
     /// Starts the socket for `workspace`, and prepares the installer with
-    /// the plugin in `state_dir`. Never fails: a socket that cannot be
-    /// created is logged, and the sessions then get no agent state.
+    /// the plugin in `state_dir`. The socket changes `config` (as a tool)
+    /// and opens files through `previews`. Never fails: a socket that
+    /// cannot be created is logged, and the sessions then get no agent
+    /// state.
     #[must_use]
-    pub fn start(workspace: &Arc<Workspace>, state_dir: Option<&Path>) -> Self {
+    pub fn start(
+        workspace: &Arc<Workspace>,
+        state_dir: Option<&Path>,
+        config: Option<termx_core::config::ConfigService>,
+        previews: Arc<Previews>,
+    ) -> Self {
         let fallback = std::env::temp_dir().join("termx");
         let mut paths = Paths::of_user(state_dir.unwrap_or(&fallback));
         if state_dir.is_none() {
@@ -54,10 +63,13 @@ impl ClaudeState {
         }
         let integration = Integration::new(paths);
 
-        let ui = Arc::new(WindowUi::default());
+        let ui = Arc::new(WindowUi::new(workspace, Some(previews)));
+        let config = config.map(|service| {
+            Arc::new(TermxConfig::new(service)) as Arc<dyn termx_core::control::ConfigService>
+        });
         let controller = Arc::new(Controller::new(
             workspace,
-            termx_core::control::user_config(),
+            config,
             Arc::clone(&ui) as Arc<dyn Ui>,
         ));
         let server = match Server::start(
@@ -90,7 +102,7 @@ impl ClaudeState {
     /// socket: for tests.
     #[must_use]
     pub fn with_integration(integration: Integration, workspace: &Arc<Workspace>) -> Self {
-        let ui = Arc::new(WindowUi::default());
+        let ui = Arc::new(WindowUi::new(workspace, None));
         // The home directory of the test, never the real one.
         let home = integration.paths().home.clone();
         Self {
@@ -183,27 +195,82 @@ impl ClaudeState {
 /// How often [`ClaudeState::watch`] looks at the integration again.
 pub const CHECK_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// The event the window receives when a program in a session asks to show
+/// a file (`termx open`, the MCP tool `open_preview`), with
+/// [`PreviewOpenRequested`]: the token the preview backend issued for that
+/// session, as for a link the session printed.
+pub const PREVIEW_OPEN_EVENT: &str = "preview-open-requested";
+
+/// The payload of [`PREVIEW_OPEN_EVENT`].
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreviewOpenRequested {
+    /// The session that asked: the preview goes next to it.
+    pub session_id: String,
+    /// What the window reads the file with (`preview_read`).
+    pub token: String,
+    /// The path as it is shown.
+    pub display_path: String,
+    /// A file or a folder.
+    pub kind: termx_core::preview::FoundKind,
+    /// The line, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+    /// The column, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub column: Option<u32>,
+    /// Outside the folders of the session or a secret: the window shows
+    /// it only once the user confirms, as for a click on such a link.
+    pub outside: bool,
+}
+
 /// What the operations of the socket do in the window: notifications, and
 /// the preview pane. Until the window runs, nothing.
-#[derive(Default)]
 pub struct WindowUi {
     notify: OnceLock<Notifier>,
+    emit: OnceLock<Emit>,
+    workspace: Weak<Workspace>,
+    previews: Option<Arc<Previews>>,
 }
 
 /// Shows a notification about a session.
 type Notifier = Box<dyn Fn(&str, &str, Option<&SessionKey>) + Send + Sync>;
 
+/// Sends [`PREVIEW_OPEN_EVENT`] to the window; whether it could.
+type Emit = Box<dyn Fn(&PreviewOpenRequested) -> bool + Send + Sync>;
+
 impl WindowUi {
+    /// For the sessions of `workspace`, opening files through `previews`.
+    #[must_use]
+    pub fn new(workspace: &Arc<Workspace>, previews: Option<Arc<Previews>>) -> Self {
+        Self {
+            notify: OnceLock::new(),
+            emit: OnceLock::new(),
+            workspace: Arc::downgrade(workspace),
+            previews,
+        }
+    }
+
+    /// Sends what the window would get to `emit` instead: for tests.
+    #[cfg(test)]
+    pub(crate) fn emit_to(&self, emit: Emit) {
+        let _ = self.emit.set(emit);
+    }
+
     /// Lets the operations reach the window of `app`.
     pub fn attach<R: Runtime>(&self, app: &AppHandle<R>) {
-        let app = app.clone();
+        let notify_app = app.clone();
         let _ = self.notify.set(Box::new(move |title, body, session| {
             crate::notify::show(
-                &app,
+                &notify_app,
                 title,
                 body,
                 session.map(ToString::to_string).unwrap_or_default(),
             );
+        }));
+        let emit_app = app.clone();
+        let _ = self.emit.set(Box::new(move |payload| {
+            emit_app.emit(PREVIEW_OPEN_EVENT, payload.clone()).is_ok()
         }));
     }
 }
@@ -215,17 +282,49 @@ impl Ui for WindowUi {
         }
     }
 
-    fn open_preview(
-        &self,
-        _session: Option<&SessionKey>,
-        _path: &Path,
-        _line: Option<u32>,
-        _column: Option<u32>,
-    ) -> Result<(), UiError> {
-        // The preview pane is not part of this build yet.
-        Err(UiError::Unavailable(
-            "this version of termx has no preview pane yet".to_owned(),
-        ))
+    fn open_preview(&self, session: &SessionKey, text: &str) -> Result<OpenedPreview, UiError> {
+        let previews = self
+            .previews
+            .as_ref()
+            .ok_or_else(|| UiError::Unavailable("this termx has no preview pane".to_owned()))?;
+        let workspace = self
+            .workspace
+            .upgrade()
+            .ok_or_else(|| UiError::Unavailable("termx is quitting".to_owned()))?;
+        // Resolved as a link the session printed: its folders, network
+        // places and devices refused, a token bound to the session.
+        let places = crate::preview::places(&workspace, session)
+            .ok_or_else(|| UiError::NotFound("the session is gone".to_owned()))?;
+        let resolved = previews
+            .resolve(session, &places, &[text.to_owned()])
+            .into_iter()
+            .next()
+            .and_then(|resolution| resolution.resolved)
+            .ok_or_else(|| {
+                UiError::NotFound(format!(
+                    "{text} names no file termx can preview: it does not exist from this session, or it is on a network place or a device"
+                ))
+            })?;
+        let payload = PreviewOpenRequested {
+            session_id: session.to_string(),
+            token: resolved.token,
+            display_path: resolved.display_path.clone(),
+            kind: resolved.kind,
+            line: resolved.line,
+            column: resolved.column,
+            outside: resolved.outside,
+        };
+        let sent = self.emit.get().is_some_and(|emit| emit(&payload));
+        if !sent {
+            return Err(UiError::Unavailable(
+                "the window of termx is not open".to_owned(),
+            ));
+        }
+        Ok(OpenedPreview {
+            display_path: resolved.display_path,
+            outside: resolved.outside,
+            line: resolved.line,
+        })
     }
 }
 
@@ -242,7 +341,13 @@ mod tests {
     fn a_hook_reaches_the_session_through_the_socket() {
         let dir = tempfile::tempdir().unwrap();
         let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-        let state = ClaudeState::start(&workspace, Some(dir.path()));
+        let (previews, _) = crate::preview::PreviewState::with_workspace(&workspace);
+        let state = ClaudeState::start(
+            &workspace,
+            Some(dir.path()),
+            None,
+            Arc::clone(previews.previews()),
+        );
         let session = workspace
             .create_session(NewSession::new(SessionKind::Claude, dir.path()))
             .unwrap();
@@ -307,5 +412,55 @@ mod tests {
         .unwrap();
         assert_eq!(unknown.error.unwrap().kind, ErrorKind::UnknownSession);
         state.shutdown();
+    }
+
+    #[test]
+    fn a_file_is_opened_through_the_preview_backend_of_its_session() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("notes.md"), "# notes\n").unwrap();
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let (previews, _) = crate::preview::PreviewState::with_workspace(&workspace);
+        let ui = WindowUi::new(&workspace, Some(Arc::clone(previews.previews())));
+        let sent = Arc::new(Mutex::new(Vec::<PreviewOpenRequested>::new()));
+        let record = Arc::clone(&sent);
+        ui.emit_to(Box::new(move |payload| {
+            record.lock().unwrap().push(payload.clone());
+            true
+        }));
+        let session = workspace
+            .create_session(NewSession::new(SessionKind::Shell, dir.path()))
+            .unwrap();
+
+        let opened = ui.open_preview(&session.id, "notes.md:2").unwrap();
+
+        assert_eq!(opened.display_path, "notes.md");
+        assert_eq!(opened.line, Some(2));
+        assert!(!opened.outside);
+        let payload = sent.lock().unwrap()[0].clone();
+        assert_eq!(payload.session_id, session.id.to_string());
+        // The token the backend issued, which reads the file for that
+        // session only.
+        assert!(
+            previews
+                .previews()
+                .grant(&payload.token, Some(&session.id))
+                .is_ok()
+        );
+        assert!(ui.open_preview(&session.id, "missing.md").is_err());
+        let network = if cfg!(windows) {
+            r"\\host\share\notes.md"
+        } else {
+            "/net/host/notes.md"
+        };
+        assert!(matches!(
+            ui.open_preview(&session.id, network),
+            Err(UiError::NotFound(_))
+        ));
+        #[cfg(unix)]
+        {
+            let outside = ui.open_preview(&session.id, "/etc/hosts").unwrap();
+            assert!(outside.outside);
+            assert!(sent.lock().unwrap().last().unwrap().outside);
+        }
     }
 }

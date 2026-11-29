@@ -1676,6 +1676,32 @@ export function onPreviewChanged(handler: (token: PreviewToken) => void): Promis
   });
 }
 
+/**
+ * A program in a session asked to show a file (`termx open`, the MCP tool
+ * `open_preview`): the preview backend resolved it as a link that session
+ * printed and issued `token` for it. Show it next to `sessionId`; when
+ * `outside` is true, only once the user confirms, as for a click on such a
+ * link.
+ */
+export interface PreviewOpenRequested {
+  sessionId: SessionId;
+  token: PreviewToken;
+  displayPath: string;
+  kind: FoundKind;
+  line?: number;
+  column?: number;
+  outside: boolean;
+}
+
+/** Calls `handler` for every `preview-open-requested`. Resolves with how to stop listening. */
+export function onPreviewOpenRequested(
+  handler: (request: PreviewOpenRequested) => void,
+): Promise<() => void> {
+  return listen<PreviewOpenRequested>("preview-open-requested", (event) => {
+    handler(event.payload);
+  });
+}
+
 /** Whether a rejected call carries the `CommandError` of a Rust command. */
 export function isCommandError(error: unknown): error is CommandError {
   return (

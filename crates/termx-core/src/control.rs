@@ -28,10 +28,9 @@
 //! configuration system implements; what the window does (notifications,
 //! the preview pane) is behind [`Ui`], which the application implements.
 
-pub mod adapter;
-pub mod api;
-pub mod fake;
 pub mod rate;
+
+pub use termx_protocol::configure;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -72,24 +71,28 @@ pub trait Ui: Send + Sync + 'static {
     /// Shows a notification of the system; clicking it goes to `session`.
     fn notify(&self, title: &str, body: &str, session: Option<&SessionKey>);
 
-    /// Shows the file `path` (absolute, existing) in the preview pane next
-    /// to `session`, at `line` and `column`.
+    /// Shows what `text` (a path, absolute or relative, with an optional
+    /// `:line` or `:line:column`) names in the preview pane next to
+    /// `session`, resolved the way a link printed in that session is: in
+    /// its folders, network places refused, a token bound to the session,
+    /// `outside` marked for the window to confirm. Never reads the file.
     ///
     /// # Errors
     ///
-    /// A message for the user when the window cannot show it.
-    fn open_preview(
-        &self,
-        session: Option<&SessionKey>,
-        path: &Path,
-        line: Option<u32>,
-        column: Option<u32>,
-    ) -> Result<(), UiError>;
+    /// [`UiError::NotFound`] when it names nothing that may be previewed,
+    /// and a message for the user when the window cannot show it.
+    fn open_preview(&self, session: &SessionKey, text: &str) -> Result<OpenedPreview, UiError>;
 }
+
+/// What the preview pane was asked to show.
+pub use termx_protocol::control::OpenedPreview;
 
 /// Why the window could not do something.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UiError {
+    /// It names nothing that may be previewed.
+    #[error("{0}")]
+    NotFound(String),
     /// This build of termx cannot do it.
     #[error("{0}")]
     Unavailable(String),
@@ -105,13 +108,7 @@ pub struct NoUi;
 impl Ui for NoUi {
     fn notify(&self, _: &str, _: &str, _: Option<&SessionKey>) {}
 
-    fn open_preview(
-        &self,
-        _: Option<&SessionKey>,
-        _: &Path,
-        _: Option<u32>,
-        _: Option<u32>,
-    ) -> Result<(), UiError> {
+    fn open_preview(&self, _: &SessionKey, _: &str) -> Result<OpenedPreview, UiError> {
         Err(UiError::Unavailable(
             "this termx has no window to show the file in".to_owned(),
         ))
@@ -315,28 +312,45 @@ impl Controller {
                 name,
             } => self.new_session(workspace, kind, cwd, command, name, caller),
             Op::Open { path, line, column } => {
-                let path = self.resolve(&path, caller)?;
-                if !path.exists() {
+                if path.is_empty()
+                    || path.len() > MAX_PATH_BYTES
+                    || path.chars().any(char::is_control)
+                {
                     return Err(Refusal::new(
-                        ErrorKind::NotFound,
-                        format!("there is no file at {}", self.shown(&path)),
+                        ErrorKind::Invalid,
+                        format!(
+                            "a path is 1 to {MAX_PATH_BYTES} bytes, without control characters"
+                        ),
                     ));
                 }
-                let positive = |n: Option<u32>| n.filter(|n| *n > 0);
-                self.ui
-                    .open_preview(
-                        caller.map(|caller| &caller.id),
-                        &path,
-                        positive(line),
-                        positive(column),
+                // Previews are bound to a session: its folders resolve the
+                // path, and its token is the only way to the file.
+                let caller = caller.ok_or_else(|| {
+                    Refusal::new(
+                        ErrorKind::Invalid,
+                        "open works from a session of termx: TERMX_SESSION_ID names none",
                     )
-                    .map_err(|error| match error {
-                        UiError::Unavailable(message) => {
-                            Refusal::new(ErrorKind::Unavailable, message)
-                        }
-                        UiError::Failed(message) => Refusal::new(ErrorKind::Internal, message),
-                    })?;
-                Ok(Response::with_result(&serde_json::json!({})))
+                })?;
+                let mut text = path;
+                if let Some(line) = line.filter(|n| *n > 0) {
+                    text.push_str(&format!(":{line}"));
+                    if let Some(column) = column.filter(|n| *n > 0) {
+                        text.push_str(&format!(":{column}"));
+                    }
+                }
+                let opened =
+                    self.ui
+                        .open_preview(&caller.id, &text)
+                        .map_err(|error| match error {
+                            UiError::NotFound(message) => {
+                                Refusal::new(ErrorKind::NotFound, message)
+                            }
+                            UiError::Unavailable(message) => {
+                                Refusal::new(ErrorKind::Unavailable, message)
+                            }
+                            UiError::Failed(message) => Refusal::new(ErrorKind::Internal, message),
+                        })?;
+                Ok(Response::with_result(&opened))
             }
             Op::Notify { title, body } => {
                 let title = notification_text(&title, MAX_TITLE_CHARS, false)
@@ -680,16 +694,6 @@ impl Handler for Controller {
     fn handle_request(&self, request: Incoming) -> Response {
         self.answer(request.op, request.caller.as_deref())
     }
-}
-
-/// The configuration of this user, in its file: what the application
-/// answers the configuration operations with. It validates every change
-/// before it writes it, and the running termx applies it with its hot
-/// reload. `None` while this build has no configuration system: those
-/// operations are then `unavailable`.
-#[must_use]
-pub fn user_config() -> Option<Arc<dyn ConfigService>> {
-    None
 }
 
 /// Why [`Controller::configure_with_claude`] failed.

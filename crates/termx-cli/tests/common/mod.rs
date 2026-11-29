@@ -7,8 +7,8 @@ use std::io::Write;
 use std::process::{Command, Output, Stdio};
 use std::sync::Arc;
 
-use termx_core::control::adapter::TermxConfig;
-use termx_core::control::fake::FakeConfigApi;
+use termx_core::config::{ConfigPaths, Platform};
+use termx_core::control::configure::{ConfigApi, Recording, TermxConfig};
 use termx_core::control::{ConfigService, Controller, NoUi};
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{NewSession, Session, SessionKind, Workspace, WorkspaceConfig};
@@ -18,7 +18,7 @@ pub const BINARY: &str = env!("CARGO_BIN_EXE_termx-cli");
 pub struct Termx {
     pub server: Server,
     pub workspace: Arc<Workspace>,
-    pub config: Arc<FakeConfigApi>,
+    pub config: Arc<Recording<termx_core::config::ConfigService>>,
     pub session: Session,
     pub home: tempfile::TempDir,
 }
@@ -32,9 +32,10 @@ pub fn termx() -> Termx {
     #[cfg(not(unix))]
     let home = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(FakeConfigApi::new(
-        home.path().join(".config").join("termx"),
-    ));
+    let config = Arc::new(Recording::new(termx_core::config::ConfigService::open(
+        ConfigPaths::new(home.path().join(".config").join("termx")),
+        Platform::current(),
+    )));
     let controller = Controller::new(
         &workspace,
         Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
@@ -61,6 +62,23 @@ pub fn termx() -> Termx {
 }
 
 impl Termx {
+    /// The value of `key` in effect.
+    pub fn effective(&self, key: &str) -> Option<serde_json::Value> {
+        termx_core::config::get_value(&self.config.snapshot().effective.config, key)
+    }
+
+    /// The text of config.toml, `None` when there is none.
+    pub fn file(&self) -> Option<String> {
+        std::fs::read_to_string(
+            self.home
+                .path()
+                .join(".config")
+                .join("termx")
+                .join("config.toml"),
+        )
+        .ok()
+    }
+
     /// The variables termx gives the programs of this session.
     pub fn env(&self) -> Vec<(&'static str, String)> {
         vec![

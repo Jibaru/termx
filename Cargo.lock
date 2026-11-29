@@ -4788,6 +4788,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "termx-config",
  "termx-core",
  "termx-protocol",
 ]
@@ -4867,6 +4868,7 @@ dependencies = [
  "libc",
  "serde",
  "serde_json",
+ "termx-config",
  "windows-sys 0.61.2",
 ]
 

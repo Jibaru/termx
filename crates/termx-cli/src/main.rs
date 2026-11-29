@@ -71,10 +71,22 @@ fn main() -> ExitCode {
         out: &mut out,
         err: &mut err,
         cwd: std::env::current_dir().ok(),
-        // No configuration file outside termx yet: the configuration
-        // system of termx is not part of this build.
-        direct: None,
+        direct: direct_config(),
     };
     let outcome = commands::run(cli, &mut io);
     ExitCode::from(outcome.status)
+}
+
+/// The configuration file of this user, for the configuration commands
+/// outside termx: changed through the same adapter as inside, so as a tool
+/// (`Caller::Tool`); a running termx picks a change up with its hot reload.
+fn direct_config() -> Option<std::sync::Arc<dyn termx_protocol::service::ConfigService>> {
+    let dir = termx_config::paths::config_dir()?;
+    let service = termx_config::ConfigService::open(
+        termx_config::ConfigPaths::new(dir),
+        termx_config::Platform::current(),
+    );
+    Some(std::sync::Arc::new(
+        termx_protocol::configure::TermxConfig::new(service),
+    ))
 }

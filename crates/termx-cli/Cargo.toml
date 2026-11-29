@@ -17,7 +17,10 @@ path = "src/main.rs"
 # `hook` must start in a few milliseconds: it is dispatched before anything
 # else is parsed or touched, and only uses the protocol.
 [dependencies]
-termx-protocol = { workspace = true }
+termx-protocol = { workspace = true, features = ["config"] }
+# The configuration file outside termx: the crate of its own of the
+# configuration, without the rest of termx.
+termx-config = { workspace = true }
 # The other commands: their arguments and help (MIT OR Apache-2.0).
 clap = { version = "4.6.7", default-features = false, features = ["std", "help", "usage", "error-context", "suggestions", "derive", "wrap_help"] }
 serde = { version = "1.0.228", features = ["derive"] }
