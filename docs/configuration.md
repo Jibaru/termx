@@ -246,6 +246,10 @@ option applies at once.
 | `jump_to_waiting_session` | Go to the session waiting longest | `cmd+shift+a` | `ctrl+shift+a` |
 | `next_waiting_session` | Next session that needs you | none | none |
 | `open_settings` | Open the settings | `cmd+comma` | `ctrl+comma` |
+| `toggle_preview` | Show or hide the preview | `cmd+shift+p` | `ctrl+shift+p` |
+| `open_changes` | Show the changes of the repository | `cmd+shift+g` | `ctrl+shift+g` |
+| `preview_last_path` | Preview the last file path printed | `cmd+shift+o` | `ctrl+shift+o` |
+| `find_in_preview` | Find in the preview (while it has the focus) (in the preview) | `cmd+f` | `ctrl+f` |
 
 ### Log: `[log]`
 

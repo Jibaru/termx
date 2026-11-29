@@ -314,10 +314,10 @@ pub fn reference_markdown() -> String {
                 let show = |chord: Option<&str>| {
                     chord.map_or_else(|| "none".to_owned(), |c| format!("`{c}`"))
                 };
-                let scope = if action.scope == super::keys::Scope::OutsideTerminal {
-                    " (outside the terminal)"
-                } else {
-                    ""
+                let scope = match action.scope {
+                    super::keys::Scope::OutsideTerminal => " (outside the terminal)",
+                    super::keys::Scope::Preview => " (in the preview)",
+                    super::keys::Scope::Global => "",
                 };
                 out.push_str(&format!(
                     "| `{}` | {}{scope} | {} | {} |\n",

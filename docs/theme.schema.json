@@ -286,6 +286,41 @@
             "null"
           ]
         },
+        "diff_add_bg": {
+          "title": "Behind the added lines of a diff",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff_del_bg": {
+          "title": "Behind the removed lines of a diff",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "find_match": {
+          "title": "The preview: behind a match of the search",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "find_match_active": {
+          "title": "The preview: behind the match the search is on",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "flash": {
+          "title": "The preview: behind lines that just changed on disk, for a moment",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "hover": {
           "title": "A row under the pointer",
           "type": [
@@ -335,6 +370,41 @@
             "null"
           ]
         },
+        "line_highlight": {
+          "title": "The preview: behind the line a link pointed at",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "md_code": {
+          "title": "Markdown: inline code",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "md_code_bg": {
+          "title": "Markdown: behind code",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "md_heading": {
+          "title": "Markdown: headings",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "md_quote": {
+          "title": "Markdown: the bar of a quote",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "muted": {
           "title": "Nothing to report: dormant, unknown",
           "type": [
@@ -365,6 +435,69 @@
         },
         "surface_raised": {
           "title": "Menus and dialogs",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_attribute": {
+          "title": "Code: attributes and properties",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_comment": {
+          "title": "Code: comments",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_constant": {
+          "title": "Code: constants and literals",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_function": {
+          "title": "Code: names of functions",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_keyword": {
+          "title": "Code: keywords",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_number": {
+          "title": "Code: numbers",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_string": {
+          "title": "Code: strings",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_tag": {
+          "title": "Code: tags of markup",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "syntax_type": {
+          "title": "Code: names of types",
           "type": [
             "string",
             "null"
@@ -436,7 +569,26 @@
         "warning_bg",
         "warning_text",
         "danger_bg",
-        "danger_text"
+        "danger_text",
+        "line_highlight",
+        "find_match",
+        "find_match_active",
+        "flash",
+        "diff_add_bg",
+        "diff_del_bg",
+        "md_heading",
+        "md_code",
+        "md_code_bg",
+        "md_quote",
+        "syntax_keyword",
+        "syntax_string",
+        "syntax_comment",
+        "syntax_number",
+        "syntax_function",
+        "syntax_type",
+        "syntax_constant",
+        "syntax_tag",
+        "syntax_attribute"
       ]
     }
   },

@@ -164,6 +164,44 @@ roles! {
         danger_bg,
         /// Text on `danger_bg`.
         danger_text,
+        /// The preview: behind the line a link pointed at.
+        line_highlight,
+        /// The preview: behind a match of the search.
+        find_match,
+        /// The preview: behind the match the search is on.
+        find_match_active,
+        /// The preview: behind lines that just changed on disk, for a moment.
+        flash,
+        /// Behind the added lines of a diff.
+        diff_add_bg,
+        /// Behind the removed lines of a diff.
+        diff_del_bg,
+        /// Markdown: headings.
+        md_heading,
+        /// Markdown: inline code.
+        md_code,
+        /// Markdown: behind code.
+        md_code_bg,
+        /// Markdown: the bar of a quote.
+        md_quote,
+        /// Code: keywords.
+        syntax_keyword,
+        /// Code: strings.
+        syntax_string,
+        /// Code: comments.
+        syntax_comment,
+        /// Code: numbers.
+        syntax_number,
+        /// Code: names of functions.
+        syntax_function,
+        /// Code: names of types.
+        syntax_type,
+        /// Code: constants and literals.
+        syntax_constant,
+        /// Code: tags of markup.
+        syntax_tag,
+        /// Code: attributes and properties.
+        syntax_attribute,
     }
 }
 
@@ -343,6 +381,39 @@ pub const TEXT_BACKGROUNDS: &[&str] = &[
     "attention_bg",
 ];
 
+/// The roles text of the preview is drawn in: code, Markdown, diffs
+/// (4.5:1 against [`CODE_BACKGROUNDS`]).
+pub const CODE_TEXT_ROLES: &[&str] = &[
+    "text",
+    "text_muted",
+    "accent",
+    "md_heading",
+    "md_code",
+    "syntax_keyword",
+    "syntax_string",
+    "syntax_comment",
+    "syntax_number",
+    "syntax_function",
+    "syntax_type",
+    "syntax_constant",
+    "syntax_tag",
+    "syntax_attribute",
+];
+
+/// The backgrounds that text of the preview is drawn on.
+pub const CODE_BACKGROUNDS: &[&str] = &[
+    "bg",
+    "surface",
+    "surface_raised",
+    "md_code_bg",
+    "line_highlight",
+    "find_match",
+    "find_match_active",
+    "flash",
+    "diff_add_bg",
+    "diff_del_bg",
+];
+
 /// A pair of colours below the contrast it needs.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContrastProblem {
@@ -405,6 +476,19 @@ pub fn contrast_problems(theme: &ResolvedTheme) -> Vec<ContrastProblem> {
         for fore in ["text", "text_muted"] {
             check(fore, back, 4.5);
         }
+    }
+    for back in CODE_BACKGROUNDS {
+        for fore in CODE_TEXT_ROLES {
+            check(fore, back, 4.5);
+        }
+    }
+    for (fore, back) in [
+        ("success", "diff_add_bg"),
+        ("danger", "diff_del_bg"),
+        ("warning", "find_match_active"),
+        ("md_quote", "bg"),
+    ] {
+        check(fore, back, 3.0);
     }
     for (fore, back) in [
         ("attention_text", "attention"),

@@ -72,6 +72,8 @@ pub enum Scope {
     Global,
     /// Only while the focus is outside the terminal (in the sidebar).
     OutsideTerminal,
+    /// Only while the preview pane has the focus (searching the file shown).
+    Preview,
 }
 
 /// An action of the window that a key can be bound to.
@@ -272,6 +274,35 @@ pub const ACTIONS: &[Action] = &[
         Some("cmd+comma"),
         Some("ctrl+comma"),
     ),
+    global(
+        "toggle_preview",
+        "togglePreview",
+        "Show or hide the preview",
+        Some("cmd+shift+p"),
+        Some("ctrl+shift+p"),
+    ),
+    global(
+        "open_changes",
+        "openChanges",
+        "Show the changes of the repository",
+        Some("cmd+shift+g"),
+        Some("ctrl+shift+g"),
+    ),
+    global(
+        "preview_last_path",
+        "previewLastPath",
+        "Preview the last file path printed",
+        Some("cmd+shift+o"),
+        Some("ctrl+shift+o"),
+    ),
+    Action {
+        key: "find_in_preview",
+        command: "findInPreview",
+        label: "Find in the preview (while it has the focus)",
+        scope: Scope::Preview,
+        macos: Some("cmd+f"),
+        other: Some("ctrl+f"),
+    },
 ];
 
 /// The action whose key in `[keybindings]` is `key`.

@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
 
+import { paletteOf } from "../config/apply";
+import type { ConfigView } from "../lib/ipc";
+import contract from "../lib/ipc.contract.json";
 import styles from "../styles.css?raw";
 import { DEFAULT_TERMINAL_THEME } from "../terminal/config";
 import {
@@ -59,6 +62,24 @@ describe("the palette", () => {
           `${role} on ${background}`,
         ).toBeGreaterThanOrEqual(4.5);
       }
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "keeps code, Markdown and diffs readable in the built-in %s theme of config.toml",
+    (name) => {
+      const themes = (contract.config as unknown as ConfigView).effective.themes;
+      const palette = paletteOf(themes[name]);
+      for (const background of CODE_BACKGROUNDS) {
+        for (const role of CODE_TEXT_ROLES) {
+          expect(
+            contrast(palette[role], palette[background]),
+            `${role} on ${background}`,
+          ).toBeGreaterThanOrEqual(4.5);
+        }
+      }
+      expect(contrast(palette.success, palette.diffAddBg)).toBeGreaterThanOrEqual(3);
+      expect(contrast(palette.danger, palette.diffDelBg)).toBeGreaterThanOrEqual(3);
     },
   );
 
