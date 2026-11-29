@@ -33,7 +33,7 @@ describe("the log file", () => {
     await app.quit();
     const flushed = await app.readLogs();
     expect(flushed).toContain(message);
-    expect(flushed).toContain("termx exiting");
+    expect(flushed).toMatch(/termx exited after \d+ ms/);
     expect(flushed).not.toContain(secret);
   });
 });

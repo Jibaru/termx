@@ -478,10 +478,18 @@ impl TerminalState {
             manager.shutdown();
         }
         lock(&self.owners).clear();
-        // Jobs that shells which ended on their own left behind.
-        if !termx_core::pty::end_leftover_processes(LEFTOVER_WAIT) {
-            warn!("some processes left by terminals did not end in time");
+        end_leftover_processes(LEFTOVER_WAIT);
+    }
+
+    /// Kills every session, giving each process at most `limit` after
+    /// `SIGHUP` before `SIGKILL`, whatever the grace period of its command.
+    /// Called when the application quits (see `crate::shutdown`), while
+    /// [`end_leftover_processes`] runs on another thread.
+    pub fn end_sessions(&self, limit: std::time::Duration) {
+        if let Ok(manager) = self.manager() {
+            manager.shutdown_within(limit);
         }
+        lock(&self.owners).clear();
     }
 
     /// Tells the workspace what was typed in the terminal `id`, so that an
@@ -504,6 +512,16 @@ impl TerminalState {
             .get(&id)
             .map(|terminal| terminal.window.clone())
     }
+}
+
+/// Ends the jobs that shells which ended on their own left behind, waiting
+/// for them for at most `wait`. Returns whether they are gone.
+pub fn end_leftover_processes(wait: std::time::Duration) -> bool {
+    let ended = termx_core::pty::end_leftover_processes(wait);
+    if !ended {
+        warn!("some processes left by terminals did not end in time");
+    }
+    ended
 }
 
 /// Whether an operation failed only because the session has ended, which is

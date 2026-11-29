@@ -631,7 +631,7 @@
       "properties": {
         "kill_grace_ms": {
           "default": 3000,
-          "description": "In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards.",
+          "description": "In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards. When termx quits, programs get at most 3000.",
           "format": "uint32",
           "maximum": 60000,
           "minimum": 0,

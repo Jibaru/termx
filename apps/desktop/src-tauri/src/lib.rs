@@ -110,6 +110,7 @@ pub mod logging;
 pub mod notify;
 pub mod preview;
 pub mod quit;
+pub mod shutdown;
 pub mod terminal;
 #[cfg(test)]
 mod test_support;
@@ -161,6 +162,7 @@ pub fn run() {
         .manage(state)
         .manage(terminal::TerminalState::start())
         .manage(quit::QuitState::default())
+        .manage(std::sync::Arc::new(shutdown::Shutdown::default()))
         .manage(workspace_state)
         .manage(claude_state)
         .manage(preview_state)
@@ -232,53 +234,37 @@ pub fn run() {
         }
     };
 
-    app.run(|app, event| {
-        // Quitting from the Dock, or with the last window gone: asked first
-        // when sessions run. An exit termx asked for itself has a code.
-        if let tauri::RunEvent::ExitRequested {
-            code: None, api, ..
-        } = &event
-            && quit::ask_before_quitting(app)
-        {
-            api.prevent_exit();
+    app.run(|app, event| match &event {
+        tauri::RunEvent::ExitRequested { code, api, .. } => {
+            // Quitting from the Dock, or with the last window gone: asked
+            // first when sessions run. An exit termx asked for itself has a
+            // code. Then the windows go away at once, and the sessions end,
+            // the workspace is saved and the log written out on another
+            // thread, which exits when it is done (see `shutdown`).
+            let ask = code.is_none() && !shutdown::has_begun(app) && quit::ask_before_quitting(app);
+            if ask || shutdown::exit_requested(app) {
+                api.prevent_exit();
+            }
         }
-        if matches!(event, tauri::RunEvent::Exit) {
-            shutdown(app);
+        // The process ends when this returns: an exit that did not ask
+        // first (macOS on logout) does the same work here, bounded.
+        tauri::RunEvent::Exit => {
+            shutdown::exited(app);
             // Last, once the state is saved: an update the user chose to
             // install on quit. On Windows its installer ends termx here.
             if let Some(updates) = app.try_state::<updates::UpdatesState>() {
                 updates.0.install_on_exit();
             }
-            if let Some(state) = app.try_state::<logging::DiagnosticsState>() {
-                logging::stop(&state);
-            }
         }
+        _ => {}
     });
 }
 
-/// Ends the sessions and saves what is to be restored, once: when termx
-/// exits, or before the installer of an update ends it on Windows.
+/// Ends the sessions and saves what is to be restored, once, through the
+/// same work as quitting (see `shutdown`): before the installer of an
+/// update ends termx on Windows.
 pub(crate) fn shutdown<R: tauri::Runtime>(app: &tauri::AppHandle<R>) {
-    static DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-    if DONE.swap(true, std::sync::atomic::Ordering::SeqCst) {
-        return;
-    }
-    // Sessions first: no shell may outlive the application, and killing
-    // them is worth a record in the log.
-    if let Some(terminal) = app.try_state::<terminal::TerminalState>() {
-        terminal.shutdown();
-    }
-    if let Some(config) = app.try_state::<config::ConfigState>() {
-        config.shutdown();
-    }
-    // No more reports from the hooks.
-    if let Some(claude) = app.try_state::<claude::ClaudeState>() {
-        claude.shutdown();
-    }
-    // Then the workspace, which saves what is to be restored.
-    if let Some(workspace) = app.try_state::<workspace::WorkspaceState>() {
-        workspace.shutdown();
-    }
+    shutdown::exited(app);
 }
 
 /// Raises the limit on open files, which caps the number of terminals: each
