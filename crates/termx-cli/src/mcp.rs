@@ -413,7 +413,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "notify",
             "Send a notification through termx",
-            "Shows a desktop notification from termx; clicking it brings the user to this session. Title at most 120 characters on one line, body at most 500. Rate limited (a few at once, then one every 10 s): use it for things the user asked to be told about, such as a long task finishing.",
+            "Shows a desktop notification from termx; clicking it brings the user to this session. Title at most 120 characters on one line, body at most 500. Its title always starts with \"termx · <this session>:\", links are not clickable (a click only shows this session), and invisible or right-to-left characters are removed. Rate limited: 2 at once per session, then one a minute; refused when the user turned notifications off. Use it for things the user asked to be told about, such as a long task finishing.",
             json!({
                 "title": { "type": "string", "description": "One line." },
                 "body": { "type": "string", "description": "The text under it." }

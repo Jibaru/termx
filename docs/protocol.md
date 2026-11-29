@@ -128,9 +128,16 @@ else "background command").
   outside those folders, or a secret (`~/.ssh`...), comes with
   `outside: true`, and the window shows it only once the user confirms. The
   answer is `{displayPath, outside, line?}`: never anything of the file.
-- **`notify`**: a title of 1 to 120 characters on one line, a body of at
-  most 500, no control characters. Three at once, then one every 10
-  seconds for the whole run; beyond that `rateLimited`.
+- **`notify`**: a title of 1 to 120 characters on one line and a body of at
+  most 500, measured once cleaned: control characters, invisible and
+  bidirectional characters (format characters, U+202A–U+202E,
+  U+2066–U+2069, zero widths, tags) are removed, and `://`, `<`, `>`, `&`
+  are written so that no notification server makes a link or markup of
+  them. The title shown is always `termx · <session name>: <title>`
+  (`termx · a program:` without a caller), and a click only shows the
+  session. Refused (`unavailable`) when `notifications.enabled` is false.
+  Two at once per calling session, then one a minute; three at once for all
+  sessions together, then one every 10 seconds; beyond that `rateLimited`.
 
 Operations on the configuration answer `unavailable` in a build of termx
 without a configuration file.
