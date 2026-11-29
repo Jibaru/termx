@@ -110,6 +110,19 @@ export interface Drawing {
   drawn: number;
 }
 
+/** Modifiers of a mouse event the suite dispatches. */
+export interface MouseModifiers {
+  meta?: boolean;
+  ctrl?: boolean;
+  shift?: boolean;
+}
+
+/** A call to a command of the Rust side the page made, as recorded. */
+export interface RecordedInvoke {
+  command: string;
+  args: unknown;
+}
+
 export type PageLibrary = ReturnType<typeof pageLibrary>;
 
 /** The name the library is installed under in the page. */
@@ -129,7 +142,13 @@ export function pageLibrary() {
     textarea?: HTMLTextAreaElement;
     element?: HTMLElement;
     modes: { bracketedPasteMode: boolean };
-    buffer: { active: { length: number; getLine(index: number): BufferLine | undefined } };
+    buffer: {
+      active: {
+        length: number;
+        viewportY: number;
+        getLine(index: number): BufferLine | undefined;
+      };
+    };
   }
   interface Controller {
     sessionId: string;
@@ -406,6 +425,99 @@ export function pageLibrary() {
       return Array.from(new TextEncoder().encode(recording.data), (byte) =>
         byte.toString(16).padStart(2, "0"),
       ).join("");
+    },
+
+    /**
+     * Where, in the page, the `offset`th character of the last line on
+     * screen that contains `text` is: the middle of its cell. `null` while
+     * no line on screen contains it. Plain ASCII lines only: a wide
+     * character would shift the cells.
+     */
+    pointOf(text: string, offset: number): { x: number; y: number } | null {
+      const terminal = controller().terminal;
+      const buffer = terminal.buffer.active;
+      const screen = terminal.element?.querySelector(".xterm-screen");
+      if (!screen) return null;
+      const rect = screen.getBoundingClientRect();
+      const cellWidth = rect.width / terminal.cols;
+      const cellHeight = rect.height / terminal.rows;
+      for (let row = terminal.rows - 1; row >= 0; row--) {
+        const line = buffer.getLine(buffer.viewportY + row)?.translateToString(false) ?? "";
+        const column = line.lastIndexOf(text);
+        if (column === -1) continue;
+        return {
+          x: rect.x + (column + offset + 0.5) * cellWidth,
+          y: rect.y + (row + 0.5) * cellHeight,
+        };
+      }
+      return null;
+    },
+
+    /**
+     * Sends a mouse event to what is at `x`, `y` in the page, as moving or
+     * pressing the mouse there does. xterm.js finds links on `mousemove`
+     * and opens one on `mousedown` then `mouseup` over it.
+     */
+    mouse(
+      type: "mousemove" | "mousedown" | "mouseup",
+      x: number,
+      y: number,
+      modifiers: MouseModifiers,
+    ): boolean {
+      const target = document.elementFromPoint(x, y);
+      if (!target) return false;
+      return target.dispatchEvent(
+        new MouseEvent(type, {
+          clientX: x,
+          clientY: y,
+          button: 0,
+          buttons: type === "mousedown" ? 1 : 0,
+          metaKey: modifiers.meta ?? false,
+          ctrlKey: modifiers.ctrl ?? false,
+          shiftKey: modifiers.shift ?? false,
+          bubbles: true,
+          cancelable: true,
+          composed: true,
+        }),
+      );
+    },
+
+    /** Whether the pointer is over a link of the terminal (xterm.js shows a hand). */
+    pointerOnLink(): boolean {
+      const element = controller().terminal.element;
+      return (
+        element !== undefined &&
+        (element.classList.contains("xterm-cursor-pointer") ||
+          element.querySelector(".xterm-cursor-pointer") !== null)
+      );
+    },
+
+    /**
+     * Starts recording the calls of the page to `commands` of the Rust
+     * side, which still go through. Replaces an earlier recording.
+     */
+    recordInvokes(commands: string[]): void {
+      type Invoke = (command: string, args?: unknown, options?: unknown) => Promise<unknown>;
+      const page = window as unknown as {
+        __TAURI_INTERNALS__: { invoke: Invoke };
+        __TERMX_E2E_INVOKES__?: { calls: RecordedInvoke[]; original: Invoke };
+      };
+      const original = page.__TERMX_E2E_INVOKES__?.original ?? page.__TAURI_INTERNALS__.invoke;
+      const recording = { calls: [] as RecordedInvoke[], original };
+      page.__TERMX_E2E_INVOKES__ = recording;
+      page.__TAURI_INTERNALS__.invoke = (command, args, options) => {
+        if (commands.includes(command)) recording.calls.push({ command, args });
+        return original.call(page.__TAURI_INTERNALS__, command, args, options);
+      };
+    },
+
+    /** The calls recorded since `recordInvokes`. */
+    recordedInvokes(): RecordedInvoke[] {
+      const recording = (
+        window as unknown as { __TERMX_E2E_INVOKES__?: { calls: RecordedInvoke[] } }
+      ).__TERMX_E2E_INVOKES__;
+      if (!recording) throw new Error("no calls are being recorded");
+      return recording.calls;
     },
 
     /** Throws an error nothing catches, outside the script that asks for it. */
