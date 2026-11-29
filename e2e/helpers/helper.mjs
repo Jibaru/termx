@@ -170,6 +170,17 @@ const commands = {
     setInterval(() => undefined, 60_000);
   },
 
+  /**
+   * Like `hold`, but ignores the hang-up signal that closing a terminal
+   * sends, so that only the forced kill at the end of the grace period
+   * ends it: `STUBBORN-<id>:shell=12:self=34`.
+   */
+  stubborn() {
+    process.on("SIGHUP", () => undefined);
+    line(`STUBBORN-${id}:shell=${String(process.ppid)}:self=${String(process.pid)}`);
+    setInterval(() => undefined, 60_000);
+  },
+
   /** Prints the UTF-8 text given in hexadecimal: `TEXT-<id>:<text>`. */
   text() {
     line(`TEXT-${id}:${Buffer.from(rest[0] ?? "", "hex").toString("utf8")}`);
