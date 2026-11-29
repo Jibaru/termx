@@ -196,6 +196,13 @@ fn apply_to_backend<R: Runtime>(app: &AppHandle<R>, config: &Config) {
     if let Some(workspace) = app.try_state::<crate::workspace::WorkspaceState>() {
         apply_to_workspace(workspace.workspace(), config);
     }
+    // The editor of the links to files (Cmd+Shift+click): read here, set
+    // only by the user (`editor` is kept from tools, see `TOOL_DENIED`).
+    if let Some(previews) = app.try_state::<crate::preview::PreviewState>() {
+        previews
+            .previews()
+            .set_editor_command(config.editor.command.clone());
+    }
     if !level_from_environment()
         && let Some(logging) = app.try_state::<crate::logging::DiagnosticsState>()
         && let Some(diagnostics) = logging.diagnostics()
