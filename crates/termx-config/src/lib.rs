@@ -50,6 +50,18 @@
 //! .unwrap();
 //! ```
 //!
+//! Nothing else writes the file: the raw write is private to the crate, so
+//! a tool cannot go around the check of [`Caller`]. Neither of these
+//! compiles outside the crate:
+//!
+//! ```compile_fail
+//! termx_config::files::write_atomic(std::path::Path::new("config.toml"), "shell.args = []");
+//! ```
+//!
+//! ```compile_fail
+//! termx_config::edit::write_atomic(std::path::Path::new("config.toml"), "shell.args = []");
+//! ```
+//!
 //! [`get_value`] reads one key of the effective configuration, by its
 //! dotted name. [`ConfigService::preview`] shows changes without writing
 //! them (a theme tried out), until [`ConfigService::end_preview`].
