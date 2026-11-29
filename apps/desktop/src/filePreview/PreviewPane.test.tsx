@@ -156,7 +156,7 @@ describe("the preview pane", () => {
         contents: {
           "t:logo.png": content("logo.png", {
             kind: "image",
-            imageUrl: "http://asset.localhost/repo/logo.png",
+            imageUrl: "termx-preview://localhost/tok-logo?v=1",
           }),
         },
       },
@@ -164,13 +164,13 @@ describe("the preview pane", () => {
     );
 
     const image = within(pane()).getByRole("img", { name: "logo.png" });
-    expect(image).toHaveAttribute("src", "http://asset.localhost/repo/logo.png");
+    expect(image).toHaveAttribute("src", "termx-preview://localhost/tok-logo?v=1");
     expect(image).toHaveClass("image-checkerboard");
     fireEvent.click(within(pane()).getByRole("button", { name: "Actual size" }));
     expect(pane().querySelector(".image-frame")).toHaveAttribute("data-size", "actual");
   });
 
-  it("never loads an image from anywhere but the asset protocol", async () => {
+  it("never loads an image from anywhere but the termx-preview protocol", async () => {
     await open(
       {
         contents: {
@@ -478,7 +478,13 @@ describe("the changes view", () => {
 
   it("says when the session is not in a repository, or nothing changed", async () => {
     const preview = fakePreview({
-      changes: { available: false, reason: "Not a Git repository.", root: "", truncated: false, files: [] },
+      changes: {
+        available: false,
+        reason: "Not a Git repository.",
+        root: "",
+        truncated: false,
+        files: [],
+      },
     });
     const app = await renderApp(workspace([running]), { preview });
     act(() => {

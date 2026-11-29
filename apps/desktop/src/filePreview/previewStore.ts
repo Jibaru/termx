@@ -187,7 +187,7 @@ export class PreviewStore {
 
   /**
    * Where an image of the Markdown file shown, relative to it, can be
-   * loaded from: the asset URL of the file, or `null` when it is not an
+   * loaded from: the termx-preview URL of the file, or `null` when it is not an
    * image termx may show.
    */
   imageUrlFor = async (src: string): Promise<string | null> => {

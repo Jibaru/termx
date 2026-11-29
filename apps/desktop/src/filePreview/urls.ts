@@ -1,7 +1,7 @@
 /**
  * Which URLs the preview may use, and how. Nothing it shows reaches the
  * network: links to the web open in the browser, images only load from the
- * asset protocol of Tauri, which serves the files the Rust side allows.
+ * `termx-preview` protocol, which serves the image behind a token.
  */
 
 /** What a URL in a Markdown file is, and so what may be done with it. */
@@ -31,7 +31,13 @@ export function safeUrl(url: string): string {
   return classifyUrl(url) === "blocked" ? "" : url;
 }
 
-/** Whether the webview may load an image from `url`: the asset protocol only. */
+/**
+ * Whether the webview may load an image from `url`: only from the
+ * `termx-preview` protocol of the Rust side, which serves the image behind
+ * a token and nothing else (`http://termx-preview.localhost/` is how
+ * WebView2 on Windows spells it). Never the asset protocol, which serves
+ * paths, and never the network.
+ */
 export function isLocalImageUrl(url: string): boolean {
-  return /^(asset:\/\/localhost\/|https?:\/\/asset\.localhost\/)/i.test(url);
+  return /^(termx-preview:\/\/localhost\/|http:\/\/termx-preview\.localhost\/)[^/]/.test(url);
 }
