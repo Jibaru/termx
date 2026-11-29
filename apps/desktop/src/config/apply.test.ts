@@ -16,7 +16,7 @@ import {
   terminalConfigOf,
   terminalThemeOf,
 } from "./apply";
-import { chordFromEvent } from "./capture";
+import { chordFromEvent, isComposing } from "./capture";
 import { actions, sections } from "./schema";
 
 /** The defaults of the Rust side (those of macOS), from the contract. */
@@ -67,7 +67,10 @@ describe("the defaults of the window", () => {
             .replace(/(^|\+)\]$/, "$1bracketright")
             .replace(/(^|\+)\[$/, "$1bracketleft")
             .split("+")
-            .map((part) => (part === "cmd" && platform !== "macos" ? "super" : part))
+            .map((part) => {
+              if (part === "mod") return platform === "macos" ? "cmd" : "ctrl";
+              return part === "cmd" && platform !== "macos" ? "super" : part;
+            })
             .sort()
             .join("+");
         expect(normalise(pressed ?? ""), binding.command).toBe(
@@ -82,6 +85,36 @@ describe("the defaults of the window", () => {
       }
     },
   );
+});
+
+describe("a captured chord", () => {
+  const press = (init: Partial<KeyboardEvent>) => ({
+    code: "KeyD",
+    ctrlKey: false,
+    altKey: false,
+    shiftKey: false,
+    metaKey: false,
+    ...init,
+  });
+
+  it("is written with mod, so that it means the same on every platform", () => {
+    expect(chordFromEvent(press({ metaKey: true, shiftKey: true }), "macos")).toBe("shift+mod+d");
+    expect(chordFromEvent(press({ ctrlKey: true, shiftKey: true }), "linux")).toBe("shift+mod+d");
+    expect(chordFromEvent(press({ ctrlKey: true }), "windows")).toBe("mod+d");
+  });
+
+  it("keeps the names of a modifier that is not the one of the platform", () => {
+    expect(chordFromEvent(press({ ctrlKey: true }), "macos")).toBe("ctrl+d");
+    expect(chordFromEvent(press({ ctrlKey: true, metaKey: true }), "macos")).toBe("ctrl+cmd+d");
+    expect(chordFromEvent(press({ metaKey: true }), "linux")).toBe("super+d");
+    expect(chordFromEvent(press({ code: "IntlRo" }), "linux")).toBeNull();
+  });
+
+  it("is not taken from an input method that composes", () => {
+    expect(isComposing({ isComposing: true, keyCode: 0 })).toBe(true);
+    expect(isComposing({ isComposing: false, keyCode: 229 })).toBe(true);
+    expect(isComposing({ isComposing: false, keyCode: 68 })).toBe(false);
+  });
 });
 
 describe("the configuration of the window", () => {

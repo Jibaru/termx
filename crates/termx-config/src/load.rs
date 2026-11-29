@@ -1,12 +1,12 @@
 //! Reading the configuration and its themes into what termx uses.
 
 use std::collections::BTreeMap;
-use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 use toml_edit::DocumentMut;
 
+use super::files::read_bounded;
 use super::keys::{self, KeyChord, Platform};
 use super::paths::{ConfigPaths, FILE_NAME, THEMES_DIR};
 use super::schema::{CURRENT_VERSION, Config};
@@ -178,7 +178,7 @@ pub fn parse_config_with(
                     span,
                     message,
                 );
-                early = reporter.out;
+                early = reporter.into_diagnostics();
             }
         }
     }
@@ -194,7 +194,7 @@ pub fn parse_config_with(
     let Some(doc) = super::validate::parse(text, &mut reporter) else {
         return Parsed {
             config: None,
-            diagnostics: reporter.out,
+            diagnostics: reporter.into_diagnostics(),
             migrated_from,
         };
     };
@@ -204,7 +204,7 @@ pub fn parse_config_with(
     if reporter.has_errors() {
         return Parsed {
             config: None,
-            diagnostics: reporter.out,
+            diagnostics: reporter.into_diagnostics(),
             migrated_from,
         };
     }
@@ -220,7 +220,7 @@ pub fn parse_config_with(
             );
             return Parsed {
                 config: None,
-                diagnostics: reporter.out,
+                diagnostics: reporter.into_diagnostics(),
                 migrated_from,
             };
         }
@@ -234,7 +234,7 @@ pub fn parse_config_with(
     let ok = !reporter.has_errors();
     Parsed {
         config: ok.then_some(config),
-        diagnostics: reporter.out,
+        diagnostics: reporter.into_diagnostics(),
         migrated_from,
     }
 }
@@ -308,8 +308,13 @@ fn check_semantics(
             key = format!("{key}.{}", only.key());
         }
         let span = span_of(table, &key).or_else(|| span_of(table, "keybindings"));
+        let severity = if problem.warning {
+            Severity::Warning
+        } else {
+            Severity::Error
+        };
         reporter.push(
-            Severity::Error,
+            severity,
             DiagnosticKind::Keybinding,
             Some(&key),
             span,
@@ -324,12 +329,12 @@ pub fn parse_theme(id: &str, text: &str) -> (Option<ResolvedTheme>, Vec<Diagnost
     let file = format!("{THEMES_DIR}/{id}.toml");
     let mut reporter = Reporter::new(text, &file);
     let Some(doc) = super::validate::parse(text, &mut reporter) else {
-        return (None, reporter.out);
+        return (None, reporter.into_diagnostics());
     };
     let schema = theme_schema();
     Checker::new(schema).check_table(doc.as_table(), schema, "", &mut reporter);
     if reporter.has_errors() {
-        return (None, reporter.out);
+        return (None, reporter.into_diagnostics());
     }
     let parsed: ThemeFile = match serde_json::from_value(to_json(doc.as_table())) {
         Ok(parsed) => parsed,
@@ -341,7 +346,7 @@ pub fn parse_theme(id: &str, text: &str) -> (Option<ResolvedTheme>, Vec<Diagnost
                 None,
                 format!("the theme could not be read: {error}"),
             );
-            return (None, reporter.out);
+            return (None, reporter.into_diagnostics());
         }
     };
     for (section, entries) in [
@@ -363,7 +368,7 @@ pub fn parse_theme(id: &str, text: &str) -> (Option<ResolvedTheme>, Vec<Diagnost
         }
     }
     if reporter.has_errors() {
-        return (None, reporter.out);
+        return (None, reporter.into_diagnostics());
     }
     let resolved = theme::resolve(id, &parsed);
     for problem in theme::contrast_problems(&resolved) {
@@ -382,7 +387,7 @@ pub fn parse_theme(id: &str, text: &str) -> (Option<ResolvedTheme>, Vec<Diagnost
             format!("{problem}: it may be hard to read"),
         );
     }
-    (Some(resolved), reporter.out)
+    (Some(resolved), reporter.into_diagnostics())
 }
 
 /// Finds the theme `name`: built in, else in the themes folder. Returns the
@@ -396,20 +401,27 @@ pub fn load_theme(
         return (Some(builtin), Vec::new(), None);
     }
     let path = paths.theme_file(name);
-    match std::fs::read_to_string(&path) {
-        Ok(text) => {
+    match read_bounded(&path) {
+        Ok(Some(text)) => {
             let (theme, diagnostics) = parse_theme(name, &text);
             (theme, diagnostics, Some(path))
         }
-        Err(error) => {
-            let available: Vec<String> = list_themes(paths).into_iter().map(|t| t.id).collect();
-            let message = if error.kind() == io::ErrorKind::NotFound {
-                format!(
-                    "there is no theme \"{name}\": the themes are {}, or a file {THEMES_DIR}/{name}.toml",
-                    available.join(", ")
-                )
-            } else {
-                format!("the theme file {THEMES_DIR}/{name}.toml cannot be read: {error}")
+        found => {
+            let message = match found {
+                Err(error) => {
+                    format!("the theme file {THEMES_DIR}/{name}.toml cannot be read: {error}")
+                }
+                Ok(_) => {
+                    let mut available: Vec<String> = theme::BUILTIN_THEMES
+                        .iter()
+                        .map(|(id, _)| (*id).to_owned())
+                        .collect();
+                    available.extend(theme_ids(paths));
+                    format!(
+                        "there is no theme \"{name}\": the themes are {}, or a file {THEMES_DIR}/{name}.toml",
+                        available.join(", ")
+                    )
+                }
             };
             let diagnostic = Diagnostic {
                 severity: Severity::Error,
@@ -437,6 +449,38 @@ pub struct ThemeListing {
     pub error: Option<String>,
 }
 
+/// How many entries of the themes folder are looked at, and how many
+/// themes are listed: a folder of thousands of files is not a folder of
+/// themes, and each listed theme is read and checked.
+pub const MAX_THEME_ENTRIES: usize = 1000;
+/// See [`MAX_THEME_ENTRIES`].
+pub const MAX_THEMES: usize = 100;
+
+/// The names of the theme files of the themes folder, sorted: at most
+/// [`MAX_THEMES`], from the first [`MAX_THEME_ENTRIES`] entries. The
+/// built-in names are left out.
+#[must_use]
+pub fn theme_ids(paths: &ConfigPaths) -> Vec<String> {
+    let mut ids = Vec::new();
+    if let Ok(entries) = std::fs::read_dir(paths.themes_dir()) {
+        for entry in entries.take(MAX_THEME_ENTRIES).flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
+                continue;
+            }
+            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
+                continue;
+            };
+            if theme::is_valid_theme_name(&id) && theme::builtin_source(&id).is_none() {
+                ids.push(id);
+            }
+        }
+    }
+    ids.sort();
+    ids.truncate(MAX_THEMES);
+    ids
+}
+
 /// The built-in themes, then those of the themes folder, by name.
 #[must_use]
 pub fn list_themes(paths: &ConfigPaths) -> Vec<ThemeListing> {
@@ -448,39 +492,25 @@ pub fn list_themes(paths: &ConfigPaths) -> Vec<ThemeListing> {
             error: None,
         })
         .collect();
-    let mut found = Vec::new();
-    if let Ok(entries) = std::fs::read_dir(paths.themes_dir()) {
-        for entry in entries.flatten() {
-            let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()) != Some("toml") {
-                continue;
+    for id in theme_ids(paths) {
+        let listing = match read_bounded(&paths.theme_file(&id)) {
+            Ok(Some(text)) => {
+                let (theme, diagnostics) = parse_theme(&id, &text);
+                let error = diagnostics
+                    .iter()
+                    .find(|d| d.is_error())
+                    .map(ToString::to_string);
+                ThemeListing { id, theme, error }
             }
-            let Some(id) = path.file_stem().and_then(|s| s.to_str()).map(str::to_owned) else {
-                continue;
-            };
-            if !theme::is_valid_theme_name(&id) || theme::builtin_source(&id).is_some() {
-                continue;
-            }
-            let listing = match std::fs::read_to_string(&path) {
-                Ok(text) => {
-                    let (theme, diagnostics) = parse_theme(&id, &text);
-                    let error = diagnostics
-                        .iter()
-                        .find(|d| d.is_error())
-                        .map(ToString::to_string);
-                    ThemeListing { id, theme, error }
-                }
-                Err(error) => ThemeListing {
-                    id,
-                    theme: None,
-                    error: Some(error.to_string()),
-                },
-            };
-            found.push(listing);
-        }
+            Ok(None) => continue,
+            Err(error) => ThemeListing {
+                id,
+                theme: None,
+                error: Some(error.to_string()),
+            },
+        };
+        listings.push(listing);
     }
-    found.sort_by(|a, b| a.id.cmp(&b.id));
-    listings.extend(found);
     listings
 }
 
@@ -501,9 +531,8 @@ pub struct Outcome {
 #[must_use]
 pub fn load(paths: &ConfigPaths, platform: Platform) -> Outcome {
     let file = paths.file();
-    let text = match std::fs::read_to_string(&file) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+    let text = match read_bounded(&file) {
+        Ok(text) => text,
         Err(error) => {
             return Outcome {
                 effective: None,

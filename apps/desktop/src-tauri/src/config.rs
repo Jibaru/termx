@@ -48,6 +48,11 @@ pub struct ConfigState {
 impl ConfigState {
     /// Reads the configuration of the user, in the folder of
     /// [`config_dir`]. Never fails: without a folder, the defaults.
+    ///
+    /// Called on the main thread before the window exists, and bounded: it
+    /// reads `config.toml` and the theme it names, only if they are regular
+    /// files of at most 1 MiB (`termx_config::files`), and never lists the
+    /// themes folder.
     #[must_use]
     pub fn start() -> Self {
         match config_dir() {
@@ -147,19 +152,26 @@ pub fn view_of(service: &ConfigService, snapshot: Snapshot) -> ConfigView {
 
 /// The launcher of the sessions for `config`, keeping the program of Claude
 /// Code of `current`.
+///
+/// `shell.args` are only used with the `shell.program` they were written
+/// for: given to the login shell, which may be another shell than the one
+/// the user had in mind (zsh here, PowerShell there), arguments can mean
+/// something else entirely, so without an explicit program, or with one
+/// that does not exist, the login shell starts without them.
 #[must_use]
 pub fn launcher_for(config: &Config, current: &Launcher) -> Launcher {
     let program = config.shell.program.trim();
     // A shell that does not exist is a warning of the file: the login
     // shell then.
-    let shell = if !program.is_empty() && Path::new(program).is_file() {
-        Shell::new(program)
+    let explicit = !program.is_empty() && Path::new(program).is_file();
+    let (shell, args) = if explicit {
+        (Shell::new(program), config.shell.args.clone())
     } else {
-        Shell::of_user()
+        (Shell::of_user(), Vec::new())
     };
     Launcher::new(shell)
         .claude_program(current.claude_program_name())
-        .shell_args(config.shell.args.clone())
+        .shell_args(args)
         .kill_grace(std::time::Duration::from_millis(u64::from(
             config.sessions.kill_grace_ms,
         )))
@@ -208,10 +220,27 @@ mod tests {
         apply_to_workspace(&workspace, &config);
         assert_eq!(workspace.launcher().shell().program(), shell);
 
-        // A shell that is not there is the login shell.
-        config.shell.program = "/nowhere/sh".to_owned();
-        apply_to_workspace(&workspace, &config);
-        assert_eq!(workspace.launcher().shell(), &Shell::of_user());
+        assert_eq!(
+            workspace.launcher(),
+            Launcher::new(Shell::new(&shell))
+                .claude_program(workspace.launcher().claude_program_name())
+                .shell_args(vec!["-x".to_owned()])
+                .kill_grace(std::time::Duration::from_millis(250))
+        );
+
+        // A shell that is not there is the login shell, without the
+        // arguments written for the other one; so is no shell at all.
+        for program in ["/nowhere/sh", ""] {
+            config.shell.program = program.to_owned();
+            apply_to_workspace(&workspace, &config);
+            assert_eq!(
+                workspace.launcher(),
+                Launcher::new(Shell::of_user())
+                    .claude_program(workspace.launcher().claude_program_name())
+                    .kill_grace(std::time::Duration::from_millis(250)),
+                "{program:?}"
+            );
+        }
     }
 
     #[test]

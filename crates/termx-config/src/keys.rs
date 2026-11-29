@@ -7,6 +7,7 @@
 //!
 //! | Modifier | Also written                 | Is                            |
 //! | -------- | ---------------------------- | ----------------------------- |
+//! | `mod`    |                              | Cmd on macOS, Ctrl elsewhere: one chord for every platform |
 //! | `cmd`    | `command`, `super`, `win`, `meta` | Cmd on macOS, Windows key elsewhere |
 //! | `ctrl`   | `control`                    | Control                       |
 //! | `alt`    | `option`, `opt`              | Alt, Option on macOS          |
@@ -456,12 +457,35 @@ fn key_code(name: &str) -> Option<String> {
         .map(|(_, code)| (*code).to_owned())
 }
 
-/// Reads a chord: `cmd+shift+t`. See the [module documentation](self).
+/// Reads a chord as the platform termx runs on reads it: `cmd+shift+t`,
+/// `mod+shift+t`. See [`parse_chord_on`].
 ///
 /// # Errors
 ///
 /// A [`ChordError`] that says what is wrong, for the user.
 pub fn parse_chord(text: &str) -> Result<KeyChord, ChordError> {
+    parse_chord_on(text, Platform::current())
+}
+
+/// Whether `text` names Cmd (or the Windows key) itself, rather than
+/// `mod`: such a chord means the Windows key outside macOS.
+fn names_meta(text: &str) -> bool {
+    text.split('+').any(|part| {
+        matches!(
+            part.trim().to_ascii_lowercase().as_str(),
+            "cmd" | "command" | "super" | "win" | "meta"
+        )
+    }) && text.split('+').count() > 1
+}
+
+/// Reads a chord as it means on `platform`. `mod` is Cmd on macOS and Ctrl
+/// on Windows and Linux, so that one chord fits every platform: `mod+d` is
+/// Cmd+D on a Mac and Ctrl+D elsewhere. See the [module documentation](self).
+///
+/// # Errors
+///
+/// A [`ChordError`] that says what is wrong, for the user.
+pub fn parse_chord_on(text: &str, platform: Platform) -> Result<KeyChord, ChordError> {
     let trimmed = text.trim();
     if trimmed.is_empty() {
         return Err(ChordError("the key chord is empty".to_owned()));
@@ -478,12 +502,13 @@ pub fn parse_chord(text: &str) -> Result<KeyChord, ChordError> {
     for modifier in modifiers {
         let flag = match modifier.to_ascii_lowercase().as_str() {
             "cmd" | "command" | "super" | "win" | "meta" => &mut chord.meta,
-            "ctrl" | "control" => &mut chord.ctrl,
+            "mod" if platform == Platform::Macos => &mut chord.meta,
+            "mod" | "ctrl" | "control" => &mut chord.ctrl,
             "alt" | "option" | "opt" => &mut chord.alt,
             "shift" => &mut chord.shift,
             _ => {
                 return Err(ChordError(format!(
-                    "\"{modifier}\" is not a modifier: use cmd, ctrl, alt or shift"
+                    "\"{modifier}\" is not a modifier: use mod, cmd, ctrl, alt or shift"
                 )));
             }
         };
@@ -510,6 +535,7 @@ fn key_code_is_modifier(key: &str) -> bool {
     matches!(
         key.to_ascii_lowercase().as_str(),
         "cmd"
+            | "mod"
             | "command"
             | "super"
             | "win"
@@ -700,6 +726,8 @@ pub struct BindingProblem {
     pub platform: Option<Platform>,
     /// What is wrong, for the user.
     pub message: String,
+    /// Whether it is only a warning: the binding is used.
+    pub warning: bool,
 }
 
 /// The effective binding of every action on `platform`: the defaults with
@@ -728,27 +756,48 @@ pub fn resolve(
             if is_unbound(text) {
                 continue;
             }
-            match parse_chord(text) {
-                Err(error) => problems.push(BindingProblem {
-                    action: key.clone(),
-                    platform: only,
-                    message: error.0,
-                }),
-                Ok(chord) => {
-                    let action = action(key).map_or(Scope::Global, |a| a.scope);
-                    if action == Scope::Global
-                        && let Some(reason) = reserved_reason(&chord)
-                    {
-                        problems.push(BindingProblem {
-                            action: key.clone(),
-                            platform: only,
-                            message: format!(
-                                "\"{}\" is kept for the program in the terminal: {reason}. Choose a chord with cmd, or ctrl+shift",
-                                text.trim()
-                            ),
-                        });
-                    }
+            let scope = action(key).map_or(Scope::Global, |a| a.scope);
+            // A chord for every platform must be right on each of them:
+            // `mod+c` is Ctrl+C outside macOS.
+            let platforms = only.map_or_else(|| Platform::ALL.to_vec(), |p| vec![p]);
+            let mut failed = false;
+            for each in &platforms {
+                let problem = match parse_chord_on(text, *each) {
+                    Err(error) => Some(error.0),
+                    Ok(chord) if scope == Scope::Global => reserved_reason(&chord).map(|reason| {
+                        let on = if only.is_none() && text.to_ascii_lowercase().contains("mod") {
+                            format!(" on {}", if *each == Platform::Macos { "macOS" } else { "Windows and Linux" })
+                        } else {
+                            String::new()
+                        };
+                        format!(
+                            "\"{}\" is kept for the program in the terminal{on}: {reason}. Choose a chord with mod (Cmd on macOS), or ctrl+shift",
+                            text.trim()
+                        )
+                    }),
+                    Ok(_) => None,
+                };
+                if let Some(message) = problem {
+                    problems.push(BindingProblem {
+                        action: key.clone(),
+                        platform: only,
+                        message,
+                        warning: false,
+                    });
+                    failed = true;
+                    break;
                 }
+            }
+            if !failed && only.is_none() && names_meta(text) {
+                problems.push(BindingProblem {
+                    action: key.clone(),
+                    platform: None,
+                    message: format!(
+                        "\"{}\" names Cmd, which is the Windows key on Windows and Linux: write mod for Cmd on macOS and Ctrl elsewhere, or a chord per platform",
+                        text.trim()
+                    ),
+                    warning: true,
+                });
             }
         }
     }
@@ -759,11 +808,11 @@ pub fn resolve(
             .get(action.key)
             .and_then(|b| b.for_platform(platform))
         {
-            Some(Some(text)) => parse_chord(text).ok(),
+            Some(Some(text)) => parse_chord_on(text, platform).ok(),
             Some(None) => None,
             None => action
                 .default_on(platform)
-                .and_then(|text| parse_chord(text).ok()),
+                .and_then(|text| parse_chord_on(text, platform).ok()),
         };
         resolved.push((action, chord));
     }
@@ -793,6 +842,7 @@ pub fn resolve(
                     chord.to_config_string(platform),
                     kept.key
                 ),
+                warning: false,
             });
         }
     }
@@ -805,6 +855,14 @@ mod tests {
 
     fn chord(text: &str) -> KeyChord {
         parse_chord(text).unwrap()
+    }
+
+    fn mac_only(text: &str) -> KeyBinding {
+        KeyBinding::PerPlatform {
+            macos: Some(text.to_owned()),
+            windows: None,
+            linux: None,
+        }
     }
 
     #[test]
@@ -916,7 +974,7 @@ mod tests {
         let overrides = BTreeMap::from([
             (
                 "new_session".to_owned(),
-                KeyBinding::Chord("cmd+alt+n".to_owned()),
+                KeyBinding::Chord("mod+alt+n".to_owned()),
             ),
             (
                 "split_right".to_owned(),
@@ -955,10 +1013,7 @@ mod tests {
 
     #[test]
     fn a_chord_taken_twice_names_both_actions() {
-        let overrides = BTreeMap::from([(
-            "new_session".to_owned(),
-            KeyBinding::Chord("cmd+d".to_owned()),
-        )]);
+        let overrides = BTreeMap::from([("new_session".to_owned(), mac_only("cmd+d"))]);
         let (_, problems) = resolve(&overrides, Platform::Macos);
         assert_eq!(problems.len(), 1, "{problems:?}");
         assert_eq!(problems[0].action, "new_session");
@@ -975,10 +1030,7 @@ mod tests {
 
         // Freeing it first is fine.
         let overrides = BTreeMap::from([
-            (
-                "new_session".to_owned(),
-                KeyBinding::Chord("cmd+d".to_owned()),
-            ),
+            ("new_session".to_owned(), mac_only("cmd+d")),
             (
                 "split_right".to_owned(),
                 KeyBinding::Chord("none".to_owned()),
@@ -1010,6 +1062,61 @@ mod tests {
                 .iter()
                 .any(|p| p.platform == Some(Platform::Linux) && p.message.contains("not a key"))
         );
+    }
+
+    #[test]
+    fn mod_is_cmd_on_macos_and_ctrl_elsewhere() {
+        let mac = parse_chord_on("mod+shift+t", Platform::Macos).unwrap();
+        assert!(mac.meta && !mac.ctrl && mac.shift);
+        for platform in [Platform::Windows, Platform::Linux] {
+            let other = parse_chord_on("mod+shift+t", platform).unwrap();
+            assert!(other.ctrl && !other.meta && other.shift);
+        }
+        // One chord for every platform, checked on each: mod+r is Ctrl+R
+        // outside macOS, which the terminal needs.
+        let overrides = BTreeMap::from([(
+            "new_session".to_owned(),
+            KeyBinding::Chord("mod+r".to_owned()),
+        )]);
+        let (resolved, problems) = resolve(&overrides, Platform::Macos);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(
+            problems[0].message.contains("on Windows and Linux"),
+            "{}",
+            problems[0].message
+        );
+        assert!(!problems[0].warning);
+        assert!(
+            resolved
+                .iter()
+                .any(|(a, c)| a.key == "new_session" && c.as_ref().is_some_and(|c| c.meta))
+        );
+    }
+
+    #[test]
+    fn cmd_for_every_platform_is_a_warning() {
+        let overrides = BTreeMap::from([(
+            "new_session".to_owned(),
+            KeyBinding::Chord("cmd+alt+y".to_owned()),
+        )]);
+        let (_, problems) = resolve(&overrides, Platform::Linux);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert!(problems[0].warning);
+        assert!(
+            problems[0].message.contains("write mod"),
+            "{}",
+            problems[0].message
+        );
+        // Per platform, it is what the user meant.
+        let overrides = BTreeMap::from([(
+            "new_session".to_owned(),
+            KeyBinding::PerPlatform {
+                macos: Some("cmd+alt+y".to_owned()),
+                windows: None,
+                linux: None,
+            },
+        )]);
+        assert!(resolve(&overrides, Platform::Linux).1.is_empty());
     }
 
     #[test]

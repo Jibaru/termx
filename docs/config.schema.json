@@ -27,8 +27,10 @@
           "default": [],
           "description": "The program, then its arguments, that opens a file of a link (Cmd+Shift+click, Ctrl+Shift+click elsewhere). `{file}`, `{line}` and `{column}` are replaced: `[\"zed\", \"{file}:{line}:{column}\"]`. Empty: Visual Studio Code when it is installed, else the application of the system.",
           "items": {
+            "maxLength": 4096,
             "type": "string"
           },
+          "maxItems": 64,
           "title": "Editor command",
           "type": "array"
         }
@@ -44,6 +46,7 @@
         "family": {
           "default": "MesloLGS NF",
           "description": "The font of the terminal. When it is not installed, termx falls back to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace font. A CSS font list (`\"Iosevka\", monospace`) is used as it is.",
+          "maxLength": 256,
           "title": "Font family",
           "type": "string"
         },
@@ -77,6 +80,7 @@
       "anyOf": [
         {
           "description": "A key chord for every platform, or \"none\".",
+          "maxLength": 64,
           "type": "string"
         },
         {
@@ -84,12 +88,15 @@
           "description": "A key chord per platform.",
           "properties": {
             "linux": {
+              "maxLength": 64,
               "type": "string"
             },
             "macos": {
+              "maxLength": 64,
               "type": "string"
             },
             "windows": {
+              "maxLength": 64,
               "type": "string"
             }
           },
@@ -592,14 +599,17 @@
           "default": [],
           "description": "The arguments of the shell of shell sessions. Empty: started as a login shell.",
           "items": {
+            "maxLength": 4096,
             "type": "string"
           },
+          "maxItems": 64,
           "title": "Shell arguments",
           "type": "array"
         },
         "program": {
           "default": "",
           "description": "The absolute path of the shell of shell sessions, which also starts Claude Code and background commands. Empty: your login shell (`$SHELL`, or PowerShell on Windows). Applies to sessions started afterwards.",
+          "maxLength": 4096,
           "title": "Shell program",
           "type": "string"
         }
@@ -773,6 +783,7 @@
     "theme": {
       "default": "termx-dark",
       "description": "The colours of the window and of the terminal: `\"system\"` follows the appearance of the system (termx-dark or termx-light), any other value names a theme: a built-in one (`termx-dark`, `termx-light`) or a file in the `themes` folder next to this file, without `.toml`.",
+      "maxLength": 64,
       "title": "Theme",
       "type": "string"
     },

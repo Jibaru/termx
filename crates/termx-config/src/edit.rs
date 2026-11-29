@@ -10,15 +10,19 @@
 //! - A key that is not in the file yet is added at the end of its table,
 //!   which is created at the end of the file if needed.
 //!
+//! A program that changes the file for the user (the `termx` command, the
+//! MCP server) is a [`Caller::Tool`], and may not change the keys of
+//! [`TOOL_DENIED`]: those that run programs, and those that are termx's own.
+//!
 //! The result is checked like a file read from disk before it is written:
 //! a change that would make the file invalid is refused and changes
 //! nothing. The file is written atomically (a new file renamed over the
 //! old one), through a symbolic link if it is one, so that a file kept in
 //! a dotfiles repository stays there.
 
-use std::io::{self, Write as _};
+use std::io;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
@@ -59,6 +63,53 @@ impl PatchOp {
     }
 }
 
+/// Who asks for a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Caller {
+    /// The user: the settings screen of termx, or an edit of the file.
+    User,
+    /// A program acting for the user, driven by a model: the `termx`
+    /// command, its MCP server, the socket of termx.
+    Tool,
+}
+
+/// The keys a [`Caller::Tool`] may not change, by section or by key: a
+/// change of any key under one of them is refused with
+/// [`DiagnosticKind::RequiresUser`].
+///
+/// - `shell` and `editor` name programs termx runs, and their arguments:
+///   a tool that sets them can make termx run anything.
+/// - `log` decides what is written to the log the user shares in bug
+///   reports.
+/// - `version` belongs to termx: it says which format the file is in.
+///
+/// Any new key that names a program, a path to run, arguments or an
+/// environment variable goes here: a test fails for an option whose name
+/// says it is one (`program`, `args`, `command`, `exec`, `env`, `path`) or
+/// that is a list of strings, if it is not covered.
+pub const TOOL_DENIED: &[&str] = &["version", "shell", "editor", "log"];
+
+/// Whether a [`Caller::Tool`] may not change `key`.
+#[must_use]
+pub fn requires_user(key: &str) -> bool {
+    TOOL_DENIED.iter().any(|denied| {
+        key == *denied
+            || key
+                .strip_prefix(denied)
+                .is_some_and(|rest| rest.starts_with('.'))
+    })
+}
+
+/// What a tool is told about a key of [`TOOL_DENIED`].
+fn requires_user_message(key: &str) -> &'static str {
+    if key == "version" || key.starts_with("log") {
+        "This setting belongs to termx and to you; change it yourself in Settings"
+    } else {
+        "This setting runs programs; change it yourself in Settings"
+    }
+}
+
 fn refused(key: &str, message: impl Into<String>) -> Diagnostic {
     Diagnostic {
         severity: Severity::Error,
@@ -81,11 +132,41 @@ pub fn apply_to_text(
     text: &str,
     ops: &[PatchOp],
     platform: Platform,
+    caller: Caller,
 ) -> Result<String, Vec<Diagnostic>> {
+    // A byte order mark is kept, out of the way of the positions.
+    let (bom, text) = match text.strip_prefix('\u{feff}') {
+        Some(rest) => ("\u{feff}", rest),
+        None => ("", text),
+    };
     let mut text = migrate_text(text)?;
     let checker = Checker::new(config_schema());
+    let refusals: Vec<Diagnostic> = ops
+        .iter()
+        .filter(|op| caller == Caller::Tool && requires_user(op.key()))
+        .map(|op| Diagnostic {
+            kind: DiagnosticKind::RequiresUser,
+            ..refused(op.key(), requires_user_message(op.key()))
+        })
+        .collect();
+    if !refusals.is_empty() {
+        return Err(refusals);
+    }
     for op in ops {
         let key = op.key();
+        if let PatchOp::Set { value, .. } = op
+            && key == "version"
+            && value
+                .as_u64()
+                .is_some_and(|v| v > u64::from(CURRENT_VERSION))
+        {
+            return Err(vec![refused(
+                key,
+                format!(
+                    "this termx writes format version {CURRENT_VERSION}: a later version cannot be set"
+                ),
+            )]);
+        }
         let schema = checker.schema_at(key);
         let is_leaf = schema.is_some_and(|schema| {
             schema.get("properties").is_none() || key.starts_with("keybindings.")
@@ -105,7 +186,7 @@ pub fn apply_to_text(
         .filter(Diagnostic::is_error)
         .collect();
     if errors.is_empty() {
-        Ok(text)
+        Ok(format!("{bom}{text}"))
     } else {
         Err(errors)
     }
@@ -195,6 +276,9 @@ fn set(text: &str, key: &str, value: &Json) -> Result<String, Vec<Diagnostic>> {
         out.push_str(&text[span.end..]);
         return Ok(out);
     }
+    if let Some(inserted) = insert_line(text, &path, &repr(&new)) {
+        return Ok(inserted);
+    }
     let mut doc: DocumentMut = text.parse().map_err(|error: toml_edit::TomlError| {
         vec![refused(
             key,
@@ -221,9 +305,80 @@ fn set(text: &str, key: &str, value: &Json) -> Result<String, Vec<Diagnostic>> {
     Ok(same_line_endings(text, doc.to_string()))
 }
 
-/// `new` with the line endings of `old`: `toml_edit` writes `\n`.
+/// The line ending of `text`: that of its first line, `\n` without one.
+fn line_ending(text: &str) -> &'static str {
+    match text.find('\n') {
+        Some(at) if at > 0 && text.as_bytes()[at - 1] == b'\r' => "\r\n",
+        _ => "\n",
+    }
+}
+
+/// The offset right after the line that holds `offset`.
+fn after_line(text: &str, offset: usize) -> usize {
+    text[offset..]
+        .find('\n')
+        .map_or(text.len(), |at| offset + at + 1)
+}
+
+/// `text` with the line `key = value` added where the key belongs, as text:
+/// after the last value of its table (or after its header, or at the end
+/// in a new table), with the line ending of the file, and nothing else
+/// touched. `None` when the table is not a plain `[table]` (a dotted or
+/// inline one), which the document handles instead.
+fn insert_line(text: &str, path: &[&str], value: &str) -> Option<String> {
+    let doc = toml_edit::Document::parse(text.to_owned()).ok()?;
+    let eol = line_ending(text);
+    let last = toml_edit::Key::new(*path.last()?)
+        .display_repr()
+        .into_owned();
+    let line = format!("{last} = {value}{eol}");
+    let value_ends = |table: &dyn TableLike| {
+        table
+            .iter()
+            .filter_map(|(_, item)| item.as_value().and_then(Value::span).map(|s| s.end))
+            .max()
+    };
+    let at = match path {
+        [_] => value_ends(doc.as_table()).map_or(0, |end| after_line(text, end)),
+        [section, _] => match doc.get(section) {
+            None => {
+                let mut out = text.to_owned();
+                if !out.is_empty() && !out.ends_with('\n') {
+                    out.push_str(eol);
+                }
+                if !out.is_empty() {
+                    out.push_str(eol);
+                }
+                out.push_str(&format!("[{section}]{eol}{line}"));
+                return Some(out);
+            }
+            Some(Item::Table(table)) if !table.is_dotted() && !table.is_implicit() => {
+                match value_ends(table) {
+                    Some(end) => after_line(text, end),
+                    None => after_line(text, table.span()?.start),
+                }
+            }
+            Some(_) => return None,
+        },
+        _ => return None,
+    };
+    let mut out = String::with_capacity(text.len() + line.len() + 2);
+    out.push_str(&text[..at]);
+    if at > 0 && !text[..at].ends_with('\n') {
+        out.push_str(eol);
+    }
+    out.push_str(&line);
+    out.push_str(&text[at..]);
+    Some(out)
+}
+
+/// `new`, written by `toml_edit` with `\n`, with the line endings of
+/// `old` when all of its lines end with `\r\n`. A file that mixes them (a
+/// multi-line string with `\n` in a `\r\n` file) is left with `\n`: its
+/// strings are never changed.
 fn same_line_endings(old: &str, new: String) -> String {
-    if old.contains("\r\n") {
+    let lines = old.matches('\n').count();
+    if lines > 0 && old.matches("\r\n").count() == lines {
         new.replace("\r\n", "\n").replace('\n', "\r\n")
     } else {
         new
@@ -285,8 +440,9 @@ pub fn checked_text(
     text: &str,
     ops: &[PatchOp],
     platform: Platform,
+    caller: Caller,
 ) -> Result<String, Vec<Diagnostic>> {
-    let new = apply_to_text(text, ops, platform)?;
+    let new = apply_to_text(text, ops, platform, caller)?;
     let outcome = super::load::load_text(paths, Some(&new), platform);
     let errors: Vec<Diagnostic> = outcome
         .diagnostics
@@ -320,16 +476,15 @@ pub fn apply_patch(
     paths: &ConfigPaths,
     ops: &[PatchOp],
     platform: Platform,
+    caller: Caller,
 ) -> Result<Applied, PatchError> {
     let path = paths.file();
-    let (text, created) = match std::fs::read_to_string(&path) {
-        Ok(text) => (text, false),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            (super::default_file(platform), true)
-        }
+    let (text, created) = match super::files::read_bounded(&path) {
+        Ok(Some(text)) => (text, false),
+        Ok(None) => (super::default_file(platform), true),
         Err(error) => return Err(PatchError::Io(error)),
     };
-    let new = checked_text(paths, &text, ops, platform).map_err(PatchError::Invalid)?;
+    let new = checked_text(paths, &text, ops, platform, caller).map_err(PatchError::Invalid)?;
     if new != text || created {
         write_atomic(&path, &new).map_err(PatchError::Io)?;
     }
@@ -359,34 +514,4 @@ impl std::fmt::Display for PatchError {
 
 impl std::error::Error for PatchError {}
 
-/// Writes `text` to `path` atomically, following a symbolic link at `path`.
-///
-/// # Errors
-///
-/// When the folder cannot be created or the file written.
-pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
-    let target = match std::fs::canonicalize(path) {
-        Ok(real) => real,
-        Err(_) => path.to_owned(),
-    };
-    let dir = target
-        .parent()
-        .map_or_else(|| PathBuf::from("."), Path::to_owned);
-    std::fs::create_dir_all(&dir)?;
-    let name = target.file_name().map_or_else(
-        || "config.toml".into(),
-        |n| n.to_string_lossy().into_owned(),
-    );
-    let temp = dir.join(format!(".{name}.{}.tmp", std::process::id()));
-    let result = (|| {
-        let mut file = std::fs::File::create(&temp)?;
-        file.write_all(text.as_bytes())?;
-        file.sync_all()?;
-        drop(file);
-        std::fs::rename(&temp, &target)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&temp);
-    }
-    result
-}
+pub use super::files::write_atomic;

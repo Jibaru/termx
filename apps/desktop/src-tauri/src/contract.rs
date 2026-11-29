@@ -695,6 +695,8 @@ fn contract() -> Value {
                 DiagnosticKind::Theme,
                 DiagnosticKind::Contrast,
                 DiagnosticKind::Version,
+                DiagnosticKind::RequiresUser,
+                DiagnosticKind::More,
             ],
             "agentStatus": [
                 AgentStatus::Working,

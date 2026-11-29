@@ -1,6 +1,6 @@
 import { type ReactNode, useCallback, useEffect, useState } from "react";
 
-import { chordFromEvent, isModifierOnly } from "../config/capture";
+import { chordFromEvent, isComposing, isModifierOnly } from "../config/capture";
 import { describeDiagnostic } from "../config/describe";
 import {
   actions,
@@ -630,6 +630,9 @@ function KeybindingsEditor({
     if (capturing === null) return;
     const action = capturing;
     const onKeyDown = (event: KeyboardEvent) => {
+      // An input method composing a character (dead keys, Japanese,
+      // Chinese...) is not a chord: its keys are left to it.
+      if (isComposing(event)) return;
       event.preventDefault();
       event.stopPropagation();
       if (isModifierOnly(event)) return;
