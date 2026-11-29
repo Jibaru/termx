@@ -1,8 +1,9 @@
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
+import { configDir } from "../src/app.ts";
 import { useApp } from "../src/fixture.ts";
 import { Sidebar } from "../src/sidebar.ts";
 import { waitFor } from "../src/wait.ts";
@@ -61,6 +62,62 @@ describe("the termx command", () => {
     await terminal.submit(`"${termx}" --version`);
 
     await terminal.waitForLine("the version of termx", (line) => /^termx \d+\.\d+\.\d+/.test(line));
+  });
+
+  /** What the window applied, as `config.e2e.ts` reads it. */
+  const applied = () =>
+    fixture.app.driver.execute<{ bg: string; fontSize: number | undefined }>(`
+      const hook = window.__TERMX_E2E__;
+      const store = hook && hook !== true ? hook.store : null;
+      const active = store ? store.getSnapshot().activeKey : null;
+      const controller = store && active !== null ? store.get(active) : undefined;
+      return {
+        bg: document.documentElement.style.getPropertyValue("--color-bg"),
+        fontSize: controller ? controller.terminal.options.fontSize : undefined,
+      };
+    `);
+  const waitForApplied = (
+    what: string,
+    done: (state: { bg: string; fontSize: number | undefined }) => boolean,
+  ) =>
+    waitFor(
+      async () => {
+        const state = await applied();
+        return done(state) ? state : undefined;
+      },
+      { what, describe: applied },
+    );
+
+  it("changes the font of the terminal", async () => {
+    expect(termx, "the plugin was not installed: see the test above").not.toBe("");
+    const { terminal } = fixture;
+
+    await terminal.submit(`"${termx}" config set font.size 16`);
+
+    await waitForApplied("the font size the command set", (state) => state.fontSize === 16);
+    await terminal.waitForLine("the change it made", (line) => line.includes("font.size:"));
+  });
+
+  it("changes the theme", async () => {
+    expect(termx, "the plugin was not installed: see the test above").not.toBe("");
+
+    await fixture.terminal.submit(`"${termx}" theme set termx-light`);
+
+    await waitForApplied("the light theme", (state) => state.bg === "#ffffff");
+  });
+
+  it("is refused a setting that runs a program, and says to change it in Settings", async () => {
+    expect(termx, "the plugin was not installed: see the test above").not.toBe("");
+    const { terminal } = fixture;
+
+    await terminal.submit(`"${termx}" config set shell.program /bin/sh`);
+
+    await terminal.waitForLine("the refusal", (line) =>
+      line.startsWith("termx: nothing was changed: only you"),
+    );
+    const file = join(configDir(fixture.app.home), "config.toml");
+    expect(readFileSync(file, "utf8")).not.toContain("/bin/sh");
+    await terminal.waitForPrompt();
   });
 
   it("opens a session that the sidebar shows", async () => {
