@@ -95,7 +95,7 @@ pub use self::load::{
 };
 pub use self::paths::ConfigPaths;
 pub use self::schema::{CURRENT_VERSION, Config};
-pub use self::service::{ConfigService, Snapshot};
+pub use self::service::{ConfigService, SHUTDOWN_WAIT, Snapshot};
 pub use self::theme::ResolvedTheme;
 pub use self::validate::{Diagnostic, DiagnosticKind, Severity};
 
