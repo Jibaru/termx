@@ -37,8 +37,8 @@ describe("the preview store", () => {
     await idle();
 
     expect(store.getState().content).toEqual({ status: "ready", value: content("a.ts") });
-    expect(preview.callsOf("readPreview")).toEqual([{ token: "t:a.ts" }]);
-    expect(preview.callsOf("watchPreview")).toEqual([{ token: "t:a.ts" }]);
+    expect(preview.callsOf("readPreview")).toEqual([{ token: "t:a.ts", sessionId: "s1" }]);
+    expect(preview.callsOf("watchPreview")).toEqual([{ token: "t:a.ts", sessionId: "s1" }]);
   });
 
   it("goes back and forward, and drops what was ahead when opening something new", async () => {
@@ -103,7 +103,8 @@ describe("the preview store", () => {
   it.each([
     ["notFound", "This file no longer exists."],
     ["tooLarge", "This file is too large to preview."],
-    ["notPermitted", "termx may not show this file."],
+    ["notPermitted", "termx may not show this file: it belongs to another session, or is no link."],
+    ["permissionDenied", "You are not allowed to read this file."],
     ["internal", "it broke"],
   ])("says why a file cannot be shown (%s)", async (kind, message) => {
     const { store } = setup({ contents: { "t:a.ts": commandError(kind, "it broke") } });
@@ -125,7 +126,10 @@ describe("the preview store", () => {
 
     expect(store.getState().content).toMatchObject({ status: "ready" });
     expect(store.current).toMatchObject({ file: { token: "fresh", line: 4 } });
-    expect(preview.callsOf("readPreview")).toEqual([{ token: "old" }, { token: "fresh" }]);
+    expect(preview.callsOf("readPreview")).toEqual([
+      { token: "old", sessionId: "s1" },
+      { token: "fresh", sessionId: "s1" },
+    ]);
   });
 
   it("reads the file again when it changes on disk, keeping what is shown meanwhile", async () => {
@@ -159,9 +163,9 @@ describe("the preview store", () => {
     await idle();
 
     expect(preview.calls.filter((call) => call.command.endsWith("atchPreview"))).toEqual([
-      { command: "watchPreview", args: { token: "t:a.ts" } },
+      { command: "watchPreview", args: { token: "t:a.ts", sessionId: "s1" } },
       { command: "unwatchPreview", args: { token: "t:a.ts" } },
-      { command: "watchPreview", args: { token: "t:b.ts" } },
+      { command: "watchPreview", args: { token: "t:b.ts", sessionId: "s1" } },
       { command: "unwatchPreview", args: { token: "t:b.ts" } },
     ]);
   });
@@ -236,10 +240,115 @@ describe("a Markdown file that points at another machine", () => {
     store.open("s1", resolved("README.md"));
     await idle();
 
-    expect(await store.imageUrlFor(src)).toBeNull();
+    expect(await store.imageFor(src)).toEqual({ kind: "none" });
     await store.openRelative(src);
 
     expect(preview.callsOf("resolvePaths")).toEqual([]);
+  });
+});
+
+describe("what the backend that landed says", () => {
+  it("names the session of every read, diff, opening and watch", async () => {
+    const { store, preview } = setup({
+      contents: { "t:a.ts": content("a.ts") },
+      diffs: { "t:a.ts": { available: true, hunks: [], truncated: false, binary: false } },
+    });
+
+    store.open("s1", resolved("a.ts", { line: 2 }), "diff");
+    await idle();
+    await store.openExternally(resolved("a.ts", { line: 2 }), "s1");
+
+    expect(preview.callsOf("readPreview")).toEqual([{ token: "t:a.ts", sessionId: "s1" }]);
+    expect(preview.callsOf("gitFileDiff")).toEqual([{ token: "t:a.ts", sessionId: "s1" }]);
+    expect(preview.callsOf("watchPreview")).toEqual([{ token: "t:a.ts", sessionId: "s1" }]);
+    expect(preview.callsOf("openExternal")).toEqual([
+      { token: "t:a.ts", line: 2, sessionId: "s1" },
+    ]);
+  });
+
+  it.each([
+    ["macos", "Shown in Finder instead of opened: opening run.sh would run it."],
+    ["windows", "Shown in Explorer instead of opened: opening run.sh would run it."],
+    ["linux", "Shown in the file manager instead of opened: opening run.sh would run it."],
+  ] as const)(
+    "says on %s when a file was shown in the file manager instead",
+    async (platform, text) => {
+      const preview = fakePreview();
+      preview.backend.openExternal = () => Promise.resolve({ opened: "revealed" as const });
+      const hints: string[] = [];
+      const store = new PreviewStore(
+        preview.backend,
+        new PathResolver(preview.backend.resolvePaths),
+        {
+          hint: (hint) => hints.push(hint),
+          platform,
+        },
+      );
+
+      await store.openExternally(resolved("run.sh"));
+
+      expect(hints).toEqual([text]);
+    },
+  );
+
+  it("says when live refresh stopped, and watches again on refresh", async () => {
+    const { store, preview } = setup({ contents: { "t:a.ts": content("a.ts") } });
+    store.open("s1", resolved("a.ts"));
+    await idle();
+
+    preview.fireUnwatched("t:other");
+    expect(store.getState().liveStopped).toBe(false);
+    preview.fireUnwatched("t:a.ts");
+    expect(store.getState().liveStopped).toBe(true);
+
+    store.refresh();
+    await idle();
+    expect(store.getState().liveStopped).toBe(false);
+    expect(preview.callsOf("watchPreview")).toHaveLength(2);
+  });
+
+  it("says when a link expired and could not be renewed", async () => {
+    const { store } = setup({ contents: { "t:a.ts": commandError("tokenExpired") } });
+
+    store.open("s1", resolved("a.ts"));
+    await idle();
+
+    // Resolved again (nothing there now): it is gone.
+    expect(store.getState().content).toMatchObject({
+      status: "error",
+      error: { kind: "notFound" },
+    });
+  });
+
+  it("keeps an image outside the project until it is asked for", async () => {
+    const { store, preview } = setup({
+      files: {
+        "/etc/logo.png": resolved("logo.png", {
+          path: "/etc/logo.png",
+          outside: true,
+          token: "t:etc",
+        }),
+      },
+      contents: {
+        "t:README.md": content("README.md"),
+        "t:etc": content("logo.png", {
+          kind: "image",
+          imageUrl: "termx-preview://localhost/t-etc",
+        }),
+      },
+    });
+    store.open("s1", resolved("README.md"));
+    await idle();
+
+    expect(await store.imageFor("/etc/logo.png")).toEqual({
+      kind: "outside",
+      path: "/etc/logo.png",
+    });
+    expect(preview.callsOf("readPreview")).toHaveLength(1);
+    expect(await store.imageFor("/etc/logo.png", true)).toEqual({
+      kind: "url",
+      url: "termx-preview://localhost/t-etc",
+    });
   });
 });
 

@@ -2475,3 +2475,42 @@ body {
   font: inherit;
   white-space: pre;
 }
+
+.preview-warning {
+  border-left: 3px solid var(--color-warning);
+}
+
+.preview-location {
+  font-family: var(--font-mono);
+  overflow-wrap: anywhere;
+}
+
+.diff-status {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  padding: 4px 8px;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+}
+
+.directory-other {
+  margin-left: auto;
+  color: var(--color-text-muted);
+  font-family: var(--font-ui);
+  font-size: 11px;
+}
+
+.directory-entry[data-kind="other"] {
+  color: var(--color-text-muted);
+  cursor: default;
+}
+
+.directory-entry[data-kind="other"]:hover {
+  background: none;
+}
+
+.md-image-outside .link-button {
+  font-size: inherit;
+}

@@ -199,6 +199,22 @@ describe("file links in the terminal", () => {
     expect(await found).toEqual({ ...resolved("src/a.ts"), line: 3 });
   });
 
+  it("never preview a path outside the project from the key that names none", async () => {
+    const { provider, resolver } = setup(["src/a.ts", "/etc/hosts"], { files: ["src/a.ts"] });
+    const etc = resolved("hosts", { path: "/etc/hosts", outside: true });
+    (resolver as unknown as { store: (s: string, p: string, r: unknown) => void }).store(
+      "s1",
+      "/etc/hosts",
+      etc,
+    );
+
+    const found = provider.lastPrintedPath();
+    await vi.runAllTimersAsync();
+
+    expect((await found)?.displayPath).toBe("src/a.ts");
+    expect(tooltipText(etc, "linux")).toMatch(/^Outside the project: Preview/);
+  });
+
   it("never throw into xterm.js", () => {
     const { provider } = setup(["src/a.ts"]);
     const broken = provider as unknown as { terminal: unknown };

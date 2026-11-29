@@ -12,6 +12,7 @@ import {
   ForwardIcon,
   RefreshIcon,
   SearchIcon,
+  WarningIcon,
   WrapIcon,
 } from "../icons/glyphs";
 import type { GitChangedFile, FilePreview, ResolvedPath } from "../lib/ipc";
@@ -132,6 +133,23 @@ export function PreviewPane() {
         </span>
       </header>
       <div className="preview-body">
+        {target?.kind === "file" && target.file.outside && (
+          <div className="preview-note preview-warning" role="alert" data-testid="preview-outside">
+            <WarningIcon tone="warning" />
+            <span>
+              Outside the folders of this session and its project:{" "}
+              <code className="preview-location">{target.file.path}</code>
+            </span>
+          </div>
+        )}
+        {state.liveStopped && (
+          <div className="preview-note" role="status" data-testid="preview-live-stopped">
+            <span>Live refresh stopped: this preview no longer follows the file.</span>
+            <button type="button" className="button button-small" onClick={preview.refresh}>
+              Refresh
+            </button>
+          </div>
+        )}
         {target ? (
           <Body
             store={preview}
@@ -266,13 +284,18 @@ function FileActions({
 
 function OpenExternally({ file, asButton = false }: { file: ResolvedPath; asButton?: boolean }) {
   const { preview } = useWorkbench();
+  const sessionId = preview.current?.sessionId;
   const label =
     file.line === undefined
       ? "Open in the editor"
       : `Open in the editor at line ${String(file.line)}`;
   if (asButton) {
     return (
-      <button type="button" className="button" onClick={() => void preview.openExternally(file)}>
+      <button
+        type="button"
+        className="button"
+        onClick={() => void preview.openExternally(file, sessionId)}
+      >
         <ExternalIcon size={12} />
         {label}
       </button>
@@ -285,7 +308,7 @@ function OpenExternally({ file, asButton = false }: { file: ResolvedPath; asButt
       data-testid="preview-open-external"
       aria-label={label}
       title={label}
-      onClick={() => void preview.openExternally(file)}
+      onClick={() => void preview.openExternally(file, sessionId)}
     >
       <ExternalIcon />
     </button>
@@ -390,7 +413,7 @@ function Content({
             onOpenExternal={(url) => {
               store.backend.openExternalUrl(url).catch(() => undefined);
             }}
-            resolveImage={store.imageUrlFor}
+            resolveImage={store.imageFor}
           />
         </Suspense>
       );
@@ -419,7 +442,17 @@ function Content({
 
   return (
     <>
-      {content.truncated && content.kind !== "directory" && (
+      {content.lossy && (
+        <div className="preview-note" role="status" data-testid="preview-lossy">
+          Some bytes of this file are not valid text: they are shown as �.
+        </div>
+      )}
+      {content.encoding && content.encoding !== "utf8" && (
+        <div className="preview-note" role="status" data-testid="preview-encoding">
+          Read as {content.encoding === "utf16le" ? "UTF-16 LE" : "UTF-16 BE"}.
+        </div>
+      )}
+      {content.truncated && content.kind !== "directory" && content.kind !== "image" && (
         <div className="preview-note" role="status">
           Only the beginning of this file is shown ({formatSize(content.sizeBytes)} in all).
           <OpenExternally file={file} asButton />

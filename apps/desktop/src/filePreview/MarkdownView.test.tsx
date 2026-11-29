@@ -1,13 +1,10 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import MarkdownView from "./MarkdownView";
+import MarkdownView, { type ResolveImage } from "./MarkdownView";
 import { classifyUrl, isLocalImageUrl, safeUrl } from "./urls";
 
-function show(
-  text: string,
-  resolveImage: (src: string) => Promise<string | null> = () => Promise.resolve(null),
-) {
+function show(text: string, resolveImage: ResolveImage = () => Promise.resolve({ kind: "none" })) {
   const onOpenRelative = vi.fn();
   const onOpenExternal = vi.fn();
   const view = render(
@@ -109,7 +106,9 @@ describe("Markdown in the preview", () => {
   });
 
   it("fetches no image from the network: a remote image is a placeholder", () => {
-    const resolveImage = vi.fn(() => Promise.resolve("termx-preview://localhost/tok-x"));
+    const resolveImage = vi.fn(() =>
+      Promise.resolve({ kind: "url" as const, url: "termx-preview://localhost/tok-x" }),
+    );
     const { container } = show(
       "![logo](https://example.com/logo.png) ![p](//cdn.example/p.png) ![d](data:image/png;base64,AAAA)",
       resolveImage,
@@ -122,7 +121,11 @@ describe("Markdown in the preview", () => {
 
   it("shows a relative image from the termx-preview protocol once it is found", async () => {
     const resolveImage = vi.fn((src: string) =>
-      Promise.resolve(src === "img/a.png" ? "termx-preview://localhost/tok-img" : null),
+      Promise.resolve(
+        src === "img/a.png"
+          ? { kind: "url" as const, url: "termx-preview://localhost/tok-img" }
+          : { kind: "none" as const },
+      ),
     );
     const { container } = show("![a](img/a.png) ![b](img/missing.png)", resolveImage);
 
@@ -133,6 +136,30 @@ describe("Markdown in the preview", () => {
       );
     });
     expect(screen.getByText("Image: b")).toBeInTheDocument();
+  });
+
+  it("shows an image outside the project only once the user asks, naming where it is", async () => {
+    const resolveImage = vi.fn((_src: string, allowOutside?: boolean) =>
+      Promise.resolve(
+        allowOutside
+          ? { kind: "url" as const, url: "termx-preview://localhost/tok-etc" }
+          : { kind: "outside" as const, path: "/etc/logo.png" },
+      ),
+    );
+    const { container } = show("![logo](../../etc/logo.png)", resolveImage);
+
+    const placeholder = await screen.findByTestId("md-image-outside");
+    expect(placeholder).toHaveTextContent("Image outside the project, at /etc/logo.png.");
+    expect(container.querySelector("img")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show it" }));
+    await waitFor(() => {
+      expect(container.querySelector("img")).toHaveAttribute(
+        "src",
+        "termx-preview://localhost/tok-etc",
+      );
+    });
+    expect(resolveImage).toHaveBeenLastCalledWith("../../etc/logo.png", true);
   });
 
   it("colours code blocks with a language", async () => {

@@ -11,6 +11,7 @@ import { PreviewStore } from "../filePreview/previewStore";
 import type { LinkAction, LinkHost } from "../links/fileLinkProvider";
 import { PathResolver } from "../links/pathResolver";
 import { reportError } from "../lib/errorReporting";
+import { detectPlatform, type Platform } from "../lib/platform";
 import { type FocusSource, windowFocusSource } from "../lib/windowFocus";
 import {
   isCommandError,
@@ -117,6 +118,8 @@ export interface WorkbenchOptions {
   config?: ConfigBackend;
   /** The commands of links and of the preview pane; none when omitted. */
   preview?: PreviewBackend;
+  /** The platform, for what the window calls things; the webview's when omitted. */
+  platform?: Platform;
 }
 
 export class Workbench {
@@ -161,7 +164,10 @@ export class Workbench {
     });
     const previewBackend = options.preview ?? NO_PREVIEW;
     const resolver = new PathResolver(previewBackend.resolvePaths);
-    this.preview = new PreviewStore(previewBackend, resolver, { hint: this.hint });
+    this.preview = new PreviewStore(previewBackend, resolver, {
+      hint: this.hint,
+      platform: options.platform ?? detectPlatform(),
+    });
     this.links = { resolver, openPath: this.openPath };
     terminals.setLinkHost(this.links);
   }
@@ -585,7 +591,7 @@ export class Workbench {
 
   /** A path of a terminal was clicked: preview it, or open it in the editor. */
   openPath = (sessionId: SessionId, target: ResolvedPath, action: LinkAction): void => {
-    if (action === "external") void this.preview.openExternally(target);
+    if (action === "external") void this.preview.openExternally(target, sessionId);
     else this.preview.open(sessionId, target);
   };
 

@@ -236,3 +236,13 @@ export function ActualSizeIcon(props: GlyphProps) {
     </Glyph>
   );
 }
+
+/** A symbolic link: a page with an arrow that bends away to where it points. */
+export function SymlinkIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="symlink" {...props}>
+      <path d="M3.75 1.75h5.5l3 3v9.5h-8.5Z" />
+      <path d="M6 12V9.5a2 2 0 0 1 2-2h2.5M9 6l1.5 1.5L9 9" />
+    </Glyph>
+  );
+}

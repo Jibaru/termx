@@ -3,6 +3,7 @@ import Markdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 
 import { highlightLines } from "./highlight";
+import type { MarkdownImage as MarkdownImageInfo } from "./previewStore";
 import { classifyUrl, safeUrl } from "./urls";
 
 /**
@@ -29,8 +30,14 @@ export interface MarkdownViewProps {
   /** Opens a link to the web in the browser. */
   onOpenExternal: (url: string) => void;
   /** Where a relative image can be loaded from, or `null` when it cannot be. */
-  resolveImage: (src: string) => Promise<string | null>;
+  resolveImage: ResolveImage;
 }
+
+/**
+ * Where a relative image is loaded from. Without `allowOutside`, an image
+ * outside the folders of the session is `outside`, to show on a click.
+ */
+export type ResolveImage = (src: string, allowOutside?: boolean) => Promise<MarkdownImageInfo>;
 
 export default function MarkdownView({
   text,
@@ -141,16 +148,16 @@ function MarkdownImage({
 }: {
   src: string;
   alt: string;
-  resolveImage: (src: string) => Promise<string | null>;
+  resolveImage: ResolveImage;
 }) {
   const relative = classifyUrl(src) === "relative";
-  const [url, setUrl] = useState<string | null>(null);
+  const [image, setImage] = useState<MarkdownImageInfo>({ kind: "none" });
   useEffect(() => {
     if (!relative) return;
     let live = true;
     void resolveImage(src).then(
       (resolved) => {
-        if (live) setUrl(resolved);
+        if (live) setImage(resolved);
       },
       () => undefined,
     );
@@ -159,7 +166,25 @@ function MarkdownImage({
     };
   }, [src, relative, resolveImage]);
 
-  if (url !== null) return <img className="md-image" src={url} alt={alt} />;
+  if (image.kind === "url") return <img className="md-image" src={image.url} alt={alt} />;
+  if (image.kind === "outside") {
+    // Never loaded on its own: the page would read a file out of the
+    // project as soon as it is shown.
+    return (
+      <span className="md-image-placeholder md-image-outside" data-testid="md-image-outside">
+        Image outside the project, at {image.path}.{" "}
+        <button
+          type="button"
+          className="link-button"
+          onClick={() => {
+            void resolveImage(src, true).then(setImage, () => undefined);
+          }}
+        >
+          Show it
+        </button>
+      </span>
+    );
+  }
   return (
     <span className="md-image-placeholder" role="img" aria-label={alt || "Image"}>
       {relative ? `Image: ${alt || src}` : `Remote image not loaded: ${alt || src}`}

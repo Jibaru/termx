@@ -62,6 +62,7 @@ export function fakePreview(options: FakePreviewOptions = {}) {
   };
   const calls: { command: keyof PreviewBackend; args: unknown }[] = [];
   let changed: ((token: string) => void) | null = null;
+  let unwatched: ((token: string) => void) | null = null;
 
   const answer = <T>(value: T | CommandError | undefined, what: string): Promise<T> => {
     if (value === undefined) {
@@ -109,6 +110,12 @@ export function fakePreview(options: FakePreviewOptions = {}) {
       calls.push({ command: "unwatchPreview", args: request });
       return Promise.resolve();
     },
+    onPreviewUnwatched: (handler) => {
+      unwatched = handler;
+      return Promise.resolve(() => {
+        unwatched = null;
+      });
+    },
     onPreviewChanged: (handler) => {
       changed = handler;
       return Promise.resolve(() => {
@@ -134,6 +141,10 @@ export function fakePreview(options: FakePreviewOptions = {}) {
     /** The Rust side saw the file of `token` change. */
     fireChanged: (token: string) => {
       changed?.(token);
+    },
+    /** The Rust side stopped watching `token` on its own. */
+    fireUnwatched: (token: string) => {
+      unwatched?.(token);
     },
   };
 }
