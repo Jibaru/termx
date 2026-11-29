@@ -344,6 +344,7 @@ pub struct Sessions {
     ///
     /// In milliseconds: how long a program has to end once its session is
     /// closed, before it is killed. Applies to sessions started afterwards.
+    /// When termx quits, programs get at most 3000.
     #[schemars(range(min = 0, max = 60_000))]
     pub kill_grace_ms: u32,
 }

@@ -665,6 +665,203 @@ fn shutting_down_kills_processes_that_ignore_the_hang_up_together() {
     });
 }
 
+/// How long the application gives itself to quit (`QUIT_DEADLINE` in
+/// `apps/desktop/src-tauri/src/shutdown.rs`), and the grace period it
+/// gives the processes of the terminals within it.
+#[cfg(unix)]
+const QUIT_DEADLINE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const QUIT_KILL_GRACE: Duration = termx_core::pty::DEFAULT_KILL_GRACE;
+
+/// Starts `count` sessions whose shell ignores the hang-up signal and has
+/// a job in the background that ignores it too, with a grace period far
+/// longer than quitting may take. Returns every process identifier.
+#[cfg(unix)]
+fn stubborn_with_children(manager: &SessionManager, count: usize) -> Vec<u32> {
+    let command = PtyCommand::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' HUP; (trap '' HUP; while :; do sleep 1; done) & echo \"child=$!.\"; \
+             while :; do sleep 1; done",
+        ])
+        .kill_grace(Duration::from_secs(60));
+    let mut sessions = Vec::new();
+    for _ in 0..count {
+        sessions.push(start_command(manager, command.clone(), PtySize::default()));
+    }
+    let mut process_ids = Vec::new();
+    for (id, frontend) in &sessions {
+        let child = frontend.wait("the process id of the job", |received| {
+            let text = visible_text(&received.raw);
+            let rest = text.split("child=").nth(1)?;
+            rest.split('.').next()?.trim().parse::<u32>().ok()
+        });
+        process_ids.push(manager.process_id(*id).expect("no process id"));
+        process_ids.push(child);
+    }
+    process_ids
+}
+
+/// What quitting the application asks of the sessions: they are all gone,
+/// jobs that ignore the hang-up included, within the deadline of quitting,
+/// even with a grace period of a minute. Also prints how long it took, for
+/// 2, 20 and 50 sessions.
+#[cfg(unix)]
+#[test]
+fn shutting_down_to_quit_ends_stubborn_sessions_and_their_jobs_within_the_deadline() {
+    guarded(|| {
+        termx_core::pty::raise_open_file_limit().expect("cannot raise the open file limit");
+        for count in [2, 20, 50] {
+            let manager = SessionManager::new().unwrap();
+            let process_ids = stubborn_with_children(&manager, count);
+            assert_eq!(survivors(&process_ids).len(), count * 2);
+
+            let started = Instant::now();
+            manager.shutdown_within(QUIT_KILL_GRACE);
+            let ended = termx_core::pty::end_leftover_processes(QUIT_DEADLINE);
+            let elapsed = started.elapsed();
+            println!("quit-shutdown of {count} stubborn sessions with jobs: {elapsed:?}");
+
+            assert!(ended, "the sweeper still had processes to end");
+            assert_eq!(
+                survivors(&process_ids),
+                Vec::<u32>::new(),
+                "processes survived ({count} sessions)"
+            );
+            // They resist for the whole grace period of quitting, not the
+            // minute of their command.
+            assert!(elapsed >= QUIT_KILL_GRACE, "killed early: {elapsed:?}");
+            assert!(
+                elapsed < QUIT_DEADLINE,
+                "{count} sessions took {elapsed:?} to shut down"
+            );
+        }
+    });
+}
+
+/// Where a [`StuckSink`] stands.
+#[cfg(unix)]
+#[derive(Default)]
+struct Stuck {
+    /// Deliveries block from now on.
+    armed: bool,
+    /// Deliveries go through again.
+    released: bool,
+    calls: usize,
+}
+
+/// A sink that blocks in `output` once armed, until released: a frontend
+/// that does not take what it is given, which holds the driver up.
+#[cfg(unix)]
+#[derive(Clone, Default)]
+struct StuckSink(Arc<(Mutex<Stuck>, Condvar)>);
+
+#[cfg(unix)]
+impl StuckSink {
+    fn state(&self) -> MutexGuard<'_, Stuck> {
+        self.0.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn set(&self, change: impl FnOnce(&mut Stuck)) {
+        change(&mut self.state());
+        self.0.1.notify_all();
+    }
+
+    fn wait(&self, done: impl Fn(&Stuck) -> bool) {
+        let mut state = self.state();
+        while !done(&state) {
+            state = self
+                .0
+                .1
+                .wait_timeout(state, TIMEOUT)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl SessionSink for StuckSink {
+    fn output(&mut self, _: SessionId, _: Vec<u8>) {
+        let mut state = self.state();
+        state.calls += 1;
+        self.0.1.notify_all();
+        while state.armed && !state.released {
+            state = self.0.1.wait(state).unwrap_or_else(PoisonError::into_inner);
+        }
+    }
+
+    fn exited(&mut self, _: SessionId, _: ExitStatus) {}
+}
+
+#[cfg(unix)]
+#[test]
+fn a_driver_stuck_on_a_sink_does_not_delay_the_hang_up() {
+    guarded(|| {
+        let dir = scratch_dir("stuck-driver");
+        let marker = dir.join("hung-up");
+        let manager = Arc::new(SessionManager::new().unwrap());
+        let sink = StuckSink::default();
+        let script = format!(
+            "trap 'touch \"{}\"; exit 0' HUP; while :; do echo x; sleep 0.02; done",
+            marker.display()
+        );
+        manager
+            .create(
+                &SessionOptions::new(PtyCommand::new("/bin/sh").args(["-c", &script])),
+                sink.clone(),
+            )
+            .unwrap();
+        sink.wait(|state| state.calls > 0);
+        // From now on the driver blocks in the next delivery.
+        sink.set(|state| state.armed = true);
+        let calls = sink.state().calls;
+        sink.wait(|state| state.calls > calls);
+
+        let shutting_down = {
+            let manager = Arc::clone(&manager);
+            thread::spawn(move || manager.shutdown_within(Duration::from_secs(3)))
+        };
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while !marker.exists() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+        let hung_up = marker.exists();
+        sink.set(|state| state.released = true);
+        assert!(hung_up, "the hang-up waited for the driver");
+        shutting_down.join().unwrap();
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shorter_limit_brings_the_forced_kill_of_a_close_in_progress_forward() {
+    guarded(|| {
+        let manager = Arc::new(SessionManager::new().unwrap());
+        let command = PtyCommand::new("/bin/sh")
+            .args(["-c", "trap '' HUP; echo ready; while :; do sleep 1; done"])
+            .kill_grace(Duration::from_secs(60));
+        let (id, frontend) = start_command(&manager, command, PtySize::default());
+        frontend.wait_for("ready");
+        let process_id = manager.process_id(id).unwrap();
+
+        // A close with the grace period of a minute, as closing the window
+        // starts one on another thread.
+        let closer = {
+            let manager = Arc::clone(&manager);
+            thread::spawn(move || manager.close_all(&[id]))
+        };
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        manager.shutdown_within(Duration::from_millis(500));
+        let elapsed = started.elapsed();
+
+        assert_eq!(closer.join().unwrap(), 1);
+        assert_eq!(survivors(&[process_id]), Vec::<u32>::new());
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn closing_several_sessions_takes_one_grace_period_in_total() {

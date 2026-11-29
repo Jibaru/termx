@@ -58,7 +58,8 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -228,8 +229,11 @@ struct FileOut<'a> {
 pub struct Store {
     dir: Option<PathBuf>,
     mode: PersistenceMode,
-    /// Holds the lock of a primary instance for as long as it lives.
-    _lock: Option<File>,
+    /// Holds the lock of a primary instance until it is
+    /// [released](Self::release) or the store is dropped.
+    lock: Mutex<Option<File>>,
+    /// Set by [`release`](Self::release): nothing is written any more.
+    released: AtomicBool,
     /// The content last written or read, to skip saves that change nothing.
     last_written: Mutex<Option<Vec<u8>>>,
 }
@@ -241,7 +245,8 @@ impl Store {
         Self {
             dir: None,
             mode: PersistenceMode::Memory,
-            _lock: None,
+            lock: Mutex::new(None),
+            released: AtomicBool::new(false),
             last_written: Mutex::new(None),
         }
     }
@@ -252,14 +257,29 @@ impl Store {
     /// [`mode`](Self::mode) tells whether the state will be saved.
     #[must_use]
     pub fn open(dir: &Path) -> (Self, PersistedState) {
-        Self::open_with(dir, MIGRATIONS, CURRENT_VERSION)
+        Self::open_waiting(dir, Duration::ZERO)
     }
 
-    fn open_with(dir: &Path, migrations: &[Migration], current: u32) -> (Self, PersistedState) {
+    /// [`open`](Self::open), trying again for up to `wait` while another
+    /// instance holds the lock: one that is quitting lets go of it once
+    /// it has saved (see [`release`](Self::release)), so termx started
+    /// again right after quitting still gets its sessions back.
+    #[must_use]
+    pub fn open_waiting(dir: &Path, wait: Duration) -> (Self, PersistedState) {
+        Self::open_with(dir, MIGRATIONS, CURRENT_VERSION, wait)
+    }
+
+    fn open_with(
+        dir: &Path,
+        migrations: &[Migration],
+        current: u32,
+        wait: Duration,
+    ) -> (Self, PersistedState) {
         let disabled = |reason: String| Self {
             dir: Some(dir.to_owned()),
             mode: PersistenceMode::Disabled { reason },
-            _lock: None,
+            lock: Mutex::new(None),
+            released: AtomicBool::new(false),
             last_written: Mutex::new(None),
         };
 
@@ -271,7 +291,7 @@ impl Store {
             );
         }
 
-        let lock = match acquire_lock(&dir.join(LOCK_FILE)) {
+        let lock = match acquire_lock_waiting(&dir.join(LOCK_FILE), wait) {
             LockOutcome::Acquired(file) => Some(file),
             LockOutcome::Unsupported => None,
             LockOutcome::Taken => {
@@ -288,7 +308,8 @@ impl Store {
                 let store = Self {
                     dir: Some(dir.to_owned()),
                     mode: PersistenceMode::Secondary,
-                    _lock: None,
+                    lock: Mutex::new(None),
+                    released: AtomicBool::new(false),
                     last_written: Mutex::new(None),
                 };
                 return (
@@ -308,7 +329,8 @@ impl Store {
                 let store = Self {
                     dir: Some(dir.to_owned()),
                     mode: PersistenceMode::Primary,
-                    _lock: lock,
+                    lock: Mutex::new(lock),
+                    released: AtomicBool::new(false),
                     last_written: Mutex::new(bytes),
                 };
                 (store, state)
@@ -345,6 +367,10 @@ impl Store {
         // file is worth more than an empty one.
         let comparable = encode(state, 0)?;
         let mut last_written = lock(&self.last_written);
+        // Checked under the same lock as `release`: no write starts after.
+        if self.released.load(Ordering::Acquire) {
+            return Ok(false);
+        }
         if last_written.as_ref() == Some(&comparable) {
             return Ok(false);
         }
@@ -354,15 +380,28 @@ impl Store {
     }
 }
 
-impl Drop for Store {
+impl Store {
+    /// Lets go of the lock of the state, for good: from now on nothing is
+    /// written, and another instance may take the state over. Called once
+    /// the last save is done, when termx quits, so that termx started again
+    /// at once is not kept out while this one finishes exiting.
+    ///
     /// Releases the lock explicitly instead of only closing the file. A
     /// process being started at that moment holds a copy of the descriptor
-    /// until it runs its program, and with it the lock: another instance,
-    /// or the next run of a test, would find the state taken.
-    fn drop(&mut self) {
-        if let Some(lock) = &self._lock {
-            let _ = lock.unlock();
+    /// until it runs its program, and with it the lock.
+    pub fn release(&self) {
+        // Waits for a save in progress.
+        let _saving = lock(&self.last_written);
+        self.released.store(true, Ordering::Release);
+        if let Some(file) = lock(&self.lock).take() {
+            let _ = file.unlock();
         }
+    }
+}
+
+impl Drop for Store {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 
@@ -397,6 +436,22 @@ enum LockOutcome {
     Taken,
     /// The file system cannot lock: carry on as the only instance.
     Unsupported,
+}
+
+/// How often a lock held by another instance is tried again.
+const LOCK_RETRY: Duration = Duration::from_millis(50);
+
+/// [`acquire_lock`], trying again for up to `wait` while it is taken.
+fn acquire_lock_waiting(path: &Path, wait: Duration) -> LockOutcome {
+    let deadline = Instant::now().checked_add(wait);
+    loop {
+        match acquire_lock(path) {
+            LockOutcome::Taken if deadline.is_some_and(|at| Instant::now() < at) => {
+                std::thread::sleep(LOCK_RETRY);
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 fn acquire_lock(path: &Path) -> LockOutcome {
@@ -1153,7 +1208,7 @@ mod tests {
         });
         fs::write(dir.path().join(STATE_FILE), old.to_string()).unwrap();
 
-        let (store, state) = Store::open_with(dir.path(), migrations, 3);
+        let (store, state) = Store::open_with(dir.path(), migrations, 3, Duration::ZERO);
 
         assert_eq!(*store.mode(), PersistenceMode::Primary);
         assert_eq!(state.recent_folders, [absolute("old")]);
@@ -1176,7 +1231,7 @@ mod tests {
         fs::write(dir.path().join(STATE_FILE), old).unwrap();
 
         for migrations in [&[broken as Migration][..], &[]] {
-            let (store, state) = Store::open_with(dir.path(), migrations, 2);
+            let (store, state) = Store::open_with(dir.path(), migrations, 2, Duration::ZERO);
 
             assert_eq!(state, PersistedState::default());
             assert_eq!(*store.mode(), PersistenceMode::Primary);

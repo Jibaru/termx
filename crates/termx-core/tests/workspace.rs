@@ -46,6 +46,8 @@ fn quiet(state_dir: Option<&Path>) -> WorkspaceConfig {
     config.save_debounce = NEVER;
     config.save_max_wait = NEVER;
     config.git_poll_interval = NEVER;
+    // A second instance in these tests is meant to be one.
+    config.lock_wait = Duration::ZERO;
     config
 }
 
@@ -759,6 +761,15 @@ fn sessions_come_back_dormant_with_everything_but_their_process() {
             let launch = workspace.begin_launch(id, LaunchMode::Fresh).unwrap();
             assert!(workspace.terminal_started(id, launch.generation, 1));
         }
+        // The repository is found to be one in the background: the state
+        // compared with is the one that is saved.
+        wait_until("the repository to be recognised", || {
+            workspace
+                .snapshot()
+                .projects
+                .iter()
+                .any(|project| project.root == app && project.kind == ProjectKind::Git)
+        });
         let snapshot = workspace.snapshot();
         workspace.shutdown();
         (
@@ -1113,6 +1124,56 @@ fn the_state_file_holds_no_output_and_no_process_state() {
             "project",
         ]
     );
+}
+
+#[test]
+fn quitting_lets_go_of_the_state_once_saved_while_the_process_lives_on() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let first = Workspace::open(quiet(Some(&folders.state_dir())));
+    let session = create(&first, SessionKind::Shell, &app);
+
+    let started = Instant::now();
+    first.shutdown();
+    let released_after = started.elapsed();
+    // Still alive, as the application is while its programs end: termx
+    // started again now is the primary, with the session.
+    let again = Workspace::open(quiet(Some(&folders.state_dir())));
+
+    assert!(
+        released_after < Duration::from_secs(1),
+        "{released_after:?}"
+    );
+    assert_eq!(again.persistence(), PersistenceMode::Primary);
+    assert_eq!(again.snapshot().sessions[0].id, session.id);
+    // The first one writes nothing any more.
+    assert!(!first.flush().unwrap());
+    again.shutdown();
+    drop(first);
+}
+
+#[test]
+fn termx_started_while_another_quits_waits_for_its_state() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let first = Workspace::open(quiet(Some(&folders.state_dir())));
+    let session = create(&first, SessionKind::Shell, &app);
+    let quitting = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(500));
+        first.shutdown();
+        first
+    });
+
+    let mut config = quiet(Some(&folders.state_dir()));
+    config.lock_wait = Duration::from_secs(5);
+    let started = Instant::now();
+    let second = Workspace::open(config);
+
+    assert_eq!(second.persistence(), PersistenceMode::Primary);
+    assert_eq!(second.snapshot().sessions[0].id, session.id);
+    assert!(started.elapsed() < Duration::from_secs(3));
+    second.shutdown();
+    drop(quitting.join().unwrap());
 }
 
 #[test]

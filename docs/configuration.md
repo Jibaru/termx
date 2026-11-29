@@ -262,7 +262,7 @@ option applies at once.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `sessions.kill_grace_ms` | `3000` | **Kill grace period.** In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards. From 0 to 60000. |
+| `sessions.kill_grace_ms` | `3000` | **Kill grace period.** In milliseconds: how long a program has to end once its session is closed, before it is killed. Applies to sessions started afterwards. When termx quits, programs get at most 3000. From 0 to 60000. |
 
 ### Updates: `[updates]`
 

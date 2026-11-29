@@ -947,6 +947,36 @@ fn the_watcher_reads_an_edit_and_a_new_theme_file() {
     service.shutdown();
 }
 
+#[test]
+fn a_listener_that_does_not_return_does_not_hold_up_shutting_down() {
+    let (_dir, paths) = folder();
+    write(&paths.file(), "[font]\nsize = 13\n");
+    let service = ConfigService::open(paths.clone(), MAC);
+    let (entered_tx, entered) = std::sync::mpsc::channel();
+    let entered_tx = Mutex::new(entered_tx);
+    service.subscribe(move |_| {
+        let _ = entered_tx.lock().unwrap().send(());
+        // Stuck, as a read of a disk that does not answer would be.
+        std::thread::sleep(Duration::from_secs(30));
+    });
+    service
+        .watch(Duration::from_millis(10), Duration::from_millis(30))
+        .unwrap();
+    write(&paths.file(), "[font]\nsize = 20\n");
+    entered
+        .recv_timeout(Duration::from_secs(20))
+        .expect("the watcher read the change");
+
+    let started = Instant::now();
+    service.shutdown();
+    let elapsed = started.elapsed();
+
+    assert!(
+        elapsed < SHUTDOWN_WAIT + Duration::from_millis(500),
+        "shutting down took {elapsed:?}"
+    );
+}
+
 fn wait_for(
     receiver: &std::sync::mpsc::Receiver<Snapshot>,
     done: impl Fn(&Snapshot) -> bool,

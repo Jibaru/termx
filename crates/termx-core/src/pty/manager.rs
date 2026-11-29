@@ -168,13 +168,29 @@ impl PtyManager {
     /// one, not the sum of them all. Called automatically when the manager
     /// is dropped.
     pub fn shutdown(&self) {
+        self.shutdown_inner(None);
+    }
+
+    /// [`shutdown`](Self::shutdown), with a grace period of at most `limit`
+    /// for every process (see [`Pty::kill_within`]): it returns about
+    /// `limit` from now at the latest, whatever the grace period of each
+    /// command, unless a process cannot be killed at all. Used when the
+    /// application quits.
+    pub fn shutdown_within(&self, limit: std::time::Duration) {
+        self.shutdown_inner(Some(limit));
+    }
+
+    fn shutdown_inner(&self, limit: Option<std::time::Duration>) {
         let sessions = {
             let mut registry = lock(&self.registry);
             registry.shut_down = true;
             std::mem::take(&mut registry.sessions)
         };
         for pty in sessions.values() {
-            let _ = pty.kill();
+            let _ = match limit {
+                Some(limit) => pty.kill_within(limit),
+                None => pty.kill(),
+            };
         }
         // Dropping the handles reaps the processes and joins their threads.
         drop(sessions);

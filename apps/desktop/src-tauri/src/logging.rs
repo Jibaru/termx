@@ -177,11 +177,12 @@ pub fn start() -> DiagnosticsState {
     }
 }
 
-/// Writes out what is still queued. Called when the application exits.
+/// Writes out what is still queued. Called when the application exits,
+/// right after the last record (`termx exited after … ms`, see
+/// `crate::shutdown`).
 pub fn stop(state: &DiagnosticsState) {
     if let Some(diagnostics) = state.diagnostics() {
         state.report_dropped_frontend_records();
-        tracing::info!("termx exiting");
         diagnostics.shutdown();
     }
 }

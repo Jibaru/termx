@@ -43,6 +43,9 @@ pub const DEBOUNCE: Duration = Duration::from_millis(150);
 /// defaults for a moment.
 pub const EMPTY_GRACE: Duration = Duration::from_secs(2);
 
+/// The longest [`ConfigService::shutdown`] waits for the watcher thread.
+pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(1);
+
 /// The configuration, and what is wrong with its files.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -448,13 +451,25 @@ impl ConfigService {
         }
     }
 
-    /// Stops watching. Waits for the thread.
+    /// Stops watching. Waits for the thread, for at most
+    /// [`SHUTDOWN_WAIT`]: a read of the files or a listener that does not
+    /// return (a disk that does not answer) must not keep the application
+    /// from quitting. Such a thread is left to end on its own.
     pub fn shutdown(&self) {
         lock(&self.shared.state).stopped = true;
         self.shared.wake.notify_all();
-        if let Some(thread) = lock(&self.thread).take() {
-            let _ = thread.join();
+        let Some(thread) = lock(&self.thread).take() else {
+            return;
+        };
+        let deadline = Instant::now() + SHUTDOWN_WAIT;
+        while !thread.is_finished() {
+            if Instant::now() >= deadline {
+                warn!("the configuration watcher did not stop in time; it is left behind");
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
         }
+        let _ = thread.join();
     }
 }
 

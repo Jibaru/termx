@@ -174,11 +174,14 @@ impl ChildState {
     /// `SIGHUP`, and `SIGKILL` after the grace period. Asked once; the
     /// sweeper does it, whether the session was handed over already or is
     /// about to be.
-    fn end_leftovers(&mut self) {
-        if self.leftovers_deadline.is_some() {
+    ///
+    /// `grace` is the grace period, at most [`kill_grace`](Self::kill_grace).
+    /// A second call only ever brings the forced kill forward.
+    fn end_leftovers(&mut self, grace: Duration) {
+        let deadline = after_grace(grace);
+        if self.leftovers_deadline.is_some_and(|at| at <= deadline) {
             return;
         }
-        let deadline = after_grace(self.kill_grace);
         self.leftovers_deadline = Some(deadline);
         if self.handed_over
             && let Some(session) = self.leader()
@@ -599,15 +602,31 @@ impl Pty {
     ///
     /// [`PtyError::Kill`] if the system refuses to signal the process.
     pub fn kill(&self) -> Result<(), PtyError> {
-        self.kill_inner(true)
+        self.kill_inner(true, None)
+    }
+
+    /// [`kill`](Self::kill), with a grace period of at most `limit`: what
+    /// is still alive `limit` from now is sent `SIGKILL`, even if the grace
+    /// period of the command is longer. On a process that is being killed
+    /// already, this only brings the forced kill forward. Used when the
+    /// application quits, which must not wait for a long grace period.
+    ///
+    /// On Windows, where a kill is immediate, this is [`kill`](Self::kill).
+    ///
+    /// # Errors
+    ///
+    /// As for [`kill`](Self::kill).
+    pub fn kill_within(&self, limit: Duration) -> Result<(), PtyError> {
+        self.kill_inner(true, Some(limit))
     }
 
     /// [`kill`](Self::kill). Without `leftovers`, a process that has exited
     /// already is left alone with what it left: that is how dropping the
-    /// handle of a terminal that ended on its own behaves.
-    fn kill_inner(&self, leftovers: bool) -> Result<(), PtyError> {
+    /// handle of a terminal that ended on its own behaves. `limit` caps the
+    /// grace period (see [`kill_within`](Self::kill_within)).
+    fn kill_inner(&self, leftovers: bool, limit: Option<Duration>) -> Result<(), PtyError> {
         #[cfg(windows)]
-        let _ = leftovers;
+        let _ = (leftovers, limit);
         #[cfg(windows)]
         if self.try_wait().is_some() {
             return Ok(());
@@ -615,25 +634,31 @@ impl Pty {
         #[cfg(unix)]
         {
             let mut state = lock(&self.control.state);
+            let grace = limit.map_or(state.kill_grace, |limit| limit.min(state.kill_grace));
             // Holding the lock, the process cannot be reaped by the waiter
             // thread. Checking here guarantees that the signal goes to our
             // child and never to an unrelated process reusing its id.
             let result = match state.child.try_wait() {
-                // A second call neither repeats the signal nor postpones the
-                // forced kill.
                 Ok(None) if state.force_kill_at.is_none() => {
                     let sent = state.hang_up();
                     if sent.is_ok() {
-                        state.force_kill_at = Instant::now().checked_add(state.kill_grace);
+                        state.force_kill_at = Instant::now().checked_add(grace);
                     }
                     sent
                 }
-                Ok(None) => Ok(()),
+                // A second call neither repeats the signal nor postpones the
+                // forced kill; a shorter limit brings it forward.
+                Ok(None) => {
+                    if let Some(at) = Instant::now().checked_add(grace) {
+                        state.force_kill_at = state.force_kill_at.map(|current| current.min(at));
+                    }
+                    Ok(())
+                }
                 // It has exited: what it left in its session may still be
                 // there, and is ended too.
                 Ok(Some(_)) | Err(_) => {
                     if leftovers {
-                        state.end_leftovers();
+                        state.end_leftovers(grace);
                     }
                     Ok(())
                 }
@@ -723,7 +748,7 @@ impl Drop for Pty {
 
         // A terminal that ended on its own keeps what it left, as in other
         // terminals; one that was killed is waited for, leftovers included.
-        let killed = self.kill_inner(false).is_ok();
+        let killed = self.kill_inner(false, None).is_ok();
         self.shared.close();
 
         match self.waiter.take() {

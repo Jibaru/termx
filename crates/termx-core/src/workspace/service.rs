@@ -62,6 +62,12 @@ pub const GIT_DETECT_BUDGET: Duration = Duration::from_secs(2);
 /// to stop, and then for the last save, before it gives up on each.
 pub const SHUTDOWN_WAIT: Duration = Duration::from_secs(5);
 
+/// How long a workspace that finds its state taken by another instance
+/// tries again before it starts as a secondary one: an instance that is
+/// quitting lets go of the state once it has saved, a moment after its
+/// window is gone (see [`Workspace::shutdown`]).
+pub const LOCK_WAIT: Duration = Duration::from_secs(3);
+
 /// How long the script of a session has to say that it runs its command
 /// before the session is given a
 /// [`LaunchUnconfirmed`](LaunchFailure::LaunchUnconfirmed) warning. Long
@@ -101,6 +107,8 @@ pub struct WorkspaceConfig {
     pub git_detect_budget: Duration,
     /// See [`SHUTDOWN_WAIT`].
     pub shutdown_wait: Duration,
+    /// See [`LOCK_WAIT`].
+    pub lock_wait: Duration,
     /// See [`LAUNCH_CONFIRM_TIMEOUT`].
     pub launch_confirm_timeout: Duration,
     /// See [`WORKING_SILENCE_LIMIT`].
@@ -138,6 +146,7 @@ impl WorkspaceConfig {
             git_poll_interval: GIT_POLL_INTERVAL,
             git_detect_budget: GIT_DETECT_BUDGET,
             shutdown_wait: SHUTDOWN_WAIT,
+            lock_wait: LOCK_WAIT,
             launch_confirm_timeout: LAUNCH_CONFIRM_TIMEOUT,
             working_silence_limit: WORKING_SILENCE_LIMIT,
             agent_check_interval: AGENT_CHECK_INTERVAL,
@@ -993,7 +1002,7 @@ impl Workspace {
     #[must_use]
     pub fn open(config: WorkspaceConfig) -> Self {
         let (store, persisted) = match &config.state_dir {
-            Some(dir) => Store::open(dir),
+            Some(dir) => Store::open_waiting(dir, config.lock_wait),
             None => (Store::in_memory(), PersistedState::default()),
         };
 
@@ -2051,12 +2060,19 @@ impl Workspace {
             let wait = self.shared.config.shutdown_wait;
             if join_within(ticker, wait) {
                 let shared = Arc::clone(&self.shared);
-                match run_within(wait, move || shared.flush()) {
+                let saved = run_within(wait, move || shared.flush());
+                match &saved {
                     Some(Ok(_)) => {}
                     Some(Err(error)) => {
                         warn!(error = %error, "the workspace could not be saved on exit");
                     }
                     None => warn!("the workspace was not saved on exit: the disk did not answer"),
+                }
+                // Done with the file: termx started again may take it over
+                // now, while this one finishes quitting. A save still under
+                // way keeps the lock until the process ends.
+                if saved.is_some() {
+                    self.shared.store.release();
                 }
             } else {
                 warn!(

@@ -1,9 +1,10 @@
 import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 import type { ResolvedPath } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import { flush, renderApp } from "../test/fakeWorkspace";
+import { highlightLines } from "./highlight";
 import {
   changedFile,
   commandError,
@@ -106,6 +107,13 @@ describe("a file a program in a session asks to show", () => {
 });
 
 describe("the preview pane", () => {
+  // highlight.js is loaded on first use. Cold, on a busy machine, that took
+  // longer than a test may, and the import then finished after the test
+  // environment was gone ("document is not defined"). Loaded here first.
+  beforeAll(async () => {
+    await highlightLines("const a = 1;", "typescript");
+  }, 60_000);
+
   it("opens on a file path clicked in a terminal, at its line", async () => {
     const text = Array.from(
       { length: 40 },
