@@ -291,6 +291,23 @@ describe("what the backend that landed says", () => {
     },
   );
 
+  it("says when the editor of config.toml opened a file", async () => {
+    const preview = fakePreview();
+    preview.backend.openExternal = () => Promise.resolve({ opened: "editor" as const });
+    const hints: string[] = [];
+    const store = new PreviewStore(
+      preview.backend,
+      new PathResolver(preview.backend.resolvePaths),
+      {
+        hint: (hint) => hints.push(hint),
+      },
+    );
+
+    await store.openExternally(resolved("a.ts", { line: 3 }), "s1");
+
+    expect(hints).toEqual(["Opened in your editor."]);
+  });
+
   it("says when live refresh stopped, and watches again on refresh", async () => {
     const { store, preview } = setup({ contents: { "t:a.ts": content("a.ts") } });
     store.open("s1", resolved("a.ts"));

@@ -509,6 +509,9 @@ function sameTarget(a: PreviewTarget, b: PreviewTarget): boolean {
 /** What the hint says once `openExternal` did its job. */
 export function openedText(opened: string, platform: Platform, displayPath: string): string {
   switch (opened) {
+    case "editor":
+      // `editor.command` of config.toml.
+      return "Opened in your editor.";
     case "vscode":
       return "Opened in VS Code.";
     case "revealed": {
