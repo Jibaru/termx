@@ -61,8 +61,9 @@ pub const CHECK_INTERVAL: Duration = Duration::from_secs(6 * 60 * 60);
 /// The page of every release.
 pub const RELEASES_URL: &str = "https://github.com/Jibaru/termx/releases";
 
-/// The public key in `tauri.conf.json` until the maintainers set the real
-/// one. The release workflow refuses to build with it.
+/// The value `tauri.conf.json` had before the real public key was set. A
+/// build that carries it (or no key) does not look for updates, and the
+/// release workflow refuses to build with it.
 pub const PLACEHOLDER_PUBKEY: &str = "REPLACE_WITH_THE_UPDATER_PUBLIC_KEY";
 
 /// A release newer than this one, as the source found it.
