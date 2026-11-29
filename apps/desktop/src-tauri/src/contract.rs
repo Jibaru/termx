@@ -694,6 +694,7 @@ fn preview_enums() -> Value {
             Unavailable::Directory,
             Unavailable::TimedOut,
             Unavailable::Failed,
+            Unavailable::UnsafeRepository,
         ],
         "opened": [Opened::Vscode, Opened::Default, Opened::Revealed],
     })

@@ -1289,8 +1289,15 @@ export const GIT_CHANGE_STATUSES = [
   "untracked",
 ] as const satisfies readonly GitChangeStatus[];
 
-/** Why Git gave no answer. */
-export type GitUnavailable = "gitMissing" | "notARepository" | "directory" | "timedOut" | "failed";
+/**
+ * Why Git gave no answer. `unsafeRepository`: the repository names a place
+ * on another machine (alternates, included configuration, its Git folder)
+ * or more filters than termx can turn off, so termx does not run git there;
+ * show `reason` ("termx won't run git in this repository because it points
+ * outside to a network location.").
+ */
+export type GitUnavailable =
+  "gitMissing" | "notARepository" | "directory" | "timedOut" | "failed" | "unsafeRepository";
 
 export const GIT_UNAVAILABLE = [
   "gitMissing",
@@ -1298,6 +1305,7 @@ export const GIT_UNAVAILABLE = [
   "directory",
   "timedOut",
   "failed",
+  "unsafeRepository",
 ] as const satisfies readonly GitUnavailable[];
 
 /** What changed in a file since the last commit, staged and unstaged together. */

@@ -304,7 +304,8 @@
       "notARepository",
       "directory",
       "timedOut",
-      "failed"
+      "failed",
+      "unsafeRepository"
     ],
     "integrationErrorKind": [
       "invalidSettings",
