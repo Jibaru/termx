@@ -761,6 +761,15 @@ fn sessions_come_back_dormant_with_everything_but_their_process() {
             let launch = workspace.begin_launch(id, LaunchMode::Fresh).unwrap();
             assert!(workspace.terminal_started(id, launch.generation, 1));
         }
+        // The repository is found to be one in the background: the state
+        // compared with is the one that is saved.
+        wait_until("the repository to be recognised", || {
+            workspace
+                .snapshot()
+                .projects
+                .iter()
+                .any(|project| project.root == app && project.kind == ProjectKind::Git)
+        });
         let snapshot = workspace.snapshot();
         workspace.shutdown();
         (
