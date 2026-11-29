@@ -15,6 +15,23 @@ import { waitFor } from "../src/wait.ts";
  */
 const QUIT_BOUND_MS = 15_000;
 
+/**
+ * The longest the window may stay on screen once quitting is confirmed:
+ * hiding it is the first thing done, on the event loop, before any session
+ * is ended.
+ */
+const HIDE_BOUND_MS = 1_000;
+
+/** How long after the confirmation termx says it hid its windows, from its log. */
+function hiddenAfterMs(logs: string): number | undefined {
+  for (const line of logs.split("\n")) {
+    if (!line.includes("the windows are hidden while termx quits")) continue;
+    const record = JSON.parse(line) as { fields?: { since_confirm_ms?: number } };
+    return record.fields?.since_confirm_ms;
+  }
+  return undefined;
+}
+
 /** Starts a program that ignores the hang-up signal; returns its shell and its own process. */
 async function startStubborn(terminal: Terminal): Promise<number[]> {
   const { id } = await terminal.startHelper("stubborn");
@@ -53,6 +70,11 @@ describe("quitting with sessions running", () => {
     });
     const logs = await app.readLogs();
     expect(logs).toMatch(/termx exited after \d+ ms/);
+    // The window went away at once, not when the sessions were gone.
+    const hidden = hiddenAfterMs(logs);
+    console.log(`quit with 2 running sessions: window hidden ${String(hidden)} ms after the yes`);
+    expect(hidden).toBeDefined();
+    expect(hidden).toBeLessThan(HIDE_BOUND_MS);
     expect(logs).not.toContain("quitting ran out of time");
   });
 });
