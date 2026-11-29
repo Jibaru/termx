@@ -1686,6 +1686,8 @@ export function onPreviewChanged(handler: (token: PreviewToken) => void): Promis
 export interface PreviewOpenRequested {
   sessionId: SessionId;
   token: PreviewToken;
+  /** Absolute, symbolic links resolved, as `resolvePaths` gives it. */
+  path: string;
   displayPath: string;
   kind: FoundKind;
   line?: number;

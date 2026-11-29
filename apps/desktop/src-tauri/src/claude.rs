@@ -209,6 +209,9 @@ pub struct PreviewOpenRequested {
     pub session_id: String,
     /// What the window reads the file with (`preview_read`).
     pub token: String,
+    /// The absolute path, links resolved, as `preview_resolve_paths` gives
+    /// it.
+    pub path: String,
     /// The path as it is shown.
     pub display_path: String,
     /// A file or a folder.
@@ -308,6 +311,7 @@ impl Ui for WindowUi {
         let payload = PreviewOpenRequested {
             session_id: session.to_string(),
             token: resolved.token,
+            path: resolved.path,
             display_path: resolved.display_path.clone(),
             kind: resolved.kind,
             line: resolved.line,

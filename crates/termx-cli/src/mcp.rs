@@ -428,7 +428,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "open_preview",
             "Show a file in the termx preview pane",
-            "Shows a file to the user in termx's preview pane, next to this session, scrolled to a line. Nothing of the file is returned to you. Paths are absolute, relative to this session's folder, or start with ~. Example: path=\"src/main.rs\", line=42.",
+            "Shows a file to the user in termx's preview pane, next to this session, scrolled to a line. Nothing of the file is returned to you. A file outside the project (or a secret such as ~/.ssh) is not shown: termx shows those only on a click of the user. Paths are absolute, relative to this session's folder, or start with ~. Example: path=\"src/main.rs\", line=42.",
             json!({
                 "path": { "type": "string", "description": "The file." },
                 "line": { "type": "integer", "minimum": 1, "description": "The line to show." },
@@ -838,15 +838,23 @@ fn run_tool(
         }
         "open_preview" => {
             let path = required_text(arguments, "path")?;
-            let (_, json) = ask::<Value>(
+            let (opened, json) = ask::<termx_protocol::control::OpenedPreview>(
                 env,
                 Op::Open {
-                    path: path.clone(),
+                    path,
                     line: number_arg(arguments, "line")?,
                     column: number_arg(arguments, "column")?,
                 },
             )?;
-            Ok((format!("termx shows {path} in its preview pane."), json))
+            let text = if opened.outside {
+                format!(
+                    "{} is outside the project, so termx did not show it: such a file is shown only when the user clicks it. Tell the user where it is if they want to see it.",
+                    opened.display_path
+                )
+            } else {
+                format!("termx shows {} in its preview pane.", opened.display_path)
+            };
+            Ok((text, json))
         }
         "notify" => {
             let (_, json) = ask::<Value>(

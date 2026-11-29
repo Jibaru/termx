@@ -1,5 +1,6 @@
 import type { PreviewBackend } from "../filePreview/backend";
 import type {
+  PreviewOpenRequested,
   GitChangedFile,
   CommandError,
   GitFileDiff,
@@ -63,6 +64,7 @@ export function fakePreview(options: FakePreviewOptions = {}) {
   const calls: { command: keyof PreviewBackend; args: unknown }[] = [];
   let changed: ((token: string) => void) | null = null;
   let unwatched: ((token: string) => void) | null = null;
+  let openRequested: ((request: PreviewOpenRequested) => void) | null = null;
 
   const answer = <T>(value: T | CommandError | undefined, what: string): Promise<T> => {
     if (value === undefined) {
@@ -116,6 +118,12 @@ export function fakePreview(options: FakePreviewOptions = {}) {
         unwatched = null;
       });
     },
+    onPreviewOpenRequested: (handler) => {
+      openRequested = handler;
+      return Promise.resolve(() => {
+        openRequested = null;
+      });
+    },
     onPreviewChanged: (handler) => {
       changed = handler;
       return Promise.resolve(() => {
@@ -136,6 +144,11 @@ export function fakePreview(options: FakePreviewOptions = {}) {
     backend,
     state,
     calls,
+    /** A program in a session asks to show a file (`termx open`). */
+    requestOpen: (request: PreviewOpenRequested) => {
+      if (!openRequested) throw new Error("nobody listens to preview-open-requested");
+      openRequested(request);
+    },
     callsOf: (command: keyof PreviewBackend) =>
       calls.filter((call) => call.command === command).map((call) => call.args),
     /** The Rust side saw the file of `token` change. */
