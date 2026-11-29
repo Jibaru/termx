@@ -67,11 +67,38 @@ fn refused_text(text: &str) -> bool {
     lexical.has_root()
         && parts.next() == Some(Component::RootDir)
         && parts.next().is_some_and(|first| {
-            matches!(
-                first.as_os_str().to_str(),
-                Some("net" | "Network" | "proc" | "sys" | "dev")
-            )
+            let name = first.as_os_str().to_string_lossy();
+            let name = if cfg!(target_os = "macos") {
+                // The file systems of macOS ignore case: `/NET` is `/net`.
+                fold_case(&name)
+            } else {
+                name.into_owned()
+            };
+            REFUSED_TOP_FOLDERS.contains(&name.as_str())
+                || (cfg!(target_os = "macos") && name == "network")
         })
+}
+
+/// The folders at the root of macOS and Linux that are never looked into:
+/// the automounter of network shares and the pseudo file systems.
+const REFUSED_TOP_FOLDERS: &[&str] = &["net", "Network", "proc", "sys", "dev"];
+
+/// `text` with its case folded as a file system that ignores case folds it:
+/// lower case (Unicode, not only ASCII), and the two letters whose folding
+/// lands in ASCII although they are not ASCII, the long s (`ſ`) and the
+/// Kelvin sign. The names compared with it are ASCII, and no sequence of
+/// other characters composes (NFC) into ASCII letters, so canonical
+/// normalisation cannot make another spelling match: folding is enough.
+#[must_use]
+pub fn fold_case(text: &str) -> String {
+    text.chars()
+        .flat_map(char::to_lowercase)
+        .map(|c| match c {
+            '\u{17f}' => 's',
+            '\u{212a}' => 'k',
+            c => c,
+        })
+        .collect()
 }
 
 /// `path` with `.` removed and each `..` taking away the part before it,
@@ -129,7 +156,7 @@ fn hex(byte: u8) -> Option<u8> {
 /// opens in any folder: `NUL`, `nul.txt`, `COM1`, `CONIN$`...
 fn is_device_name(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).trim_end_matches(' ');
-    let upper = stem.to_ascii_uppercase();
+    let upper = fold_case(stem).to_ascii_uppercase();
     matches!(
         upper.as_str(),
         "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$" | "CLOCK$"
@@ -147,8 +174,30 @@ fn is_device_name(part: &str) -> bool {
 /// Every part is looked at with `lstat`, never followed by the system.
 #[must_use]
 pub fn walk(path: &Path) -> Option<PathBuf> {
+    match resolve(path) {
+        Walked::Found(path) => Some(path),
+        Walked::Missing | Walked::Refused => None,
+    }
+}
+
+/// What [`resolve`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Walked {
+    /// The path, resolved.
+    Found(PathBuf),
+    /// A part of it does not exist, or cannot be looked at.
+    Missing,
+    /// It is, or leads to, a refused place ([`is_refused_path`]), or has
+    /// too many links on the way, or is not absolute.
+    Refused,
+}
+
+/// [`walk`], telling a path that leads to a refused place from one that
+/// does not exist.
+#[must_use]
+pub fn resolve(path: &Path) -> Walked {
     if !path.is_absolute() || is_refused_path(path) {
-        return None;
+        return Walked::Refused;
     }
     let mut pending: Vec<PathBuf> = Vec::new();
     let mut current = PathBuf::new();
@@ -161,27 +210,34 @@ pub fn walk(path: &Path) -> Option<PathBuf> {
         }
         let next = current.join(&part);
         if is_refused_path(&next) {
-            return None;
+            return Walked::Refused;
         }
-        let metadata = fs::symlink_metadata(&next).ok()?;
+        let Ok(metadata) = fs::symlink_metadata(&next) else {
+            return Walked::Missing;
+        };
         if !metadata.file_type().is_symlink() {
             current = next;
             continue;
         }
         hops += 1;
         if hops > MAX_LINK_HOPS {
-            return None;
+            return Walked::Refused;
         }
-        let target = simplify_verbatim(fs::read_link(&next).ok()?)?;
+        let Ok(target) = fs::read_link(&next) else {
+            return Walked::Missing;
+        };
+        let Some(target) = simplify_verbatim(target) else {
+            return Walked::Refused;
+        };
         let joined = current.join(&target);
         if is_refused_path(&target) || is_refused_path(&joined) {
-            return None;
+            return Walked::Refused;
         }
         if target.is_absolute() {
             current = PathBuf::new();
         } else if target.has_root() || has_prefix(&target) {
             // `\x` or `C:x`: relative to a drive, not to the folder.
-            return None;
+            return Walked::Refused;
         }
         push_parts(&target, &mut current, &mut pending);
     }
@@ -190,9 +246,13 @@ pub fn walk(path: &Path) -> Option<PathBuf> {
     // the case of the disk), so that one file has one path.
     if cfg!(windows) {
         let spelled = crate::workspace::project::normalize(&current);
-        return (!is_refused_path(&spelled)).then_some(spelled);
+        return if is_refused_path(&spelled) {
+            Walked::Refused
+        } else {
+            Walked::Found(spelled)
+        };
     }
-    Some(current)
+    Walked::Found(current)
 }
 
 /// Puts the root of `path` in `current` (when it has one) and its other
@@ -364,6 +424,29 @@ impl FileId {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn case_is_ignored_where_the_file_system_ignores_it() {
+        let folded = [
+            "/DEV/null",
+            "/NET/h",
+            "/network/Servers/h",
+            "/Net/h",
+            "/PROC/x",
+            "/ſys/x",
+        ];
+        for path in folded {
+            assert_eq!(
+                is_refused_path(Path::new(path)),
+                cfg!(target_os = "macos"),
+                "{path}"
+            );
+        }
+        #[cfg(target_os = "macos")]
+        assert_eq!(walk(Path::new("/DEV/null")), None);
+        assert_eq!(fold_case("NET"), "net");
+        assert_eq!(fold_case("\u{212a}ernel"), "kernel");
+    }
 
     #[test]
     fn dots_are_collapsed_without_the_system() {

@@ -1423,6 +1423,146 @@ mod git_repositories {
         assert!(left.is_empty(), "the repositories ran {left:?}");
     }
 
+    /// A place on another machine, as a repository could name it.
+    fn network_place() -> &'static str {
+        if cfg!(windows) {
+            r"\\termx-test.invalid\share"
+        } else {
+            "/net/termx-test.invalid/share"
+        }
+    }
+
+    fn assert_refused(f: &Fixture, dir: &Path, what: &str) {
+        let diff = f
+            .previews
+            .file_diff(&token_in(f, dir, "a.txt"), None)
+            .unwrap();
+        assert_eq!(
+            diff.reason_kind,
+            Some(Unavailable::UnsafeRepository),
+            "{what}: {diff:?}"
+        );
+        assert_eq!(
+            diff.reason.as_deref(),
+            Some(
+                "termx won't run git in this repository because it points outside to a network location."
+            ),
+        );
+        let changes = f.previews.repo_changes(&key("s-1"), &places(dir));
+        assert_eq!(
+            changes.reason_kind,
+            Some(Unavailable::UnsafeRepository),
+            "{what}: {changes:?}"
+        );
+    }
+
+    #[test]
+    fn a_repository_that_names_a_network_place_is_refused() {
+        let f = Fixture::new();
+        let place = network_place();
+        let config = |dir: &Path, text: &str| append(&dir.join(".git").join("config"), text);
+
+        let dir = victim(&f, "alternates");
+        let info = dir.join(".git").join("objects").join("info");
+        std::fs::create_dir_all(&info).unwrap();
+        std::fs::write(
+            info.join("alternates"),
+            format!("# shared\n{place}/objects\n"),
+        )
+        .unwrap();
+        assert_refused(&f, &dir, "alternates");
+
+        // An alternate that is a link to the network place.
+        #[cfg(unix)]
+        {
+            let dir = victim(&f, "linked-alternate");
+            std::os::unix::fs::symlink(place, dir.join("elsewhere")).unwrap();
+            let info = dir.join(".git").join("objects").join("info");
+            std::fs::create_dir_all(&info).unwrap();
+            std::fs::write(
+                info.join("alternates"),
+                format!("{}\n", dir.join("elsewhere").display()),
+            )
+            .unwrap();
+            assert_refused(&f, &dir, "linked alternate");
+        }
+
+        let dir = victim(&f, "include");
+        config(
+            &dir,
+            &format!(
+                "[include]\n\tpath = {}/evil.cfg\n",
+                place.replace('\\', "/")
+            ),
+        );
+        assert_refused(&f, &dir, "include.path");
+
+        let dir = victim(&f, "include-if");
+        config(
+            &dir,
+            &format!("[includeIf \"gitdir:/\"]\n\tpath = {place}/evil.cfg\n").replace('\\', "\\\\"),
+        );
+        assert_refused(&f, &dir, "includeIf");
+
+        // Included by a file that is itself included.
+        let dir = victim(&f, "nested");
+        std::fs::write(
+            dir.join(".git").join("one.cfg"),
+            format!("[include]\n\tpath = {}\n", place.replace('\\', "/")),
+        )
+        .unwrap();
+        config(&dir, "[include]\n\tpath = one.cfg\n");
+        assert_refused(&f, &dir, "nested include");
+
+        for key in ["attributesFile", "excludesFile", "worktree"] {
+            let dir = victim(&f, &format!("core-{key}"));
+            config(
+                &dir,
+                &format!("[core]\n\t{key} = {}\n", place.replace('\\', "/")),
+            );
+            assert_refused(&f, &dir, key);
+        }
+
+        // A `.git` file, as a linked worktree has, naming the place.
+        let dir = victim(&f, "gitdir");
+        let worktree = f.root.join("gitdir-worktree");
+        std::fs::create_dir(&worktree).unwrap();
+        std::fs::write(worktree.join("a.txt"), "x").unwrap();
+        std::fs::write(
+            worktree.join(".git"),
+            format!("gitdir: {place}/worktrees/x\n"),
+        )
+        .unwrap();
+        assert_refused(&f, &worktree, "gitdir");
+
+        // A `commondir` naming it.
+        let common = dir.join(".git").join("worktrees").join("w");
+        std::fs::create_dir_all(&common).unwrap();
+        std::fs::write(common.join("commondir"), format!("{place}\n")).unwrap();
+        std::fs::write(common.join("HEAD"), "ref: refs/heads/main\n").unwrap();
+        let linked = f.root.join("commondir-worktree");
+        std::fs::create_dir(&linked).unwrap();
+        std::fs::write(linked.join("a.txt"), "x").unwrap();
+        std::fs::write(
+            linked.join(".git"),
+            format!("gitdir: {}\n", common.display()),
+        )
+        .unwrap();
+        assert_refused(&f, &linked, "commondir");
+    }
+
+    #[test]
+    fn a_repository_with_more_filters_than_can_be_turned_off_is_refused() {
+        let f = Fixture::new();
+        let dir = victim(&f, "filters");
+        let mut text = String::new();
+        for i in 0..=git::MAX_FILTERS {
+            text.push_str(&format!("[filter \"f{i}\"]\n\tclean = cat\n"));
+        }
+        append(&dir.join(".git").join("config"), &text);
+        assert_refused(&f, &dir, "filters");
+    }
+
     #[test]
     fn the_changes_of_a_hostile_repository_are_still_shown() {
         let f = Fixture::new();
