@@ -321,3 +321,40 @@ fn a_modern_client_is_served_without_a_handshake() {
     assert_eq!(call["result"]["structuredContent"]["value"], "termx-dark");
     client.finish();
 }
+
+#[test]
+fn every_change_the_tools_make_is_asked_as_a_tool() {
+    let termx = termx();
+    let mut client = Client::start(&termx.env(), termx.home.path());
+    client.initialize();
+
+    client.call(
+        "set_config",
+        json!({ "changes": [{ "key": "font.size", "value": 16 }] }),
+    );
+    client.call(
+        "set_config",
+        json!({ "changes": [{ "key": "font.size", "value": 17 }], "dry_run": true }),
+    );
+    client.call(
+        "set_config",
+        json!({ "changes": [{ "key": "log.level", "value": "debug" }] }),
+    );
+    client.call("set_theme", json!({ "name": "termx-light" }));
+    client.call("preview_theme", json!({ "name": "solarized-light" }));
+    client.call("end_theme_preview", json!({ "keep": true }));
+    client.call(
+        "set_keybinding",
+        json!({ "action": "new_session", "key": "cmd+t" }),
+    );
+    client.finish();
+
+    let callers = termx.config.callers();
+    assert!(callers.len() >= 6, "{callers:?}");
+    assert!(
+        callers
+            .iter()
+            .all(|caller| *caller == termx_core::control::api::Caller::Tool),
+        "{callers:?}"
+    );
+}

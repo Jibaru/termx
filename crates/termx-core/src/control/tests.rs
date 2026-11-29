@@ -737,3 +737,98 @@ fn values_beyond_the_size_caps_are_invalid() {
     assert_eq!(error_kind(&long), ErrorKind::Invalid);
     assert_eq!(f.config.writes(), 0);
 }
+
+#[test]
+fn every_change_from_the_socket_is_asked_as_a_tool() {
+    use super::api::Caller;
+    let f = fixture();
+    let ops = [
+        set("font.size", json!(16)),
+        Op::ConfigSet {
+            patches: vec![ConfigPatch {
+                key: "font.size".to_owned(),
+                value: Some(json!(18)),
+            }],
+            dry_run: true,
+        },
+        Op::ConfigSet {
+            patches: vec![ConfigPatch {
+                key: "font.size".to_owned(),
+                value: None,
+            }],
+            dry_run: false,
+        },
+        set("font.size", json!(1000)),
+        set("shell.program", json!("/bin/zsh")),
+        Op::ThemeSet {
+            name: "termx-light".to_owned(),
+        },
+        Op::ThemePreview {
+            name: "solarized-light".to_owned(),
+            seconds: Some(60),
+        },
+        Op::ThemePreviewEnd { keep: true },
+        Op::ThemePreview {
+            name: "termx-dark".to_owned(),
+            seconds: Some(60),
+        },
+        Op::ThemePreviewEnd { keep: false },
+        Op::KeybindingSet {
+            action: "new_session".to_owned(),
+            key: Some("cmd+t".to_owned()),
+        },
+        Op::KeybindingSet {
+            action: "new_session".to_owned(),
+            key: None,
+        },
+    ];
+    let count = ops.len();
+
+    for op in ops {
+        let _ = f.controller.answer(op, None);
+    }
+
+    let callers = f.config.callers();
+    // Every operation but the one the adapter refuses itself (shell.program)
+    // and the end without keeping reached the configuration.
+    assert!(callers.len() >= count - 2, "{callers:?}");
+    assert!(
+        callers.iter().all(|caller| *caller == Caller::Tool),
+        "{callers:?}"
+    );
+}
+
+#[test]
+fn nothing_outside_the_stand_in_asks_as_the_user_or_writes_the_file() {
+    // The sources of every path that changes the configuration: the
+    // controller, the adapter, the command line and its MCP server.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = [
+        root.join("src/control.rs"),
+        root.join("src/control/adapter.rs"),
+        root.join("src/control/api.rs"),
+        root.join("../termx-cli/src/commands.rs"),
+        root.join("../termx-cli/src/mcp.rs"),
+        root.join("../termx-cli/src/connect.rs"),
+        root.join("../termx-cli/src/main.rs"),
+    ];
+    for source in sources {
+        let text = std::fs::read_to_string(&source).unwrap();
+        // Only in the documentation of the type itself.
+        let code: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!code.contains("Caller::User"), "{}", source.display());
+        for raw in [
+            "apply_to_text",
+            "apply_patch",
+            "write_atomic",
+            "fs::write",
+            "File::create",
+        ] {
+            assert!(!code.contains(raw), "{} uses {raw}", source.display());
+        }
+    }
+}
