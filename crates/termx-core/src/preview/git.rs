@@ -88,6 +88,10 @@ pub enum Unavailable {
     /// `git` failed: the repository is not the user's (`safe.directory`),
     /// or is broken.
     Failed,
+    /// The repository names a place on another machine (its alternates,
+    /// an included configuration file, its Git directory...), or more
+    /// filters than termx can turn off: termx does not run `git` there.
+    UnsafeRepository,
 }
 
 impl Unavailable {
@@ -100,6 +104,9 @@ impl Unavailable {
             Self::Directory => "A folder has no diff of its own.",
             Self::TimedOut => "Git did not answer in time.",
             Self::Failed => "Git could not read this repository.",
+            Self::UnsafeRepository => {
+                "termx won't run git in this repository because it points outside to a network location."
+            }
         }
     }
 }
@@ -287,6 +294,7 @@ impl Git {
     /// When the configuration cannot be read, or names a filter that
     /// cannot be turned off from the command line.
     pub fn in_repository(&self, root: &Path) -> Result<Self, Unavailable> {
+        self.check_repository(root)?;
         let output = self.run(
             root,
             &[
@@ -301,8 +309,14 @@ impl Git {
         if output.truncated {
             return Err(Unavailable::Failed);
         }
+        let names = filter_names(&output.stdout)?;
+        if names.len() > MAX_FILTERS {
+            // Each takes four options: past this, the command line of
+            // Windows (32 KiB) could not hold them.
+            return Err(Unavailable::UnsafeRepository);
+        }
         let mut overrides = Vec::new();
-        for name in filter_names(&output.stdout)? {
+        for name in names {
             for setting in ["clean=", "smudge=", "process=", "required=false"] {
                 overrides.push(OsString::from("-c"));
                 overrides.push(OsString::from(format!("filter.{name}.{setting}")));
@@ -349,8 +363,129 @@ impl Git {
         match program::run(command, GIT_TIMEOUT, limit) {
             Ok(output) => Ok(output),
             Err(RunError::TimedOut) => Err(Unavailable::TimedOut),
-            Err(RunError::Spawn(_)) => Err(Unavailable::GitMissing),
+            Err(RunError::Spawn(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                Err(Unavailable::GitMissing)
+            }
+            // The command line too long (thousands of filters), no memory...
+            Err(RunError::Spawn(_)) => Err(Unavailable::Failed),
         }
+    }
+
+    /// Refuses the repository `dir` is in when it names a place on another
+    /// machine, before `git` is run there: `git` would open it to read it.
+    /// What is checked, without `git` and then with `git config
+    /// --no-includes` (which reads no included file):
+    ///
+    /// - the `.git` of the working tree, and the `gitdir:` of a `.git`
+    ///   file (a linked worktree, a submodule);
+    /// - `commondir`, and `objects/info/alternates`, alternates of the
+    ///   alternates included;
+    /// - `include.path` and `includeIf.*.path`, in every configuration
+    ///   file and in every file they include, and `core.attributesFile`,
+    ///   `core.excludesFile`, `core.worktree` and `core.hooksPath`.
+    ///
+    /// # Errors
+    ///
+    /// [`Unavailable::UnsafeRepository`] when one of them is refused by
+    /// [`is_refused_path`](super::guard::is_refused_path), or leads to a
+    /// refused place through a link.
+    pub fn check_repository(&self, dir: &Path) -> Result<(), Unavailable> {
+        let Some(git_dir) = find_git_dir(dir)? else {
+            return Ok(());
+        };
+        let common = match read_small(&git_dir.join("commondir"))? {
+            Some(text) => checked(&join_text(&git_dir, text.trim()))?.unwrap_or(git_dir.clone()),
+            None => git_dir.clone(),
+        };
+        check_alternates(&common.join("objects"), 0)?;
+        if common != git_dir {
+            check_alternates(&git_dir.join("objects"), 0)?;
+        }
+        // Each file on its own (`--file`), so that `git` sets up no
+        // repository (which would follow `core.worktree`) to read them;
+        // the user's own files from outside any repository.
+        let mut seen = 0;
+        let outside = std::env::temp_dir();
+        let mut files = vec![common.join("config"), common.join("config.worktree")];
+        if common != git_dir {
+            files.push(git_dir.join("config"));
+            files.push(git_dir.join("config.worktree"));
+        }
+        for file in files {
+            if let Some(file) = checked(&file)? {
+                let output = self.run(
+                    &outside,
+                    &config_query(ConfigSource::File(&file)),
+                    1024 * 1024,
+                )?;
+                self.check_config_paths(dir, &output.stdout, &mut seen)?;
+            }
+        }
+        for scope in ["--global", "--system"] {
+            let output = self.run(
+                &outside,
+                &config_query(ConfigSource::Scope(scope)),
+                1024 * 1024,
+            )?;
+            self.check_config_paths(&outside, &output.stdout, &mut seen)?;
+        }
+        Ok(())
+    }
+
+    fn check_config_paths(
+        &self,
+        dir: &Path,
+        output: &[u8],
+        seen: &mut usize,
+    ) -> Result<(), Unavailable> {
+        let fields: Vec<&[u8]> = output.split(|&b| b == 0).collect();
+        for pair in fields.chunks(2) {
+            let [origin, entry] = pair else { continue };
+            let origin = String::from_utf8_lossy(origin);
+            let entry = String::from_utf8_lossy(entry);
+            let Some((key, value)) = entry.split_once('\n') else {
+                continue;
+            };
+            let value = value.trim();
+            if value.is_empty() || value.starts_with("%(prefix)/") {
+                continue;
+            }
+            // Only what files say: the command line is termx's own.
+            let Some(file) = origin
+                .strip_prefix("file:")
+                .map(|file| join_text(dir, file))
+            else {
+                continue;
+            };
+            let file = Some(file);
+            let base = match (&file, key.starts_with("include")) {
+                (Some(file), true) => file.parent().map_or_else(|| dir.to_owned(), Path::to_owned),
+                _ => dir.to_owned(),
+            };
+            let path = match value.strip_prefix("~/") {
+                Some(rest) => match std::env::home_dir() {
+                    Some(home) => home.join(rest),
+                    None => continue,
+                },
+                None => join_text(&base, value),
+            };
+            let Some(path) = checked(&path)? else {
+                continue;
+            };
+            if key.starts_with("include") && path.is_file() {
+                *seen += 1;
+                if *seen > MAX_INCLUDES {
+                    return Err(Unavailable::UnsafeRepository);
+                }
+                let included = self.run(
+                    &std::env::temp_dir(),
+                    &config_query(ConfigSource::File(&path)),
+                    1024 * 1024,
+                )?;
+                self.check_config_paths(dir, &included.stdout, seen)?;
+            }
+        }
+        Ok(())
     }
 
     /// The root of the working tree `dir` is in: the repository, linked
@@ -360,6 +495,7 @@ impl Git {
     ///
     /// [`Unavailable::NotARepository`] outside one.
     pub fn work_tree(&self, dir: &Path) -> Result<PathBuf, Unavailable> {
+        self.check_repository(dir)?;
         let output = self.run(
             dir,
             &[OsStr::new("rev-parse"), OsStr::new("--show-toplevel")],
@@ -526,6 +662,144 @@ impl Git {
         diff.status = Some(status);
         Ok(diff)
     }
+}
+
+/// Most filters turned off; a repository with more is refused.
+pub const MAX_FILTERS: usize = 200;
+
+/// Most configuration files included, all of them together, that are
+/// checked; a repository with more is refused.
+const MAX_INCLUDES: usize = 64;
+
+/// Where [`config_query`] reads.
+enum ConfigSource<'a> {
+    /// One file.
+    File(&'a Path),
+    /// `--global` or `--system`.
+    Scope(&'static str),
+}
+
+/// The configuration that names files: what `git config --no-includes
+/// --show-origin -z --get-regexp` is asked, of one file or one scope.
+fn config_query<'a>(source: ConfigSource<'a>) -> Vec<&'a OsStr> {
+    let mut args = vec![OsStr::new("config"), OsStr::new("--no-includes")];
+    match source {
+        ConfigSource::File(file) => {
+            args.push(OsStr::new("--file"));
+            args.push(file.as_os_str());
+        }
+        ConfigSource::Scope(scope) => args.push(OsStr::new(scope)),
+    }
+    args.extend(
+        [
+            "--show-origin",
+            "-z",
+            "--get-regexp",
+            r"^(include\.path|includeif\..*\.path|core\.(attributesfile|excludesfile|worktree|hookspath))$",
+        ]
+        .map(OsStr::new),
+    );
+    args
+}
+
+/// `text`, a path as Git stores it, relative to `base` unless absolute.
+fn join_text(base: &Path, text: &str) -> PathBuf {
+    let text = text.trim().trim_matches('"');
+    let path = Path::new(text);
+    if path.is_absolute() || path.has_root() {
+        path.to_owned()
+    } else {
+        base.join(path)
+    }
+}
+
+/// `path`, resolved, when it exists; `None` when it does not.
+///
+/// # Errors
+///
+/// [`Unavailable::UnsafeRepository`] when it is, or leads to, a refused
+/// place.
+fn checked(path: &Path) -> Result<Option<PathBuf>, Unavailable> {
+    use super::guard::{Walked, resolve};
+    if super::guard::is_refused_path(path) {
+        return Err(Unavailable::UnsafeRepository);
+    }
+    match resolve(path) {
+        Walked::Found(path) => Ok(Some(path)),
+        Walked::Missing => Ok(None),
+        Walked::Refused => Err(Unavailable::UnsafeRepository),
+    }
+}
+
+/// Most of a small file of Git (`.git`, `commondir`, `alternates`) that
+/// is read. A larger one is refused: what it names past that would not be
+/// checked.
+const MAX_SMALL_FILE: u64 = 64 * 1024;
+
+/// The regular file `path`, if it is one.
+///
+/// # Errors
+///
+/// [`Unavailable::UnsafeRepository`] when it leads to a refused place or
+/// is larger than [`MAX_SMALL_FILE`].
+fn read_small(path: &Path) -> Result<Option<String>, Unavailable> {
+    let Some(path) = checked(path)? else {
+        return Ok(None);
+    };
+    let Ok(metadata) = std::fs::symlink_metadata(&path) else {
+        return Ok(None);
+    };
+    if !metadata.is_file() {
+        return Ok(None);
+    }
+    if metadata.len() > MAX_SMALL_FILE {
+        return Err(Unavailable::UnsafeRepository);
+    }
+    let bytes = std::fs::read(&path).map_err(|_| Unavailable::Failed)?;
+    Ok(Some(String::from_utf8_lossy(&bytes).into_owned()))
+}
+
+/// The Git directory of the working tree `dir` is in, as `git` would find
+/// it: the first `.git` above it, a folder or a file naming one.
+fn find_git_dir(dir: &Path) -> Result<Option<PathBuf>, Unavailable> {
+    for folder in dir.ancestors() {
+        let dot_git = folder.join(".git");
+        let Some(found) = checked(&dot_git)? else {
+            continue;
+        };
+        if found.is_dir() {
+            return Ok(Some(found));
+        }
+        let Some(text) = read_small(&found)? else {
+            continue;
+        };
+        let Some(target) = text.trim().strip_prefix("gitdir:") else {
+            continue;
+        };
+        return checked(&join_text(folder, target.trim()));
+    }
+    Ok(None)
+}
+
+/// Checks the alternates of the object store `objects`, and theirs, to the
+/// depth `git` follows them.
+fn check_alternates(objects: &Path, depth: usize) -> Result<(), Unavailable> {
+    if depth > 5 {
+        return Ok(());
+    }
+    let Some(text) = read_small(&objects.join("info").join("alternates"))? else {
+        return Ok(());
+    };
+    for line in text.lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        if let Some(alternate) = checked(&join_text(objects, line))? {
+            check_alternates(&alternate, depth + 1)?;
+        }
+    }
+    Ok(())
 }
 
 /// The names of the filters in the output of
