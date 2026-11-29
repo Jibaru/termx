@@ -665,6 +665,109 @@ fn shutting_down_kills_processes_that_ignore_the_hang_up_together() {
     });
 }
 
+/// How long the application gives itself to quit (`QUIT_DEADLINE` in
+/// `apps/desktop/src-tauri/src/shutdown.rs`), and the grace period it
+/// gives the processes of the terminals within it.
+#[cfg(unix)]
+const QUIT_DEADLINE: Duration = Duration::from_secs(5);
+#[cfg(unix)]
+const QUIT_KILL_GRACE: Duration = termx_core::pty::DEFAULT_KILL_GRACE;
+
+/// Starts `count` sessions whose shell ignores the hang-up signal and has
+/// a job in the background that ignores it too, with a grace period far
+/// longer than quitting may take. Returns every process identifier.
+#[cfg(unix)]
+fn stubborn_with_children(manager: &SessionManager, count: usize) -> Vec<u32> {
+    let command = PtyCommand::new("/bin/sh")
+        .args([
+            "-c",
+            "trap '' HUP; (trap '' HUP; while :; do sleep 1; done) & echo \"child=$!.\"; \
+             while :; do sleep 1; done",
+        ])
+        .kill_grace(Duration::from_secs(60));
+    let mut sessions = Vec::new();
+    for _ in 0..count {
+        sessions.push(start_command(manager, command.clone(), PtySize::default()));
+    }
+    let mut process_ids = Vec::new();
+    for (id, frontend) in &sessions {
+        let child = frontend.wait("the process id of the job", |received| {
+            let text = visible_text(&received.raw);
+            let rest = text.split("child=").nth(1)?;
+            rest.split('.').next()?.trim().parse::<u32>().ok()
+        });
+        process_ids.push(manager.process_id(*id).expect("no process id"));
+        process_ids.push(child);
+    }
+    process_ids
+}
+
+/// What quitting the application asks of the sessions: they are all gone,
+/// jobs that ignore the hang-up included, within the deadline of quitting,
+/// even with a grace period of a minute. Also prints how long it took, for
+/// 2, 20 and 50 sessions.
+#[cfg(unix)]
+#[test]
+fn shutting_down_to_quit_ends_stubborn_sessions_and_their_jobs_within_the_deadline() {
+    guarded(|| {
+        termx_core::pty::raise_open_file_limit().expect("cannot raise the open file limit");
+        for count in [2, 20, 50] {
+            let manager = SessionManager::new().unwrap();
+            let process_ids = stubborn_with_children(&manager, count);
+            assert_eq!(survivors(&process_ids).len(), count * 2);
+
+            let started = Instant::now();
+            manager.shutdown_within(QUIT_KILL_GRACE);
+            let ended = termx_core::pty::end_leftover_processes(QUIT_DEADLINE);
+            let elapsed = started.elapsed();
+            println!("quit-shutdown of {count} stubborn sessions with jobs: {elapsed:?}");
+
+            assert!(ended, "the sweeper still had processes to end");
+            assert_eq!(
+                survivors(&process_ids),
+                Vec::<u32>::new(),
+                "processes survived ({count} sessions)"
+            );
+            // They resist for the whole grace period of quitting, not the
+            // minute of their command.
+            assert!(elapsed >= QUIT_KILL_GRACE, "killed early: {elapsed:?}");
+            assert!(
+                elapsed < QUIT_DEADLINE,
+                "{count} sessions took {elapsed:?} to shut down"
+            );
+        }
+    });
+}
+
+#[cfg(unix)]
+#[test]
+fn a_shorter_limit_brings_the_forced_kill_of_a_close_in_progress_forward() {
+    guarded(|| {
+        let manager = Arc::new(SessionManager::new().unwrap());
+        let command = PtyCommand::new("/bin/sh")
+            .args(["-c", "trap '' HUP; echo ready; while :; do sleep 1; done"])
+            .kill_grace(Duration::from_secs(60));
+        let (id, frontend) = start_command(&manager, command, PtySize::default());
+        frontend.wait_for("ready");
+        let process_id = manager.process_id(id).unwrap();
+
+        // A close with the grace period of a minute, as closing the window
+        // starts one on another thread.
+        let closer = {
+            let manager = Arc::clone(&manager);
+            thread::spawn(move || manager.close_all(&[id]))
+        };
+        thread::sleep(Duration::from_millis(200));
+        let started = Instant::now();
+        manager.shutdown_within(Duration::from_millis(500));
+        let elapsed = started.elapsed();
+
+        assert_eq!(closer.join().unwrap(), 1);
+        assert_eq!(survivors(&[process_id]), Vec::<u32>::new());
+        assert!(elapsed < Duration::from_secs(3), "took {elapsed:?}");
+    });
+}
+
 #[cfg(unix)]
 #[test]
 fn closing_several_sessions_takes_one_grace_period_in_total() {

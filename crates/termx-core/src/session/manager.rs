@@ -354,21 +354,59 @@ impl SessionManager {
     /// before the application exits: no process started here outlives it.
     /// Called automatically when the manager is dropped.
     pub fn shutdown(&self) {
+        self.shutdown_inner(None);
+    }
+
+    /// [`shutdown`](Self::shutdown), with a grace period of at most `limit`
+    /// for every process, whatever the grace period of its command: what is
+    /// still alive `limit` from now is killed by force (see
+    /// [`PtyManager::shutdown_within`]). Closes in progress on other
+    /// threads are brought forward the same way, and waited for no longer
+    /// than twice `limit`. Used when the application quits, which must not
+    /// wait for a grace period the user made long.
+    pub fn shutdown_within(&self, limit: Duration) {
+        self.shutdown_inner(Some(limit));
+    }
+
+    fn shutdown_inner(&self, limit: Option<Duration>) {
+        let started = Instant::now();
         let _ = self.events.send(Event::Shutdown);
         let driver = lock(&self.driver).take();
+        // Shut down already (dropped after `shutdown`) when there is none.
+        let first = driver.is_some();
         if let Some(driver) = driver {
             // The thread only panics if a sink does; there is nothing to do
             // about it here, and the sessions are killed below either way.
             let _ = driver.join();
-            info!(sessions = self.ptys.len(), "session manager shut down");
         }
-        self.ptys.shutdown();
+        let sessions = self.ptys.len();
+        match limit {
+            Some(limit) => self.ptys.shutdown_within(limit),
+            None => self.ptys.shutdown(),
+        }
+        self.wait_for_closes(limit);
+        if first {
+            // Logged once the processes are gone, not when they are asked
+            // to go.
+            info!(
+                sessions,
+                elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                "session manager shut down"
+            );
+        }
+    }
 
+    /// Waits for the closes in progress on other threads (see
+    /// [`shutdown`](Self::shutdown)).
+    fn wait_for_closes(&self, limit: Option<Duration>) {
         // A session being closed on another thread was signalled, but its
         // process may still be within its grace period, and it is that
         // thread which holds it now. Returning before it is done would let
         // the application exit with the process alive.
-        let unfinished = self.closes.wait(SHUTDOWN_CLOSE_WAIT);
+        let wait = limit.map_or(SHUTDOWN_CLOSE_WAIT, |limit| {
+            SHUTDOWN_CLOSE_WAIT.min(limit.saturating_mul(2))
+        });
+        let unfinished = self.closes.wait(wait);
         if unfinished > 0 {
             warn!(
                 unfinished,
