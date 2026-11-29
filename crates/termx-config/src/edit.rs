@@ -514,4 +514,4 @@ impl std::fmt::Display for PatchError {
 
 impl std::error::Error for PatchError {}
 
-pub use super::files::write_atomic;
+pub(crate) use super::files::write_atomic;

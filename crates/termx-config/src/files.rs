@@ -103,10 +103,18 @@ fn resolve_links(path: &Path) -> io::Result<PathBuf> {
 
 /// Writes `text` to `path` atomically. See the [module documentation](self).
 ///
+/// Private to the crate on purpose: it writes any text, so outside the
+/// crate the file is only written through [`crate::apply_patch`] and
+/// [`crate::ConfigService::apply`], which check who asks (`Caller`) and
+/// refuse the keys a tool may not change, and
+/// [`crate::ConfigService::ensure_file`], which only writes the commented
+/// default when there is no file. The doc tests of the crate root check
+/// that it cannot be reached.
+///
 /// # Errors
 ///
 /// When the folder cannot be created or the file written.
-pub fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
+pub(crate) fn write_atomic(path: &Path, text: &str) -> io::Result<()> {
     let target = resolve_links(path)?;
     let dir = target
         .parent()
