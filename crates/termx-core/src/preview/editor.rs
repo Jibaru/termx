@@ -115,6 +115,61 @@ pub fn opening(
     }
 }
 
+/// The program and the arguments of the editor of `editor.command` for
+/// `path`, at `line` and `column`: `{file}`, `{line}` and `{column}` in an
+/// argument are replaced (line and column 1 when unknown); without
+/// `{file}` anywhere, the path is the last argument. The program is an
+/// absolute path, or a name looked for on `search_path`.
+///
+/// `None` when no command is set, or its program cannot be found: VS Code
+/// or the application of the system then. The arguments are given to the
+/// program as they are, never to a shell.
+#[must_use]
+pub fn configured(
+    command: &[String],
+    path: &Path,
+    line: Option<u32>,
+    column: Option<u32>,
+    search_path: Option<&OsStr>,
+) -> Option<(PathBuf, Vec<OsString>)> {
+    let (name, rest) = command.split_first()?;
+    let name = name.trim();
+    if name.is_empty() {
+        return None;
+    }
+    let candidate = Path::new(name);
+    let program = if candidate.is_absolute() {
+        program::is_runnable(candidate).then(|| candidate.to_owned())?
+    } else {
+        program::find_program(name, search_path)?
+    };
+    let file = path.to_string_lossy();
+    let line = line.unwrap_or(1).max(1).to_string();
+    let column = column.unwrap_or(1).max(1).to_string();
+    let mut has_file = false;
+    let mut args: Vec<OsString> = rest
+        .iter()
+        .map(|arg| {
+            if arg.contains("{file}") {
+                has_file = true;
+                if arg == "{file}" {
+                    // As it is: a path that is not valid UTF-8 stays right.
+                    return path.as_os_str().to_owned();
+                }
+            }
+            OsString::from(
+                arg.replace("{file}", &file)
+                    .replace("{line}", &line)
+                    .replace("{column}", &column),
+            )
+        })
+        .collect();
+    if !has_file {
+        args.push(path.as_os_str().to_owned());
+    }
+    Some((program, args))
+}
+
 /// The arguments of VS Code for `path`: `--goto <path>:<line>:<column>`
 /// for a file, which opens it at the line in the window of its folder if
 /// there is one, and the folder itself for a folder. The path is absolute,
@@ -139,7 +194,8 @@ pub fn vscode_args(
     vec![OsString::from("--goto"), target]
 }
 
-/// Starts VS Code, detached from termx, and does not wait for it.
+/// Starts VS Code (or the editor of `editor.command`), detached from
+/// termx, and does not wait for it.
 ///
 /// # Errors
 ///
@@ -256,6 +312,47 @@ mod tests {
         args.iter()
             .map(|a| a.to_string_lossy().into_owned())
             .collect()
+    }
+
+    #[test]
+    fn the_configured_editor_gets_its_placeholders_or_the_path_last() {
+        let program = std::env::current_exe().unwrap();
+        let name = program.display().to_string();
+        let file = std::env::temp_dir().join("a b.rs");
+        let (found, args) = configured(
+            &[name.clone(), "+{line}".to_owned(), "{file}".to_owned()],
+            &file,
+            Some(12),
+            Some(3),
+            None,
+        )
+        .unwrap();
+        assert_eq!(found, program);
+        assert_eq!(texts(&args), ["+12".to_owned(), file.display().to_string()]);
+        let (_, args) =
+            configured(&[name.clone(), "-n".to_owned()], &file, None, None, None).unwrap();
+        assert_eq!(texts(&args), ["-n".to_owned(), file.display().to_string()]);
+        let (_, args) = configured(
+            &[name, "{file}:{line}:{column}".to_owned()],
+            &file,
+            None,
+            None,
+            None,
+        )
+        .unwrap();
+        assert_eq!(texts(&args), [format!("{}:1:1", file.display())]);
+        assert!(configured(&[], &file, None, None, None).is_none());
+        assert!(configured(&[" ".to_owned()], &file, None, None, None).is_none());
+        assert!(
+            configured(
+                &["termx-no-such-editor".to_owned()],
+                &file,
+                None,
+                None,
+                None
+            )
+            .is_none()
+        );
     }
 
     #[test]

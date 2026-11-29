@@ -1544,9 +1544,11 @@ export interface GitRepoChanges {
  * application of the system, or shown in the file manager because opening
  * it would have run it (a program, a script, an installer).
  */
-export type ExternalOpener = "vscode" | "default" | "revealed";
+/** `editor`: the editor of `editor.command` in the configuration. */
+export type ExternalOpener = "editor" | "vscode" | "default" | "revealed";
 
 export const EXTERNAL_OPENERS = [
+  "editor",
   "vscode",
   "default",
   "revealed",

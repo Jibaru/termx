@@ -6,8 +6,12 @@ When a program in a session prints the path of a file (`src/main.rs:42:7`,
 rendered, source code highlighted at the line, images, a folder's entries, and
 what changed in it since the last commit. termx is not an editor: the preview
 never writes anything. Cmd+Shift+click (Ctrl+Shift+click on Windows and
-Linux) opens the file in Visual Studio Code at the line, or with the
-application of your system when VS Code is not installed.
+Linux) opens the file in the editor of `editor.command` in
+[the configuration](configuration.md) when you set one (for example
+`["zed", "{file}:{line}:{column}"]`), else in Visual Studio Code at the line,
+or with the application of your system when VS Code is not installed. The
+editor is started as a program with its arguments, never through a shell, and
+only you can set it: tools acting for you cannot.
 
 **Everything happens on your machine.** Nothing is uploaded, and no network
 is used.

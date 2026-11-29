@@ -280,6 +280,8 @@ impl RepoChanges {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Opened {
+    /// In the editor of `editor.command` in the configuration.
+    Editor,
     /// In Visual Studio Code, at the line.
     Vscode,
     /// With the application of the system.
@@ -343,6 +345,9 @@ pub struct Previews {
     search_path: Mutex<Option<OsString>>,
     /// Which VS Code to use instead of looking for one, in tests.
     editor: Mutex<Option<Option<PathBuf>>>,
+    /// The editor of `editor.command` in the configuration: the program,
+    /// then its arguments. Empty: VS Code, then the system.
+    editor_command: Mutex<Vec<String>>,
     last_sweep: Mutex<Instant>,
 }
 
@@ -372,6 +377,7 @@ impl Previews {
             on_unwatched: config.on_unwatched,
             search_path: Mutex::new(std::env::var_os("PATH")),
             editor: Mutex::new(None),
+            editor_command: Mutex::new(Vec::new()),
             last_sweep: Mutex::new(Instant::now()),
         }
     }
@@ -390,6 +396,13 @@ impl Previews {
     #[doc(hidden)]
     pub fn set_editor(&self, vscode: Option<PathBuf>) {
         *lock(&self.editor) = Some(vscode);
+    }
+
+    /// Opens files with `command` (`editor.command` of the configuration:
+    /// a program and its arguments, with `{file}`, `{line}` and
+    /// `{column}`). Empty: VS Code when it is installed, else the system.
+    pub fn set_editor_command(&self, command: Vec<String>) {
+        *lock(&self.editor_command) = command;
     }
 
     fn search_path(&self) -> Option<OsString> {
@@ -687,7 +700,9 @@ impl Previews {
         }
     }
 
-    /// Opens the path behind `token` in VS Code at `line` and `column`, or
+    /// Opens the path behind `token` in the editor of the configuration
+    /// ([`set_editor_command`](Self::set_editor_command)) when one is set
+    /// and can be started, else in VS Code at `line` and `column`, or
     /// with `system` when VS Code is not installed: with its application
     /// ([`SystemOpen::Open`]), or selected in the file manager when opening
     /// it would run it ([`SystemOpen::Reveal`]).
@@ -717,6 +732,23 @@ impl Previews {
             ));
         }
         let search_path = self.search_path();
+        let command = lock(&self.editor_command).clone();
+        if !command.is_empty() {
+            match editor::configured(&command, &grant.path, line, column, search_path.as_deref()) {
+                Some((program, args)) => {
+                    match editor::start(&program, &args, search_path.as_deref()) {
+                        Ok(()) => return Ok(Opened::Editor),
+                        Err(error) => crate::diagnostics::tracing::warn!(
+                            error = %error,
+                            "the editor of the configuration could not be started; opening another way"
+                        ),
+                    }
+                }
+                None => crate::diagnostics::tracing::warn!(
+                    "the editor of the configuration was not found; opening another way"
+                ),
+            }
+        }
         let chosen = lock(&self.editor).clone();
         let vscode = chosen.unwrap_or_else(|| {
             editor::find_vscode(search_path.as_deref(), std::env::home_dir().as_deref())

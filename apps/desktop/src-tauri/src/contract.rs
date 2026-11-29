@@ -753,6 +753,7 @@ fn preview_examples() -> Value {
         "fileDiffs": file_diffs(),
         "repoChanges": repo_changes(),
         "openedExternal": [
+            OpenedExternal { opened: Opened::Editor },
             OpenedExternal { opened: Opened::Vscode },
             OpenedExternal { opened: Opened::Default },
             OpenedExternal { opened: Opened::Revealed },
@@ -792,7 +793,7 @@ fn preview_enums() -> Value {
             Unavailable::Failed,
             Unavailable::UnsafeRepository,
         ],
-        "opened": [Opened::Vscode, Opened::Default, Opened::Revealed],
+        "opened": [Opened::Editor, Opened::Vscode, Opened::Default, Opened::Revealed],
     })
 }
 

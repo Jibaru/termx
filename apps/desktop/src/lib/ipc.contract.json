@@ -982,6 +982,7 @@
       "resume"
     ],
     "opened": [
+      "editor",
       "vscode",
       "default",
       "revealed"
@@ -1118,6 +1119,9 @@
     "unbundled"
   ],
   "openedExternal": [
+    {
+      "opened": "editor"
+    },
     {
       "opened": "vscode"
     },

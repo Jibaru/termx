@@ -852,6 +852,59 @@ fn vscode_is_started_with_the_line_and_no_shell() {
     assert_eq!(args, format!("--goto\n{}:7:2\n", file.display()));
 }
 
+#[cfg(unix)]
+#[test]
+fn the_editor_of_the_configuration_comes_first_with_its_placeholders() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let f = Fixture::new();
+    let file = f.write("notes.md", "x");
+    let out = f.root.join("editor-args.txt");
+    let editor = f.write(
+        "bin/my-editor",
+        format!(
+            "#!/bin/sh\nfor a in \"$@\"; do printf '%s\\n' \"$a\"; done > '{}.tmp'\nmv '{0}.tmp' '{0}'\n",
+            out.display()
+        ),
+    );
+    std::fs::set_permissions(&editor, std::fs::Permissions::from_mode(0o755)).unwrap();
+    // VS Code would be found, but the configuration wins.
+    f.previews.set_editor(Some(PathBuf::from("/nowhere/code")));
+    f.previews.set_editor_command(vec![
+        editor.display().to_string(),
+        "--line={line}".to_owned(),
+        "{file}:{line}:{column}".to_owned(),
+    ]);
+    let opened = f
+        .previews
+        .open_external(&f.token("notes.md"), None, Some(9), None, |_, _| {
+            panic!("the system must not be asked")
+        })
+        .unwrap();
+    assert_eq!(opened, Opened::Editor);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while !out.exists() {
+        assert!(Instant::now() < deadline, "the editor never ran");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let args = std::fs::read_to_string(&out).unwrap();
+    assert_eq!(args, format!("--line=9\n{}:9:1\n", file.display()));
+}
+
+#[test]
+fn an_editor_that_cannot_be_found_falls_back_to_the_system() {
+    let f = Fixture::new();
+    f.write("notes.md", "x");
+    f.previews.set_editor(None);
+    f.previews
+        .set_editor_command(vec!["termx-no-such-editor".to_owned(), "{file}".to_owned()]);
+    let opened = f
+        .previews
+        .open_external(&f.token("notes.md"), None, None, None, |_, _| Ok(()))
+        .unwrap();
+    assert_eq!(opened, Opened::Default);
+}
+
 mod git_repositories {
     use super::*;
 
