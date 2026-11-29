@@ -32,6 +32,26 @@ to the programs of its own terminals, which can already type into the
 terminal they run in; the user can do all of it in the window. Nothing
 outside termx can, and nothing is reachable over the network.
 
+### What `caller` is worth
+
+`caller` is not checked against the program that sends it: the ticket is
+the same for every terminal of a run, so a program can name another
+session. It never gives more than the ticket does:
+
+- it chooses defaults only: the folder of a new session (when none is
+  given), where `open` looks for a relative path, which session a
+  notification names and shows on a click;
+- nothing is read for it: `open` answers nothing of the file, a session
+  list is the same for every caller;
+- the limit of notifications per session sits under the limit for all
+  sessions together, so naming other sessions buys no more notifications
+  than that;
+- no operation is allowed or refused because of the caller: settings that
+  run programs and commands are refused to every program.
+
+Binding it (a ticket per session, or the session found from the process
+that connects) is possible later without changing the protocol.
+
 ## Framing
 
 One JSON object per line, `\n` after it; one response line per request, in
