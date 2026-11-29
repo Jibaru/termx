@@ -63,6 +63,8 @@
 #![warn(missing_docs)]
 
 pub mod client;
+#[cfg(feature = "config")]
+pub mod configure;
 pub mod control;
 pub mod hook;
 pub mod parent;

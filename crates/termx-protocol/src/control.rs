@@ -265,6 +265,21 @@ pub struct SessionInfo {
     pub caller: bool,
 }
 
+/// The answer to `open`: what the preview pane shows. Nothing of the file.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenedPreview {
+    /// The path as the pane shows it: relative to the project, or with `~`.
+    pub display_path: String,
+    /// The file is outside the folders of the session, its project and
+    /// home, or is a secret (`~/.ssh`...): the window asks before it shows
+    /// it.
+    pub outside: bool,
+    /// The line it is scrolled to.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
 /// The details of `requiresUser`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RequiresUserKeys {

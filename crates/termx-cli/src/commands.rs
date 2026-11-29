@@ -171,7 +171,7 @@ fn result<T: serde::de::DeserializeOwned>(response: &Response) -> Result<(T, Val
 fn direct(io: &Io<'_>) -> Result<Arc<dyn ConfigService>, Failure> {
     io.direct.clone().ok_or_else(|| {
         Failure::Unreachable(
-            "not running inside termx, and this build of termx cannot read or change its configuration file without its window yet".to_owned(),
+            "not running inside termx, and no configuration folder could be found (set TERMX_CONFIG_DIR)".to_owned(),
         )
     })
 }

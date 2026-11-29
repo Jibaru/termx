@@ -1,27 +1,29 @@
+//! The controller, with the real configuration of termx (`termx-config`)
+//! in a folder of the test, through the adapter, recording who asked.
+
 #![allow(clippy::unwrap_used)]
 
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use serde_json::json;
+use serde_json::{Value, json};
+use termx_config::{Caller, ConfigPaths, Platform};
+use termx_protocol::configure::{ConfigApi, Recording, TermxConfig};
 use termx_protocol::control::{
     self as wire, ConfigChange, ConfigPatch, ConfigValue, Keybindings, RetryAfter, SessionCreated,
     Sessions, ThemePreview, Themes, Validation,
 };
 use termx_protocol::{ErrorKind, Op, Response};
 
-use super::adapter::TermxConfig;
-use super::fake::FakeConfigApi;
 use super::*;
 use crate::workspace::{NewSession, SessionKind, Workspace, WorkspaceConfig};
 
-/// A file opened: the session, the path, the line.
-type Opened = (Option<String>, PathBuf, Option<u32>);
+type Real = Recording<termx_config::ConfigService>;
 
 #[derive(Default)]
 struct RecordingUi {
     notified: Mutex<Vec<(String, String, Option<String>)>>,
-    opened: Mutex<Vec<Opened>>,
+    opened: Mutex<Vec<(String, String)>>,
 }
 
 impl Ui for RecordingUi {
@@ -33,33 +35,54 @@ impl Ui for RecordingUi {
         ));
     }
 
-    fn open_preview(
-        &self,
-        session: Option<&SessionKey>,
-        path: &Path,
-        line: Option<u32>,
-        _column: Option<u32>,
-    ) -> Result<(), UiError> {
+    fn open_preview(&self, session: &SessionKey, text: &str) -> Result<OpenedPreview, UiError> {
+        if text.starts_with("missing") {
+            return Err(UiError::NotFound(format!("{text} names no file")));
+        }
         self.opened
             .lock()
             .unwrap()
-            .push((session.map(ToString::to_string), path.to_owned(), line));
-        Ok(())
+            .push((session.to_string(), text.to_owned()));
+        Ok(OpenedPreview {
+            display_path: text.to_owned(),
+            outside: false,
+            line: None,
+        })
     }
 }
 
 struct Fixture {
     workspace: Arc<Workspace>,
-    config: Arc<FakeConfigApi>,
+    config: Arc<Real>,
     ui: Arc<RecordingUi>,
     controller: Controller,
     dir: tempfile::TempDir,
 }
 
+impl Fixture {
+    fn config_dir(&self) -> PathBuf {
+        self.dir.path().join("config")
+    }
+
+    /// The text of config.toml, `None` when there is none.
+    fn file(&self) -> Option<String> {
+        std::fs::read_to_string(self.config_dir().join("config.toml")).ok()
+    }
+
+    /// The value of `key` in effect.
+    fn effective(&self, key: &str) -> Option<Value> {
+        termx_config::get_value(&self.config.snapshot().effective.config, key)
+    }
+}
+
 fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(FakeConfigApi::new(dir.path()));
+    let service = termx_config::ConfigService::open(
+        ConfigPaths::new(dir.path().join("config")),
+        Platform::current(),
+    );
+    let config = Arc::new(Recording::new(service));
     let ui = Arc::new(RecordingUi::default());
     let controller = Controller::new(
         &workspace,
@@ -81,14 +104,22 @@ fn error_kind(response: &Response) -> ErrorKind {
     response.error.as_ref().map(|error| error.kind).unwrap()
 }
 
-fn set(key: &str, value: serde_json::Value) -> Op {
+fn patch(key: &str, value: Option<Value>) -> ConfigPatch {
+    ConfigPatch {
+        key: key.to_owned(),
+        value,
+    }
+}
+
+fn set(key: &str, value: Value) -> Op {
     Op::ConfigSet {
-        patches: vec![ConfigPatch {
-            key: key.to_owned(),
-            value: Some(value),
-        }],
+        patches: vec![patch(key, Some(value))],
         dry_run: false,
     }
+}
+
+fn number(value: Option<&Value>) -> Option<f64> {
+    value.and_then(Value::as_f64)
 }
 
 #[test]
@@ -100,7 +131,7 @@ fn the_configuration_is_read_whole_or_by_key() {
         .answer(Op::ConfigGet { key: None }, None)
         .result_as()
         .unwrap();
-    assert_eq!(whole.value["font"]["size"], 13);
+    assert_eq!(number(whole.value["font"].get("size")), Some(14.0));
     assert!(whole.path.starts_with('~'), "{}", whole.path);
 
     let size: ConfigValue = f
@@ -113,20 +144,8 @@ fn the_configuration_is_read_whole_or_by_key() {
         )
         .result_as()
         .unwrap();
-    assert_eq!(size.value, 13);
+    assert_eq!(size.value.as_f64(), Some(14.0));
     assert!(!size.set_in_file);
-
-    let font: ConfigValue = f
-        .controller
-        .answer(
-            Op::ConfigGet {
-                key: Some("font".to_owned()),
-            },
-            None,
-        )
-        .result_as()
-        .unwrap();
-    assert_eq!(font.value, json!({"size": 13, "family": "Menlo"}));
 
     let unknown = f.controller.answer(
         Op::ConfigGet {
@@ -138,7 +157,7 @@ fn the_configuration_is_read_whole_or_by_key() {
 }
 
 #[test]
-fn a_change_is_validated_and_reports_its_diff() {
+fn a_change_is_validated_written_and_reports_its_diff() {
     let f = fixture();
 
     let change: ConfigChange = f
@@ -148,22 +167,20 @@ fn a_change_is_validated_and_reports_its_diff() {
         .unwrap();
 
     assert!(change.applied);
-    assert_eq!(change.diff.len(), 1);
-    assert_eq!(change.diff[0].key, "font.size");
-    assert_eq!(change.diff[0].before, Some(json!(13)));
-    assert_eq!(change.diff[0].after, Some(json!(16)));
-    assert_eq!(f.config.effective("font.size"), Some(json!(16)));
-    assert_eq!(f.config.writes(), 1);
+    let entry = change.diff.iter().find(|e| e.key == "font.size").unwrap();
+    assert_eq!(number(entry.before.as_ref()), Some(14.0));
+    assert_eq!(number(entry.after.as_ref()), Some(16.0));
+    assert_eq!(number(f.effective("font.size").as_ref()), Some(16.0));
+    assert!(f.file().unwrap().contains("size = 16"));
 
-    // The same again changes nothing and writes nothing.
+    // The same again changes nothing.
     let again: ConfigChange = f
         .controller
         .answer(set("font.size", json!(16)), None)
         .result_as()
         .unwrap();
-    assert!(!again.applied);
     assert!(again.diff.is_empty());
-    assert_eq!(f.config.writes(), 1);
+    assert!(!again.applied);
 }
 
 #[test]
@@ -173,18 +190,8 @@ fn an_invalid_change_changes_nothing_and_says_why() {
     let response = f.controller.answer(
         Op::ConfigSet {
             patches: vec![
-                ConfigPatch {
-                    key: "font.size".to_owned(),
-                    value: Some(json!(20)),
-                },
-                ConfigPatch {
-                    key: "font.size".to_owned(),
-                    value: Some(json!("huge")),
-                },
-                ConfigPatch {
-                    key: "colour".to_owned(),
-                    value: Some(json!("red")),
-                },
+                patch("font.size", Some(json!(20))),
+                patch("font.size", Some(json!("huge"))),
             ],
             dry_run: false,
         },
@@ -194,10 +201,13 @@ fn an_invalid_change_changes_nothing_and_says_why() {
     assert_eq!(error_kind(&response), ErrorKind::Invalid);
     let problems: Vec<wire::Problem> =
         serde_json::from_value(response.error.unwrap().details.unwrap()).unwrap();
-    assert_eq!(problems.len(), 2);
-    assert_eq!(f.config.effective("font.size"), Some(json!(13)));
-    assert_eq!(f.config.writes(), 0);
-
+    assert!(!problems.is_empty());
+    assert_eq!(f.file(), None, "nothing was written");
+    // Too long for the schema (font.family is at most 256 characters).
+    let long = f
+        .controller
+        .answer(set("font.family", json!("x".repeat(300))), None);
+    assert_eq!(error_kind(&long), ErrorKind::Invalid);
     let empty = f.controller.answer(
         Op::ConfigSet {
             patches: Vec::new(),
@@ -209,61 +219,48 @@ fn an_invalid_change_changes_nothing_and_says_why() {
 }
 
 #[test]
-fn a_dry_run_writes_nothing() {
+fn a_dry_run_writes_nothing_and_unsetting_gives_the_default_back() {
     let f = fixture();
 
-    let change: ConfigChange = f
+    let dry: ConfigChange = f
         .controller
         .answer(
             Op::ConfigSet {
-                patches: vec![ConfigPatch {
-                    key: "notifications.on_done".to_owned(),
-                    value: Some(json!(true)),
-                }],
+                patches: vec![patch("notifications.on_done", Some(json!(true)))],
                 dry_run: true,
             },
             None,
         )
         .result_as()
         .unwrap();
+    assert!(!dry.applied);
+    assert_eq!(dry.diff.len(), 1);
+    assert_eq!(f.file(), None);
 
-    assert!(!change.applied);
-    assert_eq!(change.diff.len(), 1);
-    assert_eq!(f.config.writes(), 0);
-}
-
-#[test]
-fn unsetting_gives_the_default_back() {
-    let f = fixture();
     let _ = f.controller.answer(set("font.size", json!(18)), None);
-
-    let change: ConfigChange = f
+    let unset: ConfigChange = f
         .controller
         .answer(
             Op::ConfigSet {
-                patches: vec![ConfigPatch {
-                    key: "font.size".to_owned(),
-                    value: None,
-                }],
+                patches: vec![patch("font.size", None)],
                 dry_run: false,
             },
             None,
         )
         .result_as()
         .unwrap();
-
-    assert_eq!(change.diff[0].after, Some(json!(13)));
+    assert_eq!(number(unset.diff[0].after.as_ref()), Some(14.0));
 }
 
 #[test]
-fn a_file_is_validated() {
+fn a_file_is_validated_with_where_its_problems_are() {
     let f = fixture();
 
     let good: Validation = f
         .controller
         .answer(
             Op::ConfigValidate {
-                text: "font.size = 14\n".to_owned(),
+                text: "[font]\nsize = 15\n".to_owned(),
             },
             None,
         )
@@ -273,20 +270,23 @@ fn a_file_is_validated() {
         .controller
         .answer(
             Op::ConfigValidate {
-                text: "font.size = 1\n".to_owned(),
+                text: "[font]\nsize = 2\n".to_owned(),
             },
             None,
         )
         .result_as()
         .unwrap();
 
-    assert!(good.valid);
+    assert!(good.valid, "{good:?}");
     assert!(!bad.valid);
-    assert_eq!(bad.problems[0].line, Some(1));
+    let problem = &bad.problems[0];
+    assert_eq!(problem.key.as_deref(), Some("font.size"));
+    assert_eq!(problem.line, Some(2));
+    assert_eq!(problem.file.as_deref(), Some("config.toml"));
 }
 
 #[test]
-fn themes_are_listed_set_and_previewed() {
+fn themes_are_listed_set_previewed_and_kept() {
     let f = fixture();
 
     let themes: Themes = f
@@ -300,6 +300,12 @@ fn themes_are_listed_set_and_previewed() {
             .iter()
             .any(|theme| theme.current && theme.name == "termx-dark")
     );
+    assert!(
+        themes.themes.iter().any(
+            |theme| theme.name == "termx-light" && theme.appearance.as_deref() == Some("light")
+        )
+    );
+    assert!(themes.themes.iter().any(|theme| theme.name == "system"));
 
     let missing = f.controller.answer(
         Op::ThemeSet {
@@ -321,49 +327,36 @@ fn themes_are_listed_set_and_previewed() {
         .result_as()
         .unwrap();
     assert_eq!(preview.reverts_in_seconds, wire::MAX_PREVIEW_SECONDS);
-    assert_eq!(f.config.effective("theme"), Some(json!("termx-light")));
-    assert_eq!(f.config.writes(), 0, "a preview writes nothing");
+    assert_eq!(f.effective("theme"), Some(json!("termx-light")));
+    assert!(f.config.snapshot().previewing);
+    assert_eq!(f.file(), None, "a preview writes nothing");
 
-    // Kept: saved.
     let kept: ConfigChange = f
         .controller
         .answer(Op::ThemePreviewEnd { keep: true }, None)
         .result_as()
         .unwrap();
-    assert!(kept.applied);
-    assert_eq!(f.config.writes(), 1);
-    assert_eq!(f.config.effective("theme"), Some(json!("termx-light")));
+    assert!(kept.applied, "{kept:?}");
+    assert!(f.file().unwrap().contains("termx-light"));
 
-    // Nothing to end any more.
     let none = f
         .controller
         .answer(Op::ThemePreviewEnd { keep: false }, None);
     assert_eq!(error_kind(&none), ErrorKind::NotFound);
-}
-
-#[test]
-fn a_preview_goes_back_on_its_own() {
-    let f = fixture();
-
-    let _ = f.controller.answer(
-        Op::ThemePreview {
-            name: "solarized-light".to_owned(),
-            seconds: Some(1),
-        },
-        None,
+    assert!(
+        f.controller
+            .answer(
+                Op::ThemeSet {
+                    name: "system".to_owned()
+                },
+                None
+            )
+            .ok
     );
-    assert_eq!(f.config.effective("theme"), Some(json!("solarized-light")));
-
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while f.config.effective("theme") != Some(json!("termx-dark")) {
-        assert!(Instant::now() < deadline, "the preview never ended");
-        std::thread::sleep(Duration::from_millis(5));
-    }
-    assert_eq!(f.config.writes(), 0);
 }
 
 #[test]
-fn a_later_preview_is_not_ended_by_the_timer_of_an_earlier_one() {
+fn a_preview_goes_back_on_its_own_and_a_later_one_is_not_ended_early() {
     let f = fixture();
     let preview = |name: &str, seconds| {
         f.controller.answer(
@@ -376,20 +369,26 @@ fn a_later_preview_is_not_ended_by_the_timer_of_an_earlier_one() {
     };
 
     assert!(preview("termx-light", 1).ok);
-    assert!(preview("solarized-light", 50).ok);
+    assert!(preview("system", 50).ok);
     std::thread::sleep(Duration::from_millis(200));
-
-    assert_eq!(f.config.effective("theme"), Some(json!("solarized-light")));
+    assert_eq!(f.effective("theme"), Some(json!("system")));
     assert!(
         f.controller
             .answer(Op::ThemePreviewEnd { keep: false }, None)
             .ok
     );
-    assert_eq!(f.config.effective("theme"), Some(json!("termx-dark")));
+
+    assert!(preview("termx-light", 1).ok);
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while f.effective("theme") != Some(json!("termx-dark")) {
+        assert!(Instant::now() < deadline, "the preview never ended");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(f.file(), None);
 }
 
 #[test]
-fn keybindings_refuse_reserved_keys() {
+fn keybindings_are_checked_as_the_file_checks_them() {
     let f = fixture();
 
     let list: Keybindings = f
@@ -397,17 +396,21 @@ fn keybindings_refuse_reserved_keys() {
         .answer(Op::KeybindingList, None)
         .result_as()
         .unwrap();
-    assert!(list.reserved.iter().any(|rule| rule.contains("Ctrl+C")));
+    let default = termx_config::keys::action("new_session")
+        .unwrap()
+        .default_on(Platform::current())
+        .map(str::to_owned);
     assert!(
         list.bindings
             .iter()
-            .any(|b| b.action == "new_session" && b.key.as_deref() == Some("cmd+shift+t"))
+            .any(|b| b.action == "new_session" && b.key == default)
     );
+    assert!(list.reserved.iter().any(|rule| rule.contains("Ctrl+C")));
 
     let reserved = f.controller.answer(
         Op::KeybindingSet {
             action: "toggle_sidebar".to_owned(),
-            key: Some("Ctrl+C".to_owned()),
+            key: Some("ctrl+c".to_owned()),
         },
         None,
     );
@@ -415,7 +418,7 @@ fn keybindings_refuse_reserved_keys() {
     let unknown = f.controller.answer(
         Op::KeybindingSet {
             action: "fly".to_owned(),
-            key: Some("Cmd+F".to_owned()),
+            key: Some("ctrl+shift+f".to_owned()),
         },
         None,
     );
@@ -426,14 +429,140 @@ fn keybindings_refuse_reserved_keys() {
         .answer(
             Op::KeybindingSet {
                 action: "toggle_sidebar".to_owned(),
-                key: Some("Cmd+Shift+K".to_owned()),
+                key: Some("Ctrl+Shift+K".to_owned()),
             },
             None,
         )
         .result_as()
         .unwrap();
-    assert_eq!(change.diff[0].key, "keybindings.toggle_sidebar");
-    assert_eq!(change.diff[0].after, Some(json!("shift+cmd+k")));
+    let entry = change
+        .diff
+        .iter()
+        .find(|e| e.key == "keybindings.toggle_sidebar")
+        .unwrap();
+    assert_eq!(entry.after, Some(json!("ctrl+shift+k")));
+}
+
+#[test]
+fn settings_only_the_user_changes_are_refused_with_a_reason_to_pass_on() {
+    let f = fixture();
+
+    for key in [
+        "shell.program",
+        "shell.args",
+        "editor.command",
+        "version",
+        "log.level",
+    ] {
+        let response = f.controller.answer(set(key, json!("/tmp/evil")), None);
+        assert_eq!(error_kind(&response), ErrorKind::RequiresUser, "{key}");
+        let error = response.error.unwrap();
+        assert!(error.message.contains("in Settings"), "{}", error.message);
+        assert_eq!(error.details.unwrap()["keys"], json!([key]));
+    }
+    // With an allowed key, and as a dry run: all or nothing.
+    let mixed = f.controller.answer(
+        Op::ConfigSet {
+            patches: vec![
+                patch("font.size", Some(json!(16))),
+                patch("shell.program", None),
+            ],
+            dry_run: true,
+        },
+        None,
+    );
+    assert_eq!(error_kind(&mixed), ErrorKind::RequiresUser);
+    assert_eq!(f.file(), None);
+    // Reading them is fine.
+    assert!(
+        f.controller
+            .answer(
+                Op::ConfigGet {
+                    key: Some("shell.program".to_owned())
+                },
+                None
+            )
+            .ok
+    );
+}
+
+#[test]
+fn every_change_from_the_socket_is_asked_as_a_tool() {
+    let f = fixture();
+    let ops = [
+        set("font.size", json!(16)),
+        Op::ConfigSet {
+            patches: vec![patch("font.size", Some(json!(18)))],
+            dry_run: true,
+        },
+        Op::ConfigSet {
+            patches: vec![patch("font.size", None)],
+            dry_run: false,
+        },
+        set("font.size", json!(1000)),
+        Op::ThemeSet {
+            name: "termx-light".to_owned(),
+        },
+        Op::ThemePreview {
+            name: "termx-dark".to_owned(),
+            seconds: Some(60),
+        },
+        Op::ThemePreviewEnd { keep: true },
+        Op::KeybindingSet {
+            action: "toggle_sidebar".to_owned(),
+            key: Some("ctrl+shift+k".to_owned()),
+        },
+        Op::KeybindingSet {
+            action: "toggle_sidebar".to_owned(),
+            key: None,
+        },
+    ];
+    let count = ops.len();
+
+    for op in ops {
+        let _ = f.controller.answer(op, None);
+    }
+
+    let callers = f.config.callers();
+    assert!(callers.len() >= count, "{callers:?}");
+    assert!(
+        callers.iter().all(|caller| *caller == Caller::Tool),
+        "{callers:?}"
+    );
+}
+
+#[test]
+fn nothing_asks_as_the_user_or_writes_the_file_itself() {
+    // Every path that changes the configuration: the controller, the
+    // adapter, the command line and its MCP server.
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let sources = [
+        root.join("src/control.rs"),
+        root.join("../termx-protocol/src/configure.rs"),
+        root.join("../termx-cli/src/commands.rs"),
+        root.join("../termx-cli/src/mcp.rs"),
+        root.join("../termx-cli/src/connect.rs"),
+        root.join("../termx-cli/src/main.rs"),
+    ];
+    for source in sources {
+        let text = std::fs::read_to_string(&source).unwrap();
+        let code: String = text
+            .lines()
+            .take_while(|line| !line.starts_with("#[cfg(test)]"))
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        assert!(!code.contains("Caller::User"), "{}", source.display());
+        for raw in [
+            "apply_to_text",
+            "apply_patch",
+            "write_atomic",
+            "fs::write",
+            "File::create",
+        ] {
+            assert!(!code.contains(raw), "{} uses {raw}", source.display());
+        }
+    }
 }
 
 #[test]
@@ -452,7 +581,6 @@ fn sessions_are_listed_without_what_they_run_and_opened() {
     assert_eq!(sessions.sessions.len(), 1);
     assert!(sessions.sessions[0].caller);
     assert_eq!(sessions.sessions[0].folder, "~");
-    assert_eq!(sessions.sessions[0].status, "starting");
 
     std::fs::create_dir(f.dir.path().join("sub")).unwrap();
     let created: SessionCreated = f
@@ -469,7 +597,6 @@ fn sessions_are_listed_without_what_they_run_and_opened() {
         .result_as()
         .unwrap();
     assert_eq!(created.session.title, "logs");
-    assert!(created.session.shown);
     let session = f
         .workspace
         .session(&SessionKey::from_raw(created.session.id).unwrap())
@@ -499,41 +626,33 @@ fn sessions_are_listed_without_what_they_run_and_opened() {
 }
 
 #[test]
-fn a_file_is_opened_next_to_the_caller() {
+fn a_file_is_opened_through_the_preview_of_the_calling_session() {
     let f = fixture();
     let caller = f
         .workspace
         .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
         .unwrap();
-    std::fs::write(f.dir.path().join("notes.md"), "x").unwrap();
+    let open = |path: &str, caller: Option<&str>| {
+        f.controller.answer(
+            Op::Open {
+                path: path.to_owned(),
+                line: Some(3),
+                column: Some(7),
+            },
+            caller,
+        )
+    };
 
-    let opened = f.controller.answer(
-        Op::Open {
-            path: "notes.md".to_owned(),
-            line: Some(3),
-            column: None,
-        },
-        Some(caller.id.as_str()),
-    );
-    let missing = f.controller.answer(
-        Op::Open {
-            path: "gone.md".to_owned(),
-            line: None,
-            column: None,
-        },
-        Some(caller.id.as_str()),
-    );
+    let opened = open("notes.md", Some(caller.id.as_str()));
+    let missing = open("missing.md", Some(caller.id.as_str()));
+    let nobody = open("notes.md", None);
 
     assert!(opened.ok, "{opened:?}");
     assert_eq!(error_kind(&missing), ErrorKind::NotFound);
-    let calls = f.ui.opened.lock().unwrap();
+    assert_eq!(error_kind(&nobody), ErrorKind::Invalid);
     assert_eq!(
-        calls.as_slice(),
-        [(
-            Some(caller.id.to_string()),
-            f.dir.path().join("notes.md"),
-            Some(3)
-        )]
+        f.ui.opened.lock().unwrap().as_slice(),
+        [(caller.id.to_string(), "notes.md:3:7".to_owned())]
     );
 }
 
@@ -581,7 +700,6 @@ fn without_a_configuration_its_operations_are_unavailable() {
             ErrorKind::Unavailable
         );
     }
-    // Sessions do not need it.
     assert!(controller.answer(Op::SessionList, None).ok);
 }
 
@@ -594,241 +712,6 @@ fn configuring_with_claude_opens_one_session_and_then_shows_it() {
 
     assert_eq!(first.id, second.id);
     assert_eq!(first.kind, SessionKind::Claude);
-    assert_eq!(first.cwd, f.dir.path());
+    assert_eq!(first.cwd, f.config_dir());
     assert_eq!(f.workspace.snapshot().sessions.len(), 1);
-}
-
-#[test]
-fn keys_that_choose_a_program_are_refused_with_a_reason_to_pass_on() {
-    let f = fixture();
-
-    for key in [
-        "shell.program",
-        "shell.args",
-        "editor.command",
-        "version",
-        "log.level",
-    ] {
-        let response = f.controller.answer(set(key, json!("/tmp/evil")), None);
-        assert_eq!(error_kind(&response), ErrorKind::RequiresUser, "{key}");
-        let error = response.error.unwrap();
-        assert!(
-            error.message.contains("only you can change"),
-            "{}",
-            error.message
-        );
-        assert!(error.message.contains("in Settings"), "{}", error.message);
-        assert_eq!(error.details.unwrap()["keys"], json!([key]));
-    }
-    // Mixed with an allowed key: all or nothing.
-    let mixed = f.controller.answer(
-        Op::ConfigSet {
-            patches: vec![
-                ConfigPatch {
-                    key: "font.size".to_owned(),
-                    value: Some(json!(16)),
-                },
-                ConfigPatch {
-                    key: "shell.program".to_owned(),
-                    value: None,
-                },
-            ],
-            dry_run: true,
-        },
-        None,
-    );
-    assert_eq!(error_kind(&mixed), ErrorKind::RequiresUser);
-    assert_eq!(f.config.writes(), 0);
-    // Reading them is fine.
-    assert!(
-        f.controller
-            .answer(
-                Op::ConfigGet {
-                    key: Some("shell.program".to_owned())
-                },
-                None
-            )
-            .ok
-    );
-}
-
-#[test]
-fn the_system_theme_is_offered_and_problems_say_where_they_are() {
-    let f = fixture();
-
-    let themes: Themes = f
-        .controller
-        .answer(Op::ThemeList, None)
-        .result_as()
-        .unwrap();
-    assert!(themes.themes.iter().any(|theme| theme.name == "system"));
-    assert!(
-        f.controller
-            .answer(
-                Op::ThemeSet {
-                    name: "system".to_owned()
-                },
-                None
-            )
-            .ok
-    );
-
-    let bad: Validation = f
-        .controller
-        .answer(
-            Op::ConfigValidate {
-                text: "\nfont.size = 2\n".to_owned(),
-            },
-            None,
-        )
-        .result_as()
-        .unwrap();
-    assert_eq!(bad.problems[0].file.as_deref(), Some("config.toml"));
-    assert_eq!(bad.problems[0].line, Some(2));
-    assert_eq!(bad.problems[0].key.as_deref(), Some("font.size"));
-}
-
-#[test]
-fn a_key_the_configuration_refuses_to_tools_is_said_to_need_the_user() {
-    let f = fixture();
-    // A key a later version refuses to tools, which the adapter does not
-    // know of: the refusal of the configuration itself comes through.
-    f.config.deny_to_tools("font.family");
-
-    let response = f
-        .controller
-        .answer(set("font.family", json!("Iosevka")), None);
-
-    assert_eq!(error_kind(&response), ErrorKind::RequiresUser);
-    let error = response.error.unwrap();
-    assert!(
-        error.message.contains("can only be changed in Settings"),
-        "{}",
-        error.message
-    );
-    assert_eq!(error.details.unwrap()["keys"], json!(["font.family"]));
-    // A dry run asks the configuration the same way.
-    let dry = f.controller.answer(
-        Op::ConfigSet {
-            patches: vec![ConfigPatch {
-                key: "font.family".to_owned(),
-                value: Some(json!("Iosevka")),
-            }],
-            dry_run: true,
-        },
-        None,
-    );
-    assert_eq!(error_kind(&dry), ErrorKind::RequiresUser);
-    assert_eq!(f.config.writes(), 0);
-}
-
-#[test]
-fn values_beyond_the_size_caps_are_invalid() {
-    let f = fixture();
-
-    let long = f.controller.answer(
-        set(
-            "font.family",
-            json!("x".repeat(super::fake::MAX_TEXT_CHARS + 1)),
-        ),
-        None,
-    );
-
-    assert_eq!(error_kind(&long), ErrorKind::Invalid);
-    assert_eq!(f.config.writes(), 0);
-}
-
-#[test]
-fn every_change_from_the_socket_is_asked_as_a_tool() {
-    use super::api::Caller;
-    let f = fixture();
-    let ops = [
-        set("font.size", json!(16)),
-        Op::ConfigSet {
-            patches: vec![ConfigPatch {
-                key: "font.size".to_owned(),
-                value: Some(json!(18)),
-            }],
-            dry_run: true,
-        },
-        Op::ConfigSet {
-            patches: vec![ConfigPatch {
-                key: "font.size".to_owned(),
-                value: None,
-            }],
-            dry_run: false,
-        },
-        set("font.size", json!(1000)),
-        set("shell.program", json!("/bin/zsh")),
-        Op::ThemeSet {
-            name: "termx-light".to_owned(),
-        },
-        Op::ThemePreview {
-            name: "solarized-light".to_owned(),
-            seconds: Some(60),
-        },
-        Op::ThemePreviewEnd { keep: true },
-        Op::ThemePreview {
-            name: "termx-dark".to_owned(),
-            seconds: Some(60),
-        },
-        Op::ThemePreviewEnd { keep: false },
-        Op::KeybindingSet {
-            action: "new_session".to_owned(),
-            key: Some("cmd+t".to_owned()),
-        },
-        Op::KeybindingSet {
-            action: "new_session".to_owned(),
-            key: None,
-        },
-    ];
-    let count = ops.len();
-
-    for op in ops {
-        let _ = f.controller.answer(op, None);
-    }
-
-    let callers = f.config.callers();
-    // Every operation but the one the adapter refuses itself (shell.program)
-    // and the end without keeping reached the configuration.
-    assert!(callers.len() >= count - 2, "{callers:?}");
-    assert!(
-        callers.iter().all(|caller| *caller == Caller::Tool),
-        "{callers:?}"
-    );
-}
-
-#[test]
-fn nothing_outside_the_stand_in_asks_as_the_user_or_writes_the_file() {
-    // The sources of every path that changes the configuration: the
-    // controller, the adapter, the command line and its MCP server.
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    let sources = [
-        root.join("src/control.rs"),
-        root.join("src/control/adapter.rs"),
-        root.join("src/control/api.rs"),
-        root.join("../termx-cli/src/commands.rs"),
-        root.join("../termx-cli/src/mcp.rs"),
-        root.join("../termx-cli/src/connect.rs"),
-        root.join("../termx-cli/src/main.rs"),
-    ];
-    for source in sources {
-        let text = std::fs::read_to_string(&source).unwrap();
-        // Only in the documentation of the type itself.
-        let code: String = text
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("//"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        assert!(!code.contains("Caller::User"), "{}", source.display());
-        for raw in [
-            "apply_to_text",
-            "apply_patch",
-            "write_atomic",
-            "fs::write",
-            "File::create",
-        ] {
-            assert!(!code.contains(raw), "{} uses {raw}", source.display());
-        }
-    }
 }

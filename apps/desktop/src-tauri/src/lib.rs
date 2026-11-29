@@ -131,6 +131,8 @@ pub fn run() {
     let claude_state = claude::ClaudeState::start(
         workspace_state.workspace(),
         workspace::state_dir().as_deref(),
+        config_state.service().cloned(),
+        std::sync::Arc::clone(preview_state.previews()),
     );
 
     let builder = tauri::Builder::default()

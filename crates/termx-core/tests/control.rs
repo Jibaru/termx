@@ -9,8 +9,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use serde_json::json;
-use termx_core::control::adapter::TermxConfig;
-use termx_core::control::fake::FakeConfigApi;
+use termx_core::config::{ConfigPaths, Platform};
+use termx_core::control::configure::TermxConfig;
 use termx_core::control::{ConfigService, Controller, NoUi};
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{NewSession, SessionKind, Workspace, WorkspaceConfig};
@@ -22,7 +22,7 @@ const TIMEOUT: Duration = Duration::from_secs(10);
 struct Running {
     server: Server,
     workspace: Arc<Workspace>,
-    config: Arc<FakeConfigApi>,
+    config: termx_core::config::ConfigService,
     dir: tempfile::TempDir,
 }
 
@@ -35,10 +35,13 @@ fn start() -> Running {
     #[cfg(not(unix))]
     let dir = tempfile::tempdir().unwrap();
     let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
-    let config = Arc::new(FakeConfigApi::new(dir.path()));
+    let config = termx_core::config::ConfigService::open(
+        ConfigPaths::new(dir.path().join("config")),
+        Platform::current(),
+    );
     let controller = Controller::new(
         &workspace,
-        Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
+        Some(Arc::new(TermxConfig::new(config.clone())) as Arc<dyn ConfigService>),
         Arc::new(NoUi),
     )
     .with_home(Some(dir.path().to_owned()));
@@ -105,7 +108,11 @@ fn a_change_of_the_configuration_goes_through_and_is_answered_in_version_2() {
     assert_eq!(response.v, 2);
     let change: ConfigChange = response.result_as().unwrap();
     assert!(change.applied);
-    assert_eq!(running.config.effective("font.size"), Some(json!(16)));
+    assert_eq!(
+        termx_core::config::get_value(&running.config.snapshot().effective.config, "font.size")
+            .and_then(|value| value.as_f64()),
+        Some(16.0)
+    );
 }
 
 #[test]
@@ -128,7 +135,14 @@ fn without_the_ticket_nothing_is_done() {
     );
 
     assert_eq!(response.error.unwrap().kind, ErrorKind::Unauthorized);
-    assert_eq!(running.config.writes(), 0);
+    assert!(
+        !running
+            .dir
+            .path()
+            .join("config")
+            .join("config.toml")
+            .exists()
+    );
 }
 
 #[test]

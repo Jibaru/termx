@@ -14,6 +14,13 @@ workspace = true
 [dependencies]
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.154"
+# The configuration as the operations see it (`configure`), for termx-core
+# and termx-cli. termx-config links no system framework, so `hook` starts
+# as fast with it.
+termx-config = { workspace = true, optional = true }
+
+[features]
+config = ["dep:termx-config"]
 
 # The parent processes of a hook, to find the Claude Code process it runs
 # for (`parent`). Already part of the dependency tree.
