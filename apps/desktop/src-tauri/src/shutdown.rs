@@ -24,6 +24,10 @@
 //!    and lets go of the state, so that termx started again at once gets
 //!    its sessions. A step still running at the deadline is abandoned, and
 //!    named in a warning.
+//!    The first step says that termx quits (see
+//!    `termx_core::workspace::Workspace::announce_quit`), so that termx
+//!    started again meanwhile waits for the state instead of starting
+//!    without its sessions.
 //! 3. Then the [final steps](Host::final_steps), one after the other, each
 //!    with a time of its own that the deadline does not cut short:
 //!    installing the update the user chose to install on quit, and, on
@@ -578,6 +582,7 @@ impl<R: Runtime> Host for App<R> {
         let config = self.0.clone();
         let claude = self.0.clone();
         let workspace = self.0.clone();
+        let announce = self.0.clone();
         vec![
             // No shell may outlive the application.
             vec![Step::new("sessions", move || {
@@ -597,6 +602,16 @@ impl<R: Runtime> Host for App<R> {
                 }
             })],
             vec![
+                // First of all: termx started again meanwhile waits for the
+                // state, which is let go of below, instead of starting
+                // without its sessions.
+                Step::new("announce quit", move || {
+                    if let Some(workspace) =
+                        announce.try_state::<crate::workspace::WorkspaceState>()
+                    {
+                        workspace.announce_quit();
+                    }
+                }),
                 // The hooks of the sessions that are ending, then no more
                 // reports: the workspace saves what is to be restored, and
                 // lets go of the state.
