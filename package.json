@@ -1,6 +1,6 @@
 {
   "name": "termx",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Cross-platform terminal emulator for running many Claude Code sessions at once",
   "license": "MIT",
