@@ -90,6 +90,7 @@ export class SessionStore {
   private readonly listeners = new Set<() => void>();
   /** What every terminal looks like: from `config.toml`. */
   private config: TerminalConfig = DEFAULT_TERMINAL_CONFIG;
+  private readonly configListeners = new Set<() => void>();
   /** Where the file paths of the terminals open; given to those made from now on. */
   private links: LinkHost | undefined;
 
@@ -158,15 +159,28 @@ export class SessionStore {
     this.controllerFor(session).startDetached("fresh");
   }
 
-  /** The look of the terminals, from now on and for those that exist. */
+  /**
+   * The look of the terminals, from now on and for those that exist. The
+   * panes they are drawn in (`TerminalView`) take it too, through
+   * `subscribeConfig`: their padding and their background around xterm.js.
+   */
   setConfig(config: TerminalConfig): void {
     if (config === this.config) return;
     this.config = config;
     for (const controller of this.controllers.values()) controller.setConfig(config);
+    for (const listener of this.configListeners) listener();
   }
 
   /** The look of the terminals. */
   getConfig = (): TerminalConfig => this.config;
+
+  /** Calls `listener` whenever the look of the terminals changes. Returns how to stop. */
+  subscribeConfig = (listener: () => void): (() => void) => {
+    this.configListeners.add(listener);
+    return () => {
+      this.configListeners.delete(listener);
+    };
+  };
 
   /** Records which session the focused pane shows. */
   setActive(key: SessionId | null): void {

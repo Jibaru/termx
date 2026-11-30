@@ -2,9 +2,32 @@ import { describe, expect, it } from "vitest";
 
 import { fakeTerminals } from "../test/fakeWorkspace";
 import { session, singlePane, workspace } from "../test/workspaceFixtures";
+import { DEFAULT_TERMINAL_CONFIG } from "./config";
 import { autoStartFor, sessionToRestore } from "./sessionStore";
 
 describe("SessionStore", () => {
+  it("tells those who listen when the look of the terminals changes", () => {
+    const { store, controllers } = fakeTerminals();
+    store.controllerFor(session("s-1"));
+    const seen: string[] = [];
+    const stop = store.subscribeConfig(() => {
+      seen.push(store.getConfig().theme.background);
+    });
+    const light = {
+      ...DEFAULT_TERMINAL_CONFIG,
+      theme: { ...DEFAULT_TERMINAL_CONFIG.theme, background: "#ffffff" },
+    };
+
+    store.setConfig(light);
+    store.setConfig(light);
+    expect(seen).toEqual(["#ffffff"]);
+    expect(controllers[0]?.setConfig).toHaveBeenCalledWith(light);
+
+    stop();
+    store.setConfig(DEFAULT_TERMINAL_CONFIG);
+    expect(seen).toEqual(["#ffffff"]);
+  });
+
   it("starts empty", () => {
     const { store } = fakeTerminals();
 

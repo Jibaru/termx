@@ -56,6 +56,27 @@ describe("config.toml in the window", () => {
     expect(screen.getByTestId("new-session-dialog")).toBeInTheDocument();
   });
 
+  it("paints the pane around the terminal in the theme, and again when it changes", async () => {
+    const terminalHost = () => screen.getByTestId("terminal-host");
+    const paneBackground = () => terminalHost().style.getPropertyValue("--terminal-background");
+
+    // A light theme from the start: no dark frame around the terminal.
+    const initial = defaultView();
+    initial.effective.themes.dark.terminal.background = "#ffffff";
+    const view = await renderApp(shown(), { config: fakeConfig(initial) });
+    expect(paneBackground()).toBe("#ffffff");
+    expect(view.store.getConfig().theme.background).toBe("#ffffff");
+
+    // A change of theme, or of the file, reaches the pane as it is shown.
+    view.editConfig((config) => {
+      config.effective.themes.dark.terminal.background = "#fdf6e3";
+      return config;
+    });
+    expect(paneBackground()).toBe("#fdf6e3");
+    expect(terminalHost().style.getPropertyValue("--terminal-padding-x")).toBe("6px");
+    expect(terminalHost().style.getPropertyValue("--terminal-padding-y")).toBe("4px");
+  });
+
   it("starts with the sidebar the file hides, and keeps the width it is dragged to", async () => {
     const initial = defaultView();
     initial.effective.config.sidebar.visible = false;
