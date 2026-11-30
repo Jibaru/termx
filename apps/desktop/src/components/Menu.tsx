@@ -22,8 +22,14 @@ interface MenuProps {
   /** The button that opened it: a press there is left to that button. */
   anchor?: RefObject<HTMLElement | null>;
   testId?: string;
-  onClose: () => void;
+  /**
+   * Closes it, saying why: the focus goes back to where it was only after
+   * Escape, Tab or a choice, not after a press elsewhere.
+   */
+  onClose: (reason: MenuCloseReason) => void;
 }
+
+export type MenuCloseReason = "escape" | "tab" | "select" | "outside";
 
 /**
  * A small context menu: opens with its first item focused, moves with the
@@ -46,11 +52,14 @@ export function Menu({
   });
 
   useEffect(() => {
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus();
+    // With every item disabled, the menu itself takes the focus, so that
+    // Escape and Tab still close it.
+    const first = menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
+    (first ?? menu.current)?.focus();
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
       if (menu.current?.contains(target) || anchor?.current?.contains(target)) return;
-      close.current();
+      close.current("outside");
     };
     window.addEventListener("pointerdown", onPointer, true);
     return () => {
@@ -73,6 +82,7 @@ export function Menu({
       role="menu"
       aria-label={label}
       className="menu"
+      tabIndex={-1}
       data-testid={testId}
       style={
         placement === "above"
@@ -85,7 +95,7 @@ export function Menu({
         else if (event.key === "ArrowUp") move(event, -1);
         else if (event.key === "Escape" || event.key === "Tab") {
           event.preventDefault();
-          onClose();
+          onClose(event.key === "Escape" ? "escape" : "tab");
         }
       }}
     >
@@ -100,7 +110,7 @@ export function Menu({
           data-testid={item.testId}
           disabled={item.disabled}
           onClick={() => {
-            onClose();
+            onClose("select");
             item.onSelect();
           }}
         >
