@@ -25,7 +25,8 @@
     "change": "knope document-change",
     "release:dry-run": "knope prepare-release --dry-run",
     "licenses:check": "node scripts/npm-licenses.mjs",
-    "notices": "node scripts/notices.mjs"
+    "notices": "node scripts/notices.mjs",
+    "readme:assets": "pnpm --filter @termx/readme-assets generate"
   },
   "devDependencies": {
     "prettier": "^3.10.1"

@@ -1,0 +1,393 @@
+// Runs the real termx frontend in a browser, on a made-up workspace.
+//
+// termx talks to its Rust side through Tauri's IPC. This page stands in for
+// that side: it answers the commands the frontend sends with the demo
+// fixture, and lets the capture script (`../capture.mjs`) change the
+// workspace through `window.demo`. Nothing starts a process or reads a file.
+
+import contract from "../../../apps/desktop/src/lib/ipc.contract.json";
+import type {
+  AgentStatus,
+  ConfigView,
+  LayoutNode,
+  ResolvedTheme,
+  Session,
+  WorkspaceSnapshot,
+} from "../../../apps/desktop/src/lib/ipc";
+import * as fx from "./fixture";
+
+type Handler = (message: unknown) => void;
+interface ChannelLike {
+  onmessage: Handler;
+}
+type Args = Record<string, unknown>;
+
+// --- The workspace ---------------------------------------------------------
+
+let snapshot: WorkspaceSnapshot = fx.initialSnapshot();
+let workspaceChannel: ChannelLike | null = null;
+
+function sendDelta(changed: Session[], layout = false): void {
+  snapshot = { ...snapshot, revision: snapshot.revision + 1 };
+  workspaceChannel?.onmessage({
+    revision: snapshot.revision,
+    sessions: changed,
+    removed: [],
+    sessionOrder: null,
+    projects: null,
+    layout: layout ? snapshot.layout : null,
+    recentFolders: null,
+    persistence: null,
+  });
+}
+
+function updateSession(id: string, change: Partial<Session>): void {
+  const sessions = snapshot.sessions.map((s) => (s.id === id ? { ...s, ...change } : s));
+  snapshot = { ...snapshot, sessions };
+  const changed = sessions.find((s) => s.id === id);
+  if (changed) sendDelta([changed]);
+}
+
+function mapPanes(
+  node: LayoutNode,
+  f: (pane: LayoutNode & { type: "pane" }) => LayoutNode,
+): LayoutNode {
+  if (node.type === "pane") return f(node);
+  return { ...node, first: mapPanes(node.first, f), second: mapPanes(node.second, f) };
+}
+
+// --- Terminals -------------------------------------------------------------
+
+/** What each session's program shows, drawn again after every resize. */
+const screens: Record<string, () => string> = {
+  pty: fx.ptyScreen,
+  conpty: fx.conptyScreen,
+  dev: fx.devScreen,
+  auth: fx.authScreenWorking,
+  pg: fx.pgScreen,
+  shell: fx.shellScreen,
+  notes: fx.notesScreen,
+  astro: fx.astroScreen,
+};
+
+const terminals = new Map<number, { session: string; channel: ChannelLike }>();
+const encoder = new TextEncoder();
+
+function channelOf(session: string): ChannelLike | undefined {
+  for (const t of terminals.values()) if (t.session === session) return t.channel;
+  return undefined;
+}
+
+function write(session: string, text: string): void {
+  const bytes = encoder.encode(text);
+  channelOf(session)?.onmessage(bytes.buffer.slice(0));
+}
+
+const columns = new Map<string, number>();
+
+function redraw(session: string): void {
+  const screen = screens[session];
+  fx.setColumns(columns.get(session) ?? 100);
+  if (screen) write(session, `\x1b[H\x1b[2J\x1b[3J${screen()}`);
+}
+
+function attach(args: Args): unknown {
+  const id = args.id as string;
+  const session = snapshot.sessions.find((s) => s.id === id);
+  const terminal = session?.terminalId ?? 99;
+  terminals.set(terminal, { session: id, channel: args.onEvent as ChannelLike });
+  if (typeof args.cols === "number") columns.set(id, args.cols);
+  setTimeout(() => {
+    redraw(id);
+  }, 30);
+  return { terminal, ackBatchBytes: 1 << 20, windowsBuildNumber: null };
+}
+
+const resizeTimers = new Map<number, number>();
+function resized(args: Args): void {
+  const terminal = args.id as number;
+  const t = terminals.get(terminal);
+  if (t) columns.set(t.session, args.cols as number);
+  clearTimeout(resizeTimers.get(terminal));
+  resizeTimers.set(
+    terminal,
+    window.setTimeout(() => {
+      const t = terminals.get(terminal);
+      if (t) redraw(t.session);
+    }, 60),
+  );
+}
+
+/** Typing in the session that asks for permission answers it. */
+function typed(args: Args): void {
+  const t = terminals.get(args.id as number);
+  if (t?.session !== "auth" || screens.auth !== fx.authScreenPermission) return;
+  const data = args.data as string;
+  if (data === "1" || data === "\r") demo.approveAuth();
+}
+
+// Spinners of the sessions that work.
+const spinners: Record<string, { verb: string; seconds: number }> = {
+  pty: { verb: "Batching", seconds: 41 },
+  notes: { verb: "Polishing", seconds: 72 },
+  auth: { verb: "Reproducing", seconds: 18 },
+};
+let frame = 0;
+setInterval(() => {
+  frame += 1;
+  for (const [id, spinner] of Object.entries(spinners)) {
+    const session = snapshot.sessions.find((s) => s.id === id);
+    if (session?.agent?.status !== "working") continue;
+    if (frame % 8 === 0) spinner.seconds += 1;
+    write(id, fx.spinnerUpdate(spinner.verb, spinner.seconds, frame));
+  }
+}, 120);
+
+// --- Configuration ---------------------------------------------------------
+
+const themes = contract.config.effective.themes as { dark: ResolvedTheme; light: ResolvedTheme };
+const DARK = themes.dark;
+const LIGHT = contract.themeListings[0]?.theme as ResolvedTheme;
+
+let config: ConfigView = {
+  ...(contract.config as unknown as ConfigView),
+  errors: [],
+  warnings: [],
+  generation: 1,
+  path: "~/.config/termx/config.toml",
+  setKeys: ["version", "font.family", "font.size"],
+};
+config.effective.config.font = { family: "Menlo", size: 13, line_height: 1.15 };
+// WebGL draws at the wrong scale in headless Chromium with a device scale of 2.
+config.effective.config.terminal.renderer = "dom";
+// `demo.html?theme=termx-light` starts in the light theme.
+config = withTheme(new URLSearchParams(location.search).get("theme") ?? "termx-dark");
+
+function withTheme(id: string): ConfigView {
+  const theme = id === "termx-light" ? LIGHT : DARK;
+  fx.setLight(theme === LIGHT);
+  for (const t of terminals.values()) redraw(t.session);
+  return {
+    ...config,
+    generation: config.generation + 1,
+    effective: {
+      ...config.effective,
+      config: { ...config.effective.config, theme: id },
+      themes: { followSystem: false, dark: theme, light: theme },
+    },
+  };
+}
+
+function setConfig(args: Args): unknown {
+  const changes = args.changes as { key: string; value?: unknown }[];
+  for (const change of changes) {
+    if (change.key === "theme" && typeof change.value === "string")
+      config = withTheme(change.value);
+  }
+  emit("config-changed", config);
+  return { applied: true, problems: [], config };
+}
+
+// --- Preview ---------------------------------------------------------------
+
+const FILES: Record<string, { path: string; diff: unknown }> = {
+  "tok-reader": { path: fx.PTY_CHANGES.files[0]!.path, diff: fx.READER_DIFF },
+  "tok-batch": { path: fx.PTY_CHANGES.files[1]!.path, diff: fx.BATCH_DIFF },
+  "tok-mod": { path: fx.PTY_CHANGES.files[2]!.path, diff: fx.MOD_DIFF },
+};
+
+function resolvePaths(args: Args): unknown {
+  return (args.candidates as string[]).map((candidate) => {
+    const bare = candidate.replace(/:\d+(:\d+)?$/, "");
+    const entry = Object.entries(FILES).find(
+      ([, file]) => file.path === bare || file.path.endsWith(`/${bare}`),
+    );
+    if (!entry) return { candidate, resolved: null };
+    const [token, file] = entry;
+    return {
+      candidate,
+      resolved: {
+        path: `${fx.PTY_CHANGES.root}/${file.path}`,
+        displayPath: file.path,
+        kind: "file",
+        outside: false,
+        token,
+      },
+    };
+  });
+}
+
+function readPreview(args: Args): unknown {
+  const file = FILES[args.token as string];
+  return {
+    path: `${fx.PTY_CHANGES.root}/${file?.path ?? ""}`,
+    displayPath: file?.path ?? "",
+    kind: "code",
+    language: "rust",
+    text: fx.READER_SOURCE,
+    encoding: "utf8",
+    lossy: false,
+    truncated: false,
+    sizeBytes: fx.READER_SOURCE.length,
+    modifiedAt: Date.now(),
+  };
+}
+
+// --- Events and IPC --------------------------------------------------------
+
+const callbacks = new Map<number, Handler>();
+const listeners = new Map<string, number[]>();
+let nextCallback = 1;
+
+function emit(event: string, payload: unknown): void {
+  for (const id of listeners.get(event) ?? []) callbacks.get(id)?.({ event, id, payload });
+}
+
+const unhandled = new Set<string>();
+
+function handle(command: string, args: Args): unknown {
+  switch (command) {
+    case "plugin:event|listen": {
+      const event = args.event as string;
+      listeners.set(event, [...(listeners.get(event) ?? []), args.handler as number]);
+      return args.handler;
+    }
+    case "plugin:event|unlisten":
+      return null;
+    case "plugin:window|is_focused":
+      return true;
+    case "workspace_subscribe":
+      workspaceChannel = args.onEvent as ChannelLike;
+      return snapshot;
+    case "workspace_snapshot":
+      return snapshot;
+    case "session_attach":
+    case "session_start":
+      return attach(args);
+    case "session_resize":
+      resized(args);
+      return null;
+    case "session_write":
+      typed(args);
+      return null;
+    case "layout_show_session":
+    case "layout_focus_pane": {
+      const pane = args.pane as number;
+      const root =
+        command === "layout_show_session"
+          ? mapPanes(snapshot.layout.root, (p) =>
+              p.id === pane ? { ...p, session: args.session as string } : p,
+            )
+          : snapshot.layout.root;
+      snapshot = { ...snapshot, layout: { ...snapshot.layout, root, focused: pane } };
+      sendDelta([], true);
+      return null;
+    }
+    case "config_get":
+      return config;
+    case "config_set":
+      return setConfig(args);
+    case "config_list_themes":
+      return [
+        { id: "termx-dark", theme: DARK, error: null },
+        { id: "termx-light", theme: LIGHT, error: null },
+      ];
+    case "get_claude_integration":
+      return contract.claudeIntegration[1];
+    case "preview_claude_integration":
+      return contract.claudePreview;
+    case "notification_permission":
+      return "granted";
+    case "updates_status":
+      return { state: "upToDate", version: "0.1.0" };
+    case "core_version":
+      return "0.1.0";
+    case "preview_resolve_paths":
+      return resolvePaths(args);
+    case "preview_read":
+      return readPreview(args);
+    case "git_repo_changes":
+      return fx.PTY_CHANGES;
+    case "git_file_diff":
+      return FILES[args.token as string]?.diff ?? fx.READER_DIFF;
+    case "session_ack":
+    case "session_report_title":
+    case "session_report_cwd":
+    case "workspace_refresh_git":
+    case "preview_watch":
+    case "preview_unwatch":
+    case "set_attention_badge":
+    case "menu_set_shortcuts":
+    case "log_frontend_event":
+    case "notify":
+      return null;
+    default:
+      if (!unhandled.has(command)) {
+        unhandled.add(command);
+        console.warn(`[demo] unhandled command ${command}`, args);
+      }
+      return null;
+  }
+}
+
+declare global {
+  interface Window {
+    demo: typeof demo;
+  }
+}
+
+// Tauri's own declarations type these globals; the stand-in fills what is used.
+const globals = window as unknown as Record<string, unknown>;
+globals.__TAURI_INTERNALS__ = {
+  metadata: {
+    currentWindow: { label: "main" },
+    currentWebview: { windowLabel: "main", label: "main" },
+  },
+  invoke: (command: string, args: Args = {}) => {
+    try {
+      return Promise.resolve(handle(command, args));
+    } catch (error) {
+      return Promise.reject(error);
+    }
+  },
+  transformCallback: (callback: Handler) => {
+    const id = nextCallback++;
+    callbacks.set(id, callback);
+    return id;
+  },
+  unregisterCallback: (id: number) => callbacks.delete(id),
+  runCallback: (id: number, data: unknown) => callbacks.get(id)?.(data),
+  callbacks,
+  convertFileSrc: (path: string) => path,
+};
+globals.__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => undefined };
+
+// --- What the capture script drives ----------------------------------------
+
+const demo = {
+  ready: false,
+  unhandled,
+  setAgent(id: string, status: AgentStatus): void {
+    updateSession(id, { agent: fx.agentState(status), lastActivityAt: Date.now() });
+  },
+  /** The session that fixes the flaky test asks to run a command. */
+  askPermission(): void {
+    screens.auth = fx.authScreenPermission;
+    redraw("auth");
+    demo.setAgent("auth", "waitingForPermission");
+  },
+  approveAuth(): void {
+    screens.auth = fx.authScreenApproved;
+    spinners.auth = { verb: "Verifying", seconds: 4 };
+    redraw("auth");
+    demo.setAgent("auth", "working");
+  },
+  setTheme(id: string): void {
+    config = withTheme(id);
+    emit("config-changed", config);
+  },
+};
+window.demo = demo;
+
+await import("../../../apps/desktop/src/main.tsx");
+demo.ready = true;
