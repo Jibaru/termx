@@ -324,7 +324,7 @@ their licence.
 | serialize-to-javascript | 0.1.2 | MIT OR Apache-2.0 |
 | serialize-to-javascript-impl | 0.1.2 | MIT OR Apache-2.0 |
 | servo_arc | 0.4.3 | MIT OR Apache-2.0 |
-| sha2 | 0.11.2 | MIT OR Apache-2.0 |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 |
 | sharded-slab | 0.1.7 | MIT |
 | shared_library | 0.1.9 | Apache-2.0 OR MIT |
 | shell-words | 1.1.1 | MIT OR Apache-2.0 |
@@ -5214,7 +5214,7 @@ SOFTWARE.
 
 #### MIT
 
-Used by: sha2 0.11.2.
+Used by: sha2 0.11.3.
 
 ```text
 Copyright (c) 2016-2026 The RustCrypto Project Developers
