@@ -105,13 +105,13 @@ window is in front: it is already in front of you, and moving to another
 pane changes nothing. If you switch to another application, hide termx, or
 the session leaves every pane while it still waits, the notification comes
 then. "Done" notifications are off until you turn them
-on, at the bottom of the sidebar.
+on, with the bell at the bottom of the sidebar.
 
 On macOS termx asks the system for permission when you install the
 integration (or before its first notification). If you said no, or turned
 termx off in System Settings › Notifications, the bottom of the sidebar
-says so, with a link to those settings. **Send test notification** there
-asks for one at once, to check.
+says so, with a link to those settings. **Send test notification**, behind
+the bell, asks for one at once, to check.
 
 ## When termx does not know
 

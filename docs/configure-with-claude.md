@@ -3,8 +3,8 @@
 Once the [Claude Code integration](claude-code.md) is installed, any Claude
 Code session running in termx can change termx for you: ask it to "make the
 font bigger", "use a light theme", "bind Cmd+Shift+K to clear the terminal"
-or "turn off done notifications". **Configure termx with Claude**, at the
-bottom of the sidebar, opens a Claude Code session named "Configure termx"
+or "turn off done notifications". **Configure** (Configure termx with
+Claude), next to "Claude Code" at the bottom of the sidebar, opens a Claude Code session named "Configure termx"
 in the folder of the configuration (or shows the one already open) for
 exactly that.
 
