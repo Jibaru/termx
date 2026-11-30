@@ -5,6 +5,7 @@ import type { PaneEdge, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc
 import {
   useAgentsReported,
   useShortcut,
+  useTerminalConfig,
   useUi,
   useWorkbench,
   withShortcut,
@@ -49,6 +50,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
   const closePane = useShortcut("closePane");
   const openChanges = useShortcut("openChanges");
   const controller = session ? workbench.terminals.controllerFor(session) : undefined;
+  const terminalConfig = useTerminalConfig();
   const agentsShown = useAgentsReported();
   const agent = agentsShown ? (session?.agent ?? null) : null;
   const attention = agent !== null && session !== undefined && isWaiting(session);
@@ -154,7 +156,12 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
       <div className="pane-body">
         {session && controller ? (
           <>
-            <TerminalView key={session.id} controller={controller} autoFocus={focused} />
+            <TerminalView
+              key={session.id}
+              controller={controller}
+              config={terminalConfig}
+              autoFocus={focused}
+            />
             <PaneNotice session={session} />
           </>
         ) : (

@@ -7,6 +7,7 @@ import type { Binding, CommandId } from "../keybindings/keybindings";
 import { shortcutOf } from "../keybindings/keybindings";
 import type { ConfigView, WorkspaceSnapshot } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
+import type { TerminalConfig } from "../terminal/config";
 import type { UiState, Workbench } from "./workbench";
 import type { WorkspaceState } from "./workspaceStore";
 
@@ -74,6 +75,15 @@ export function useNotificationPermission(): PermissionSnapshot {
 export function useConfigView(): ConfigView | null {
   const { config } = useWorkbench();
   return useSyncExternalStore(config.subscribe, config.getView);
+}
+
+/**
+ * The look of the terminals, from `config.toml` and the active theme: kept
+ * current when the theme changes or the file is edited.
+ */
+export function useTerminalConfig(): TerminalConfig {
+  const { terminals } = useWorkbench();
+  return useSyncExternalStore(terminals.subscribeConfig, terminals.getConfig);
 }
 
 /** The shortcut of a command as the user types it, or `null`. */
