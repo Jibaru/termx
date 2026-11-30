@@ -327,3 +327,18 @@ export function describeIntegrationError(error: IntegrationFailure): string {
   if (error.message === "" || error.message === label) return `${label}.`;
   return `${label}: ${error.message}`;
 }
+
+/** Whether the plugin is there to be removed, from the menu of the footer. */
+export function canRemoveIntegration(info: ClaudeIntegration): boolean {
+  return (
+    info.plugin === "installed" ||
+    info.plugin === "outdated" ||
+    info.plugin === "error" ||
+    info.plugin === "blocked"
+  );
+}
+
+/** Whether the plugin can send notifications: the bell of the footer. */
+export function notificationsAvailable(info: ClaudeIntegration): boolean {
+  return info.plugin === "installed" || info.plugin === "outdated";
+}

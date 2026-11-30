@@ -5,6 +5,7 @@ import { SETTLE_MS } from "./attention/monitor";
 import type { AgentState, Layout, Project, Session } from "./lib/ipc";
 import { fakeClaude, INSTALLED } from "./test/fakeClaude";
 import { flush, renderApp } from "./test/fakeWorkspace";
+import { openNotifications } from "./test/footer";
 import { session, workspace } from "./test/workspaceFixtures";
 
 /**
@@ -384,6 +385,7 @@ describe("notifications from the window", () => {
     const fake = fakeClaude();
     const view = await renderApp(workspace([claude("s-1"), claude("s-2")]), { claude: fake });
 
+    await openNotifications();
     const toggle = screen.getByTestId("notify-waiting");
     expect(toggle).toBeChecked();
     expect(screen.getByTestId("notify-done")).not.toBeChecked();

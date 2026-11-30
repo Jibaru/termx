@@ -7,6 +7,7 @@ import { TEST_NOTIFICATION } from "../attention/notificationPermission";
 import { manualFocusSource } from "../lib/windowFocus";
 import { fakeClaude, INSTALLED, PREVIEW } from "../test/fakeClaude";
 import { flush, renderApp } from "../test/fakeWorkspace";
+import { openFooterMenu, openNotifications } from "../test/footer";
 import { session, workspace } from "../test/workspaceFixtures";
 
 /** Claude Code is there, and the user was never asked. */
@@ -82,9 +83,11 @@ describe("the first launch with Claude Code", () => {
     expect(order).toEqual(["setClaudeConsent", "installClaudeIntegration"]);
     expect(fake.callsOf("setClaudeConsent")).toEqual([["accepted"]]);
     expect(screen.queryByTestId("claude-setup-dialog")).toBeNull();
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "Claude Code integration: installed v1.1.0 · Remove",
-    );
+    const status = screen.getByTestId("claude-status");
+    expect(status).toHaveAttribute("data-state", "installed");
+    expect(status).toHaveTextContent("Claude Code");
+    expect(within(status).getByRole("img", { name: "installed" })).toBeInTheDocument();
+    expect(status).toHaveTextContent("v1.1.0");
     expect(screen.getByTestId("hint")).toHaveTextContent("Claude Code integration installed");
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
   });
@@ -305,7 +308,7 @@ describe("not now", () => {
     expect(fake.callsOf("installClaudeIntegration")).toEqual([]);
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
     const enable = screen.getByTestId("claude-enable");
-    expect(enable).toHaveTextContent("Enable Claude Code status");
+    expect(enable).toHaveAccessibleName("Enable Claude Code status…");
 
     enable.focus();
     fireEvent.click(enable);
@@ -344,9 +347,10 @@ describe("the integration in the sidebar footer", () => {
     const fake = fakeClaude({ ...INSTALLED, plugin: "outdated", version: "0.9.0" });
     await renderApp(shell(), { claude: fake });
 
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "Claude Code integration: an update is available (installed v0.9.0)",
-    );
+    const status = screen.getByTestId("claude-status");
+    expect(status).toHaveTextContent("Claude Code");
+    expect(status).toHaveTextContent("update available");
+    expect(within(status).getByTitle(/installed v0\.9\.0/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("claude-update"));
     await flush();
     const dialog = screen.getByTestId("claude-setup-dialog");
@@ -357,16 +361,24 @@ describe("the integration in the sidebar footer", () => {
     expect(fake.callsOf("installClaudeIntegration")).toHaveLength(1);
     // Consent was given already.
     expect(fake.callsOf("setClaudeConsent")).toEqual([]);
-    expect(screen.getByTestId("claude-status")).toHaveTextContent("installed v1.1.0");
+    expect(screen.getByTestId("claude-status")).toHaveAttribute("data-state", "installed");
+    expect(screen.getByTestId("claude-status")).toHaveTextContent("v1.1.0");
   });
 
   it("removes the integration after asking", async () => {
     const fake = fakeClaude();
     await renderApp(shell(), { claude: fake });
 
-    fireEvent.click(screen.getByTestId("claude-remove"));
+    const menu = await openFooterMenu();
+    const remove = within(menu).getByTestId("claude-remove");
+    expect(remove).toHaveAccessibleName("Remove Claude Code integration…");
+    expect(remove).toHaveAttribute("data-danger");
+    fireEvent.click(remove);
     await flush();
     const dialog = screen.getByTestId("claude-remove-dialog");
+    // The menu is gone, and the focus goes back to its button on Cancel.
+    expect(screen.queryByTestId("footer-menu")).toBeNull();
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Cancel" }));
     expect(dialog).toHaveTextContent("Your own hooks and settings are not touched.");
     fireEvent.click(within(dialog).getByTestId("claude-remove-confirm"));
     await flush();
@@ -402,10 +414,17 @@ describe("the integration in the sidebar footer", () => {
       }),
     });
 
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "Claude Code integration has a problem: termx could not read or write your Claude Code settings: settings.json: input/output error",
+    const status = screen.getByTestId("claude-status");
+    expect(status).toHaveTextContent("Claude Code");
+    expect(status).toHaveTextContent("has a problem");
+    // The problem itself is shown, not hidden in a tooltip.
+    expect(screen.getByTestId("claude-status-problem")).toHaveTextContent(
+      "termx could not read or write your Claude Code settings: settings.json: input/output error",
     );
     expect(screen.getByTestId("claude-repair")).toBeInTheDocument();
+    // Still removable, from the menu.
+    const menu = await openFooterMenu();
+    expect(within(menu).getByTestId("claude-remove")).toBeInTheDocument();
   });
 
   it("says honestly when another termx entry is in the way, and never offers Install", async () => {
@@ -414,21 +433,25 @@ describe("the integration in the sidebar footer", () => {
     });
 
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "Claude Code status is off. Another “termx” plugin entry exists in your Claude Code settings; termx won’t touch it.",
+    expect(screen.getByTestId("claude-status")).toHaveTextContent("Claude Code");
+    expect(screen.getByTestId("claude-status")).toHaveTextContent("status is off");
+    expect(screen.getByTestId("claude-status-problem")).toHaveTextContent(
+      "Another “termx” plugin entry exists in your Claude Code settings; termx won’t touch it.",
     );
     expect(screen.queryByTestId("claude-enable")).toBeNull();
-    expect(screen.queryByTestId("claude-remove")).toBeNull();
+    const menu = await openFooterMenu();
+    expect(within(menu).queryByTestId("claude-remove")).toBeNull();
   });
 
   it("says when hooks are blocked by policy, and offers no Install there either", async () => {
     const fake = fakeClaude({ ...INSTALLED, plugin: "blocked" });
     const view = await renderApp(shell(), { claude: fake });
 
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "installed, but not running. Your organisation’s managed settings disable hooks",
+    expect(screen.getByTestId("claude-status-problem")).toHaveTextContent(
+      "Installed, but not running. Your organisation’s managed settings disable hooks",
     );
-    expect(screen.queryByTestId("notify-waiting")).toBeNull();
+    // No bell: the plugin sends nothing.
+    expect(screen.queryByTestId("notifications-button")).toBeNull();
     // The dialog, if it opens anyway, explains and has no Install.
     act(() => {
       view.workbench.openClaudeSetup();
@@ -447,9 +470,12 @@ describe("the integration in the sidebar footer", () => {
 
     expect(screen.queryByTestId("claude-consent-banner")).toBeNull();
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(screen.getByTestId("claude-status")).toHaveTextContent(
-      "Claude Code was not found on this computer",
-    );
+    const status = screen.getByTestId("claude-status");
+    expect(status).toHaveAttribute("data-state", "claude-missing");
+    expect(status).toHaveTextContent("not found");
+    expect(
+      within(status).getByTitle(/Claude Code was not found on this computer/),
+    ).toBeInTheDocument();
 
     fake.setState({ claudeInstalled: true });
     fireEvent.click(screen.getByRole("button", { name: "Check again" }));
@@ -502,7 +528,8 @@ describe("notifications in the sidebar footer", () => {
   it("says when a development build cannot show them as termx", async () => {
     await renderApp(shell(), { claude: fakeClaude(INSTALLED, {}, { permission: "unbundled" }) });
 
-    expect(screen.getByTestId("notify-unbundled")).toHaveTextContent(
+    const popover = await openNotifications();
+    expect(within(popover).getByTestId("notify-unbundled")).toHaveTextContent(
       "Development build: macOS shows its notifications on behalf of Terminal",
     );
     expect(screen.queryByTestId("notify-denied")).toBeNull();
@@ -512,6 +539,7 @@ describe("notifications in the sidebar footer", () => {
     const fake = fakeClaude(INSTALLED, {}, { permission: "prompt", answer: "granted" });
     await renderApp(shell(), { claude: fake });
 
+    await openNotifications();
     fireEvent.click(screen.getByTestId("notify-test"));
     await flush();
 
@@ -528,6 +556,7 @@ describe("notifications in the sidebar footer", () => {
     const fake = fakeClaude(INSTALLED, {}, { permission: "denied" });
     await renderApp(shell(), { claude: fake });
 
+    await openNotifications();
     fireEvent.click(screen.getByTestId("notify-test"));
     await flush();
 

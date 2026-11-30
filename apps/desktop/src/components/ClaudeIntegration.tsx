@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { describeIntegrationError } from "../claude/integration";
 import type { ClaudeChange } from "../lib/ipc";
 import {
@@ -7,14 +9,16 @@ import {
   useUi,
   useWorkbench,
 } from "../workspace/context";
-import { InfoIcon } from "../icons/glyphs";
+import { Glyph } from "../icons/Glyph";
+import { InfoIcon, WarningIcon } from "../icons/glyphs";
 import { Modal } from "./Modal";
 
 /**
  * The Claude Code integration, from the user's side: the question asked
  * once (a banner that opens the setup dialog), the setup dialog with the
  * exact list of what changes, and a line in the sidebar footer that says
- * where it stands and offers to enable, update or remove it.
+ * where it stands and offers to enable, update or repair it (removing it
+ * is in the menu of the footer).
  */
 
 /** Why termx installs nothing, by the status of the plugin. */
@@ -258,172 +262,270 @@ export function ClaudeRemoveDialog() {
   );
 }
 
+/** How the line of the footer tells the state of the integration. */
+type LineTone = "ok" | "warning" | "danger" | "off";
+
+const TONE_COLOUR: Record<LineTone, string> = {
+  ok: "success",
+  warning: "warning",
+  danger: "danger",
+  off: "muted",
+};
+
 /**
- * The line of the sidebar footer: where the integration stands, and what
- * can be done about it. Nothing while termx cannot tell.
+ * The state of the integration as a shape, in the language of the status
+ * icons of the sessions: a check in a ring, a warning triangle, an octagon,
+ * or a dashed ring while it is off.
+ */
+function IntegrationIcon({ tone, label }: { tone: LineTone; label: string }) {
+  return (
+    <Glyph
+      shape={`claude-${tone}`}
+      className="claude-status-icon"
+      tone={TONE_COLOUR[tone]}
+      size={12}
+      label={label}
+    >
+      {tone === "ok" && (
+        <>
+          <circle cx="8" cy="8" r="6" />
+          <path d="m5.25 8.25 1.9 1.9 3.6-4" />
+        </>
+      )}
+      {tone === "warning" && (
+        <>
+          <path d="M8 1.75 14.5 13.5h-13Z" />
+          <path d="M8 6v3.5" />
+          <path d="M8 11.75h.01" strokeWidth="2" />
+        </>
+      )}
+      {tone === "danger" && (
+        <>
+          <path d="M5.5 1.75h5l3.75 3.75v5l-3.75 3.75h-5L1.75 10.5v-5Z" />
+          <path d="M8 4.75v3.75" />
+          <path d="M8 11.25h.01" strokeWidth="2" />
+        </>
+      )}
+      {tone === "off" && <circle cx="8" cy="8" r="6" strokeDasharray="2.4 2.3" />}
+    </Glyph>
+  );
+}
+
+/**
+ * The version of the plugin, short: "plugin 2" for `0.1.0+plugin.2`, the
+ * whole version otherwise. The tooltip of the line has it in full.
+ */
+function shortPluginVersion(version: string): string {
+  const revision = /\+plugin\.(\d+)$/.exec(version);
+  return revision ? `plugin ${revision[1] ?? ""}` : `v${version}`;
+}
+
+interface StatusLineProps {
+  state: string;
+  tone: LineTone;
+  /** The state, in a word or two: the name of the icon. */
+  label: string;
+  /** Next to the name, dim. */
+  detail?: string;
+  /** The whole sentence, as the tooltip. */
+  title: string;
+  /** A problem the user should read, under the line. */
+  problem?: { text: string; tone: "error" | "warn" };
+  children?: ReactNode;
+}
+
+function StatusLine({ state, tone, label, detail, title, problem, children }: StatusLineProps) {
+  return (
+    <div className="claude-status" data-testid="claude-status" data-state={state}>
+      <div className="claude-status-line">
+        <span className="claude-status-summary" title={title}>
+          <span className="claude-status-name">Claude Code</span>
+          <IntegrationIcon tone={tone} label={label} />
+          {detail && <span className="claude-status-detail">{detail}</span>}
+        </span>
+        {children}
+      </div>
+      {problem && (
+        <p
+          className="claude-status-text"
+          data-tone={problem.tone}
+          data-testid="claude-status-problem"
+        >
+          {problem.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A small action at the end of the line. */
+function LineAction({
+  label,
+  testId,
+  ariaLabel,
+  title,
+  onClick,
+}: {
+  label: string;
+  testId?: string;
+  ariaLabel?: string;
+  title?: string;
+  onClick: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="line-action"
+      data-testid={testId}
+      aria-label={ariaLabel}
+      title={title ?? ariaLabel}
+      onClick={onClick}
+    >
+      {label}
+    </button>
+  );
+}
+
+/**
+ * The second line of the sidebar footer: where the integration stands, in
+ * a few words, and the one thing to do about it. A problem adds a line
+ * under it; removing the plugin is in the menu of the footer. Nothing
+ * while termx cannot tell.
  */
 export function ClaudeStatus() {
   const workbench = useWorkbench();
   const { state } = useClaudeIntegration();
   if (state.status !== "ready") return null;
   const info = state.info;
+  const checkAgain = (
+    <LineAction label="Check again" onClick={() => void workbench.claude.load()} />
+  );
 
   if (!info.claudeInstalled && info.plugin === "notInstalled") {
     return (
-      <div className="claude-status" data-testid="claude-status" data-state="claude-missing">
-        <p className="claude-status-text">
-          Claude Code status is off: Claude Code was not found on this computer. Install it to see
-          when each session needs you.
-        </p>
-        <button type="button" className="link-button" onClick={() => void workbench.claude.load()}>
-          Check again
-        </button>
-      </div>
+      <StatusLine
+        state="claude-missing"
+        tone="off"
+        label="off"
+        detail="not found"
+        title="Claude Code status is off: Claude Code was not found on this computer. Install it to see when each session needs you."
+      >
+        {checkAgain}
+      </StatusLine>
     );
   }
 
   switch (info.plugin) {
     case "installed":
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="installed">
-          <p className="claude-status-text">
-            Claude Code integration: installed{info.version ? ` v${info.version}` : ""} ·{" "}
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-remove"
-              onClick={workbench.openClaudeRemove}
-            >
-              Remove
-            </button>
-          </p>
-          <button
-            type="button"
-            className="link-button"
-            data-testid="claude-configure"
-            title="Opens a Claude Code session in the folder of the termx configuration, where you can ask Claude to change fonts, themes or keys"
+        <StatusLine
+          state="installed"
+          tone="ok"
+          label="installed"
+          detail={info.version ? shortPluginVersion(info.version) : undefined}
+          title={`Claude Code integration: installed${info.version ? ` v${info.version}` : ""}`}
+        >
+          <LineAction
+            label="Configure"
+            testId="claude-configure"
+            ariaLabel="Configure termx with Claude"
+            title="Configure termx with Claude: opens a Claude Code session in the folder of the termx configuration, where you can ask Claude to change fonts, themes or keys"
             onClick={() => void workbench.claude.configureWithClaude()}
-          >
-            Configure termx with Claude
-          </button>
-          <NotificationToggles />
-        </div>
+          />
+        </StatusLine>
       );
     case "outdated":
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="outdated">
-          <p className="claude-status-text">
-            Claude Code integration: an update is available
-            {info.version ? ` (installed v${info.version})` : ""} ·{" "}
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-update"
-              onClick={workbench.openClaudeSetup}
-            >
-              Update…
-            </button>{" "}
-            ·{" "}
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-remove"
-              onClick={workbench.openClaudeRemove}
-            >
-              Remove
-            </button>
-          </p>
-          <NotificationToggles />
-        </div>
+        <StatusLine
+          state="outdated"
+          tone="warning"
+          label="update available"
+          detail="update available"
+          title={`Claude Code integration: an update is available${info.version ? ` (installed v${info.version})` : ""}`}
+        >
+          <LineAction
+            label="Update…"
+            testId="claude-update"
+            ariaLabel="Update the Claude Code integration…"
+            onClick={workbench.openClaudeSetup}
+          />
+        </StatusLine>
       );
     case "error":
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="error">
-          <p className="claude-status-text" data-tone="error">
-            Claude Code integration has a problem
-            {info.error ? `: ${describeIntegrationError(info.error)}` : "."}
-          </p>
-          <p className="claude-status-text">
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-repair"
-              onClick={workbench.openClaudeSetup}
-            >
-              Repair…
-            </button>{" "}
-            ·{" "}
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-remove"
-              onClick={workbench.openClaudeRemove}
-            >
-              Remove
-            </button>
-          </p>
-        </div>
+        <StatusLine
+          state="error"
+          tone="danger"
+          label="problem"
+          detail="has a problem"
+          title="Claude Code integration has a problem"
+          problem={{
+            tone: "error",
+            text: info.error
+              ? describeIntegrationError(info.error)
+              : "termx cannot tell what is wrong.",
+          }}
+        >
+          <LineAction
+            label="Repair…"
+            testId="claude-repair"
+            ariaLabel="Repair the Claude Code integration…"
+            onClick={workbench.openClaudeSetup}
+          />
+        </StatusLine>
       );
     case "conflict":
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="conflict">
-          <p className="claude-status-text" data-tone="warn">
-            Claude Code status is off. {REFUSALS.conflict}
-          </p>
-          <button
-            type="button"
-            className="link-button"
-            onClick={() => void workbench.claude.load()}
-          >
-            Check again
-          </button>
-        </div>
+        <StatusLine
+          state="conflict"
+          tone="warning"
+          label="off"
+          detail="status is off"
+          title="Claude Code status is off"
+          problem={{ tone: "warn", text: REFUSALS.conflict }}
+        >
+          {checkAgain}
+        </StatusLine>
       );
     case "blocked":
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="blocked">
-          <p className="claude-status-text" data-tone="warn">
-            Claude Code integration: installed, but not running. {REFUSALS.blocked}
-          </p>
-          <p className="claude-status-text">
-            <button
-              type="button"
-              className="link-button"
-              onClick={() => void workbench.claude.load()}
-            >
-              Check again
-            </button>{" "}
-            ·{" "}
-            <button
-              type="button"
-              className="link-button"
-              data-testid="claude-remove"
-              onClick={workbench.openClaudeRemove}
-            >
-              Remove
-            </button>
-          </p>
-        </div>
+        <StatusLine
+          state="blocked"
+          tone="warning"
+          label="not running"
+          detail="not running"
+          title="Claude Code integration: installed, but not running"
+          problem={{ tone: "warn", text: `Installed, but not running. ${REFUSALS.blocked}` }}
+        >
+          {checkAgain}
+        </StatusLine>
       );
     default:
       return (
-        <div className="claude-status" data-testid="claude-status" data-state="not-installed">
-          <button
-            type="button"
-            className="link-button"
-            data-testid="claude-enable"
+        <StatusLine
+          state="not-installed"
+          tone="off"
+          label="off"
+          detail="status is off"
+          title={WHAT_IT_DOES}
+        >
+          <LineAction
+            label="Enable…"
+            testId="claude-enable"
+            ariaLabel="Enable Claude Code status…"
             title={WHAT_IT_DOES}
             onClick={workbench.openClaudeSetup}
-          >
-            Enable Claude Code status
-          </button>
-        </div>
+          />
+        </StatusLine>
       );
   }
 }
 
-/** When to send OS notifications, whether the system shows them, and a test. */
-function NotificationToggles() {
+/**
+ * When to send OS notifications, and a test: the content of the popover of
+ * the bell in the sidebar footer.
+ */
+export function NotificationSettingsPanel() {
   const workbench = useWorkbench();
   const settings = useNotificationSettings();
   const { permission, test, cooling } = useNotificationPermission();
@@ -431,28 +533,17 @@ function NotificationToggles() {
 
   return (
     <div className="notification-toggles">
-      <div className="notification-toggle-row">
-        <label className="toggle">
-          <input
-            type="checkbox"
-            data-testid="notify-waiting"
-            checked={settings.waiting}
-            onChange={(event) => {
-              workbench.notificationPrefs.set({ waiting: event.target.checked });
-            }}
-          />
-          Notify me when a session needs me
-        </label>
-        <button
-          type="button"
-          className="link-button"
-          data-testid="notify-test"
-          disabled={test === "sending" || cooling}
-          onClick={() => void store.sendTest()}
-        >
-          Send test notification
-        </button>
-      </div>
+      <label className="toggle">
+        <input
+          type="checkbox"
+          data-testid="notify-waiting"
+          checked={settings.waiting}
+          onChange={(event) => {
+            workbench.notificationPrefs.set({ waiting: event.target.checked });
+          }}
+        />
+        When a session needs me
+      </label>
       <label className="toggle">
         <input
           type="checkbox"
@@ -462,21 +553,17 @@ function NotificationToggles() {
             workbench.notificationPrefs.set({ done: event.target.checked });
           }}
         />
-        Also when a session is done
+        Also when it’s done
       </label>
-      {permission === "denied" && (
-        <p className="claude-status-text" data-tone="warn" data-testid="notify-denied">
-          Notifications are off in System Settings —{" "}
-          <button
-            type="button"
-            className="link-button"
-            data-testid="notify-open-settings"
-            onClick={() => void store.openSettings()}
-          >
-            Open settings
-          </button>
-        </p>
-      )}
+      <button
+        type="button"
+        className="button button-small notification-test"
+        data-testid="notify-test"
+        disabled={test === "sending" || cooling}
+        onClick={() => void store.sendTest()}
+      >
+        Send test notification
+      </button>
       {permission === "unbundled" && (
         <p className="claude-status-text" data-tone="warn" data-testid="notify-unbundled">
           Development build: macOS shows its notifications on behalf of Terminal, if at all. Build
@@ -491,5 +578,31 @@ function NotificationToggles() {
             : ""}
       </p>
     </div>
+  );
+}
+
+/**
+ * Notifications that the system blocks: said in the footer itself, not
+ * only in the popover, since nothing reaches the user meanwhile.
+ */
+export function NotificationsDenied() {
+  const workbench = useWorkbench();
+  const { permission } = useNotificationPermission();
+  if (permission !== "denied") return null;
+  return (
+    <p className="footer-notice" data-tone="warn" data-testid="notify-denied">
+      <WarningIcon size={12} className="footer-notice-icon" />
+      <span>
+        Notifications are off in System Settings —{" "}
+        <button
+          type="button"
+          className="link-button"
+          data-testid="notify-open-settings"
+          onClick={() => void workbench.notificationPermission.openSettings()}
+        >
+          Open settings
+        </button>
+      </span>
+    </p>
   );
 }
