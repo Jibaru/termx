@@ -168,15 +168,15 @@ export function SidebarFooter() {
       <DiagnosticsMessage status={diagnostics.status} />
       {menuAt && (
         <Menu
-          label="termx"
+          label="More actions"
           testId="footer-menu"
           items={items}
           at={menuAt}
           placement="above"
           anchor={moreButton}
-          onClose={() => {
+          onClose={(reason) => {
             setMenuAt(null);
-            moreButton.current?.focus();
+            if (reason !== "outside") moreButton.current?.focus();
           }}
         />
       )}

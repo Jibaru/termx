@@ -350,6 +350,9 @@ describe("the integration in the sidebar footer", () => {
     const status = screen.getByTestId("claude-status");
     expect(status).toHaveTextContent("Claude Code");
     expect(status).toHaveTextContent("update available");
+    // Said once to screen readers: by the icon, not again by the words.
+    expect(within(status).getByRole("img", { name: "update available" })).toBeInTheDocument();
+    expect(status.querySelector(".claude-status-detail")).toHaveAttribute("aria-hidden", "true");
     expect(within(status).getByTitle(/installed v0\.9\.0/)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("claude-update"));
     await flush();
@@ -549,7 +552,7 @@ describe("notifications in the sidebar footer", () => {
       "Test notification requested — if nothing appears, check System Settings.",
     );
     // Not again at once.
-    expect(screen.getByTestId("notify-test")).toBeDisabled();
+    expect(screen.getByTestId("notify-test")).toHaveAttribute("aria-disabled", "true");
   });
 
   it("sends no test notification while they are off, and points to the settings", async () => {

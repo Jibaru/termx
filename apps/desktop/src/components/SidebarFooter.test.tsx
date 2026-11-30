@@ -108,6 +108,31 @@ describe("the notifications popover", () => {
     expect(screen.queryByTestId("notifications-popover")).toBeNull();
   });
 
+  it("keeps the focus on the test button once sent, so Escape still closes it", async () => {
+    const fake = fakeClaude(INSTALLED, {}, { permission: "granted" });
+    await renderApp(shell(), { claude: fake });
+
+    const popover = await openNotifications();
+    const test = within(popover).getByTestId("notify-test");
+    test.focus();
+    fireEvent.click(test);
+    await flush();
+
+    expect(fake.callsOf("notify")).toHaveLength(1);
+    expect(test).toHaveAttribute("aria-disabled", "true");
+    expect(test).toBeEnabled();
+    expect(document.activeElement).toBe(test);
+    // A second press while it waits sends nothing.
+    fireEvent.click(test);
+    await flush();
+    expect(fake.callsOf("notify")).toHaveLength(1);
+
+    fireEvent.keyDown(test, { key: "Escape" });
+    await flush();
+    expect(screen.queryByTestId("notifications-popover")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("notifications-button"));
+  });
+
   it("closes when the focus leaves it", async () => {
     await renderApp(shell());
 
@@ -145,7 +170,7 @@ describe("the More actions menu", () => {
 
     const menu = await openFooterMenu();
     expect(more).toHaveAttribute("aria-expanded", "true");
-    expect(menu).toHaveAccessibleName("termx");
+    expect(menu).toHaveAccessibleName("More actions");
     const items = within(menu).getAllByRole("menuitem");
     expect(items.map((item) => item.textContent)).toEqual([
       "Open log folder",
@@ -164,6 +189,29 @@ describe("the More actions menu", () => {
     expect(screen.queryByTestId("footer-menu")).toBeNull();
     expect(more).toHaveAttribute("aria-expanded", "false");
     expect(document.activeElement).toBe(more);
+  });
+
+  it("leaves the focus alone when closed by a press elsewhere", async () => {
+    await renderApp(shell());
+    const more = screen.getByTestId("footer-more");
+
+    await openFooterMenu();
+    fireEvent.pointerDown(screen.getByTestId("claude-status"));
+    await flush();
+
+    expect(screen.queryByTestId("footer-menu")).toBeNull();
+    expect(document.activeElement).not.toBe(more);
+  });
+
+  it("gives the focus back to its button after Tab", async () => {
+    await renderApp(shell());
+
+    const menu = await openFooterMenu();
+    fireEvent.keyDown(menu, { key: "Tab" });
+    await flush();
+
+    expect(screen.queryByTestId("footer-menu")).toBeNull();
+    expect(document.activeElement).toBe(screen.getByTestId("footer-more"));
   });
 
   it("opens above its button, where the footer has room", async () => {

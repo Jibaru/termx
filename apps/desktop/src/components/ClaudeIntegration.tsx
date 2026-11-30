@@ -341,7 +341,15 @@ function StatusLine({ state, tone, label, detail, title, problem, children }: St
         <span className="claude-status-summary" title={title}>
           <span className="claude-status-name">Claude Code</span>
           <IntegrationIcon tone={tone} label={label} />
-          {detail && <span className="claude-status-detail">{detail}</span>}
+          {detail && (
+            <span
+              className="claude-status-detail"
+              // Read once: the icon already says it.
+              aria-hidden={detail === label ? true : undefined}
+            >
+              {detail}
+            </span>
+          )}
         </span>
         {children}
       </div>
@@ -530,6 +538,7 @@ export function NotificationSettingsPanel() {
   const settings = useNotificationSettings();
   const { permission, test, cooling } = useNotificationPermission();
   const store = workbench.notificationPermission;
+  const unavailable = test === "sending" || cooling;
 
   return (
     <div className="notification-toggles">
@@ -559,8 +568,12 @@ export function NotificationSettingsPanel() {
         type="button"
         className="button button-small notification-test"
         data-testid="notify-test"
-        disabled={test === "sending" || cooling}
-        onClick={() => void store.sendTest()}
+        // Not `disabled`: the button keeps the focus, and Escape still
+        // closes the popover.
+        aria-disabled={unavailable}
+        onClick={() => {
+          if (!unavailable) void store.sendTest();
+        }}
       >
         Send test notification
       </button>
