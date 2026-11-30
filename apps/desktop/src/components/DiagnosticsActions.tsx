@@ -1,27 +1,26 @@
-import { useState } from "react";
+import { type DiagnosticsStatus, useDiagnostics } from "../lib/useDiagnostics";
 
-import { describeError, exportDiagnostics, openLogFolder } from "../lib/ipc";
-
-type Status = { kind: "idle" } | { kind: "busy" } | { kind: "done" | "failed"; text: string };
+/** Where the bundle was saved, or why the last action failed. */
+export function DiagnosticsMessage({ status }: { status: DiagnosticsStatus }) {
+  if (status.kind !== "done" && status.kind !== "failed") return null;
+  return (
+    <p
+      className="diagnostics-status"
+      data-kind={status.kind}
+      data-testid="diagnostics-status"
+      role={status.kind === "failed" ? "alert" : "status"}
+    >
+      {status.text}
+    </p>
+  );
+}
 
 /**
- * Two small actions for getting the logs out of the app: open the log folder
- * and export a diagnostics bundle. A stand-in until the settings screen and
- * the command palette exist.
+ * The two actions as buttons, for the error fallback, where the sidebar
+ * and its menu are gone.
  */
 export function DiagnosticsActions() {
-  const [status, setStatus] = useState<Status>({ kind: "idle" });
-
-  const run = (action: () => Promise<string | null>) => {
-    setStatus({ kind: "busy" });
-    action()
-      .then((text) => {
-        setStatus(text === null ? { kind: "idle" } : { kind: "done", text });
-      })
-      .catch((error: unknown) => {
-        setStatus({ kind: "failed", text: describeError(error) });
-      });
-  };
+  const { status, openLogs, exportBundle } = useDiagnostics();
 
   return (
     <div className="diagnostics-actions">
@@ -30,9 +29,7 @@ export function DiagnosticsActions() {
           type="button"
           className="link-button"
           disabled={status.kind === "busy"}
-          onClick={() => {
-            run(() => openLogFolder().then(() => null));
-          }}
+          onClick={openLogs}
         >
           Open log folder
         </button>
@@ -40,22 +37,12 @@ export function DiagnosticsActions() {
           type="button"
           className="link-button"
           disabled={status.kind === "busy"}
-          onClick={() => {
-            run(() => exportDiagnostics().then((bundle) => `Saved ${bundle.path}`));
-          }}
+          onClick={exportBundle}
         >
           Export diagnostics
         </button>
       </div>
-      {(status.kind === "done" || status.kind === "failed") && (
-        <p
-          className="diagnostics-status"
-          data-kind={status.kind}
-          role={status.kind === "failed" ? "alert" : "status"}
-        >
-          {status.text}
-        </p>
-      )}
+      <DiagnosticsMessage status={status} />
     </div>
   );
 }
