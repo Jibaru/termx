@@ -159,6 +159,25 @@ at once. The bundle uses the same state directory as `pnpm dev`
 (`TERMX_STATE_DIR` changes it), so quit any other termx first. After the
 first answer, change it in System Settings › Notifications › termx.
 
+### Pictures of the README
+
+The GIFs and screenshots of the README, in `docs/assets/readme/`, are made
+from the real frontend, not drawn: `scripts/readme-assets/` runs it in
+headless Chromium with Playwright, on a made-up workspace, and answers its
+Tauri commands itself. Nothing starts termx, a shell or Claude Code, and
+nothing of yours is read. Regenerate them after a change to the window:
+
+```sh
+pnpm --filter @termx/readme-assets exec playwright install chromium   # once
+pnpm readme:assets              # everything
+pnpm readme:assets hero         # one: hero, attention, preview, stills, banner
+```
+
+It needs `ffmpeg` on the `PATH`. The sessions, the terminal output and the
+diffs are in `scripts/readme-assets/demo/fixture.ts`; what each recording
+does is in `scripts/readme-assets/generate.mjs`. Look at the result before
+committing it: every frame should be something termx really does.
+
 ## Repository layout
 
 ```text
@@ -168,6 +187,7 @@ deny.toml, about.toml      Licence policy of the dependencies, and how the notic
                            are collected (see Dependencies and licences)
 THIRD_PARTY_NOTICES.md     Licences of the dependencies we ship (generated)
 scripts/                   `pnpm notices` and `pnpm licenses:check`
+  readme-assets/           `pnpm readme:assets`: the pictures of the README
 .changeset/                Change files waiting for the next release
 crates/
   termx-core/              Core library. Must not depend on Tauri or any UI code
