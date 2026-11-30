@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { defaultBindings, PTY_RESERVED } from "./keybindings/keybindings";
 import type { Layout, Project, Session } from "./lib/ipc";
 import { flush, renderApp } from "./test/fakeWorkspace";
+import { openFooterMenu } from "./test/footer";
 import { session, singlePane, workspace } from "./test/workspaceFixtures";
 
 const app: Project = { key: "/work/app", name: "app", root: "/work/app", kind: "git" };
@@ -64,8 +65,9 @@ describe("the window", () => {
     expect(screen.getByRole("complementary", { name: "Sessions" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "termx" })).toBeInTheDocument();
     expect(await screen.findByText("core v0.0.0")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open log folder" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Export diagnostics" })).toBeInTheDocument();
+    const menu = await openFooterMenu();
+    expect(within(menu).getByRole("menuitem", { name: "Open log folder" })).toBeInTheDocument();
+    expect(within(menu).getByRole("menuitem", { name: "Export diagnostics" })).toBeInTheDocument();
   });
 
   it("opens a shell in an empty workspace", async () => {

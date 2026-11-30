@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useRef } from "react";
+import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
 
 export interface MenuItem {
   label: string;
@@ -6,22 +6,44 @@ export interface MenuItem {
   shortcut?: string | null;
   onSelect: () => void;
   danger?: boolean;
+  disabled?: boolean;
   testId?: string;
 }
 
 interface MenuProps {
   label: string;
   items: MenuItem[];
-  /** Where the menu opens, in window coordinates. */
+  /**
+   * Where the menu opens, in window coordinates: its top left corner, or
+   * its bottom left corner when it opens `above` that point.
+   */
   at: { x: number; y: number };
-  onClose: () => void;
+  placement?: "below" | "above";
+  /** The button that opened it: a press there is left to that button. */
+  anchor?: RefObject<HTMLElement | null>;
+  testId?: string;
+  /**
+   * Closes it, saying why: the focus goes back to where it was only after
+   * Escape, Tab or a choice, not after a press elsewhere.
+   */
+  onClose: (reason: MenuCloseReason) => void;
 }
+
+export type MenuCloseReason = "escape" | "tab" | "select" | "outside";
 
 /**
  * A small context menu: opens with its first item focused, moves with the
  * arrow keys, closes with Escape, a click elsewhere or a choice.
  */
-export function Menu({ label, items, at, onClose }: MenuProps) {
+export function Menu({
+  label,
+  items,
+  at,
+  placement = "below",
+  anchor,
+  testId = "context-menu",
+  onClose,
+}: MenuProps) {
   const menu = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
 
@@ -30,19 +52,26 @@ export function Menu({ label, items, at, onClose }: MenuProps) {
   });
 
   useEffect(() => {
-    menu.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+    // With every item disabled, the menu itself takes the focus, so that
+    // Escape and Tab still close it.
+    const first = menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
+    (first ?? menu.current)?.focus();
     const onPointer = (event: PointerEvent) => {
-      if (!menu.current?.contains(event.target as Node)) close.current();
+      const target = event.target as Node;
+      if (menu.current?.contains(target) || anchor?.current?.contains(target)) return;
+      close.current("outside");
     };
     window.addEventListener("pointerdown", onPointer, true);
     return () => {
       window.removeEventListener("pointerdown", onPointer, true);
     };
-  }, []);
+  }, [anchor]);
 
   const move = (event: KeyboardEvent, step: number) => {
     event.preventDefault();
-    const entries = [...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? [])];
+    const entries = [
+      ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
+    ];
     const index = entries.indexOf(document.activeElement as HTMLElement);
     entries[(index + step + entries.length) % entries.length]?.focus();
   };
@@ -53,15 +82,20 @@ export function Menu({ label, items, at, onClose }: MenuProps) {
       role="menu"
       aria-label={label}
       className="menu"
-      data-testid="context-menu"
-      style={{ left: at.x, top: at.y }}
+      tabIndex={-1}
+      data-testid={testId}
+      style={
+        placement === "above"
+          ? { left: at.x, bottom: window.innerHeight - at.y }
+          : { left: at.x, top: at.y }
+      }
       onKeyDown={(event) => {
         event.stopPropagation();
         if (event.key === "ArrowDown") move(event, 1);
         else if (event.key === "ArrowUp") move(event, -1);
         else if (event.key === "Escape" || event.key === "Tab") {
           event.preventDefault();
-          onClose();
+          onClose(event.key === "Escape" ? "escape" : "tab");
         }
       }}
     >
@@ -74,8 +108,9 @@ export function Menu({ label, items, at, onClose }: MenuProps) {
           className="menu-item"
           data-danger={item.danger ? true : undefined}
           data-testid={item.testId}
+          disabled={item.disabled}
           onClick={() => {
-            onClose();
+            onClose("select");
             item.onSelect();
           }}
         >

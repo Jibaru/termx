@@ -107,8 +107,8 @@ one), and links open with `xdg-open`.
 ### Updates
 
 termx looks for a new release when it starts and every six hours, and
-**Check for Updates…** (in the termx menu on macOS, at the bottom of the
-sidebar everywhere) looks now. It asks GitHub for the description of the
+**Check for Updates…** (in the termx menu on macOS, and the arrow button at
+the bottom of the sidebar everywhere) looks now. It asks GitHub for the description of the
 latest release and sends nothing about you.
 
 - On macOS, on Windows and with the AppImage, termx downloads the update in
@@ -135,7 +135,8 @@ install its Claude Code plugin, and shows the exact entries it would add to
 your Claude Code settings before you agree. The plugin is what lets termx
 show which session is working, waiting for you or done, and lets Claude
 change termx's settings for you. Nothing is installed if you say no, and
-**Remove**, at the bottom of the sidebar, takes it out again.
+**Remove Claude Code integration…**, in the **⋯** menu at the bottom of the
+sidebar, takes it out again.
 [Claude Code in termx](docs/claude-code.md) says exactly what it changes.
 
 ## Features
@@ -198,9 +199,10 @@ and what the plugin sends.
 
 The first time termx finds Claude Code it asks, with a banner, and shows
 the exact list of entries the plugin adds before you can install it.
-Hooks you already have are kept, and **Remove**, at the bottom of the
-sidebar, takes the plugin out again. If you said not now, **Enable Claude
-Code status** in the same place asks again. When another `termx` entry is
+Hooks you already have are kept, and **Remove Claude Code integration…**,
+in the **⋯** menu at the bottom of the sidebar, takes the plugin out again.
+If you said not now, **Enable…**, next to "Claude Code" at the bottom of
+the sidebar, asks again. When another `termx` entry is
 already in your Claude Code settings, or managed settings turn hooks off,
 termx says so there and installs nothing.
 
@@ -220,9 +222,9 @@ termx says so there and installs nothing.
   seconds: a new wait within that time is notified once they are over, if
   it still waits. Click a notification to go to the session. The icon of
   termx shows how many sessions wait, where the system shows such a badge.
-  "Notify me when a session needs me", at the bottom of the sidebar, turns
-  notifications off; "Also when a session is done" turns them on for
-  finished sessions.
+  The bell at the bottom of the sidebar opens the notification settings:
+  "When a session needs me" turns notifications off; "Also when it’s done"
+  turns them on for finished sessions.
 - A session whose state termx can no longer vouch for is shown dimmed,
   with when it last reported, and never as waiting.
 
@@ -230,8 +232,8 @@ termx says so there and installs nothing.
 
 With the integration installed, any Claude Code session in termx can change
 termx when you ask ("make the font bigger", "use a light theme"), through a
-skill, an MCP server and the `termx` command of the plugin; **Configure
-termx with Claude**, at the bottom of the sidebar, opens a session for it.
+skill, an MCP server and the `termx` command of the plugin; **Configure**,
+next to "Claude Code" at the bottom of the sidebar, opens a session for it.
 Every change is validated before it is written and applied at once. See
 [Configuring termx with Claude](docs/configure-with-claude.md), and the
 [socket protocol](docs/protocol.md) the command and the server speak.
@@ -366,7 +368,8 @@ uploaded.
 
 To report a problem:
 
-1. Click **Export diagnostics** at the bottom of the sidebar. termx saves a
+1. Choose **Export diagnostics** in the **⋯** menu at the bottom of the
+   sidebar. termx saves a
    zip of its logs and of facts about your system (versions, never the
    contents of your terminals) and shows where.
 2. Open the zip and skim it: it is plain text, and bug reports are public.

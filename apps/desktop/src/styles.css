@@ -756,6 +756,20 @@ body {
   color: #ffffff;
 }
 
+/* Dimmed, and never highlighted: it cannot be chosen. */
+.menu-item:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+.menu-item:disabled:hover {
+  background: none;
+}
+
+.menu-item[data-danger]:disabled:hover {
+  color: var(--color-danger);
+}
+
 .menu-shortcut {
   color: var(--color-text-muted);
   font-family: var(--font-ui);
@@ -1271,20 +1285,155 @@ body {
   font-size: 12px;
 }
 
+/* The footer of the sidebar: two lines, and one more only for what needs
+   the user. */
 .sidebar-footer {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px 12px 10px;
+  padding: 4px 8px 6px 12px;
   border-top: 1px solid var(--color-border);
+}
+
+.footer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.footer-bar .core-version {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.footer-actions {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+.footer-button {
+  position: relative;
+}
+
+.footer-button[aria-expanded="true"] {
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+
+/* Something waits behind the button: a new version, or blocked
+   notifications. */
+.footer-button[data-badge]::after {
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--color-surface);
+  border-radius: 50%;
+  background-color: var(--color-accent);
+  content: "";
+}
+
+.footer-button[data-badge="warn"]::after {
+  background-color: var(--color-warning);
 }
 
 .claude-status {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
   gap: 2px;
-  margin-top: 4px;
+  min-width: 0;
+}
+
+.claude-status-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  min-height: 22px;
+}
+
+.claude-status-summary {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.claude-status-name {
+  color: var(--color-text);
+}
+
+.claude-status-icon {
+  flex: none;
+}
+
+.claude-status-detail {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--color-muted);
+  text-overflow: ellipsis;
+}
+
+/* A small action at the end of a line of the footer. */
+.line-action {
+  flex: none;
+  padding: 1px 6px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 4px;
+  background: none;
+  color: var(--color-text-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.line-action:hover {
+  border-color: var(--color-indicator);
+  background-color: var(--color-hover);
+  color: var(--color-text);
+}
+
+.footer-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0;
+  font-size: 12px;
+}
+
+.footer-notice[data-tone="warn"] {
+  color: var(--color-warning);
+}
+
+.footer-notice-icon {
+  flex: none;
+  margin-top: 3px;
+}
+
+/* A panel over the footer, opened by one of its buttons. */
+.popover {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% - 2px);
+  left: 8px;
+  z-index: 30;
+  padding: 8px 10px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  background-color: var(--color-surface-raised);
 }
 
 .claude-status-text {
@@ -1304,14 +1453,12 @@ body {
 .notification-toggles {
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  align-items: flex-start;
+  gap: 4px;
 }
 
-.notification-toggle-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  column-gap: 8px;
+.notification-test {
+  margin-top: 2px;
 }
 
 .toggle {
@@ -1541,7 +1688,8 @@ body {
   border-color: var(--color-text-muted);
 }
 
-.button:disabled {
+.button:disabled,
+.button[aria-disabled="true"] {
   cursor: default;
   opacity: 0.5;
 }

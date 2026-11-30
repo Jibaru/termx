@@ -29,8 +29,8 @@ A launch can have three more files next to those:
 | `termx-<...>-<run id>-crash.log`  | A crash record that could not be written to the log itself because the log file was busy. Rare.                                                         |
 | `termx-<run id>.lock`             | Empty. termx keeps it locked while it runs, which tells other termx windows that its log files are in use. It is not part of the diagnostics bundle.    |
 
-**Open log folder** in the termx window opens this directory in your file
-manager. Setting the `TERMX_LOG_DIR` environment variable to a directory makes
+**Open log folder**, in the **⋯** menu at the bottom of the sidebar, opens
+this directory in your file manager. Setting the `TERMX_LOG_DIR` environment variable to a directory makes
 termx log there instead.
 
 ## What is recorded
@@ -344,7 +344,8 @@ file and empties it when it reaches twice its limit.
 
 ## Sending logs with a bug report
 
-1. In the termx window, click **Export diagnostics**. termx writes
+1. In the **⋯** menu at the bottom of the sidebar, choose **Export
+   diagnostics**. termx writes
    `termx-diagnostics-<UTC timestamp>.zip` to your Downloads folder, opens
    that folder and shows the path.
 2. **Open the zip and skim it before attaching it.** The replacements are

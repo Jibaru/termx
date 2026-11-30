@@ -246,3 +246,33 @@ export function SymlinkIcon(props: GlyphProps) {
     </Glyph>
   );
 }
+
+/** Notifications: a bell. */
+export function BellIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="bell" {...props}>
+      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.5H2.75Z" />
+      <path d="M6.5 14.25h3" />
+    </Glyph>
+  );
+}
+
+/** Notifications off: the bell, struck through. */
+export function BellOffIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="bell-off" {...props}>
+      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.5H2.75Z" />
+      <path d="M6.5 14.25h3M2 2l12 12" />
+    </Glyph>
+  );
+}
+
+/** A new version: an arrow down into a tray. */
+export function UpdateIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="update" {...props}>
+      <path d="M8 2v8M4.75 6.75 8 10l3.25-3.25" />
+      <path d="M2.25 10.5v1.75a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5V10.5" />
+    </Glyph>
+  );
+}
