@@ -169,24 +169,27 @@ its text (`msg`, `title`) is not valid base64 of UTF-8, or when that text
 holds a control character. The message it shows has the characters that
 could reorder or hide text removed, is cut to 200 characters, and is only
 ever shown as text, never as HTML. Notifications say what termx knows in
-its own words ("Waiting for you to sign in"), with the name of the session,
-and never the program's message; a program is held to the same limits as
+its own words ("Waiting for you to sign in"), with the project and the name
+you gave the session, or its number in the sidebar, never a title or a
+message the program set; a program is held to the same limits as
 Claude Code (see [Notifications](#notifications)), so it cannot notify more
 than once per wait, nor more often than once every 30 seconds per session.
 
 ## The plugin and the protocol together
 
-When both report, termx shows the most recent news: the time of a hook is
-when it ran, the time of a report is when termx read it from the output. A
-hook that ran before the last report never replaces it, even when it
-arrives later (hooks run in processes of their own and can arrive out of
-order), and a report never replaces a newer hook. Only a hook that says
-what the agent does counts as news. A state of the hooks that termx no
-longer vouches for (below) never hides a report. When one side has nothing
-to say, the other is shown.
+Once a program reports through the protocol, its reports are the authority
+on what it does. While its session holds a report that still holds,
+anything but a done or an error you have already seen, termx shows that
+report, whatever the hooks say. The hooks then only give what the protocol
+cannot: the conversation to resume, and the process of Claude Code to
+watch. When the program has nothing left to say (it never reported, or
+what it reported ended, was cleared or was seen), termx shows what the
+hooks say.
 
-The plugin is still what gives termx the conversation to resume, and the
-process of Claude Code to watch.
+The hooks are not compared with the reports by their time: hooks run in
+processes of their own and say nothing when you interrupt Claude Code, so a
+hook that ran just after the program said _idle_ would bring back a
+_working_ that nothing ends.
 
 ## How long a state lasts
 
@@ -195,10 +198,11 @@ process of Claude Code to watch.
   prints a new prompt, if it marks its prompts (`OSC 133;A`, which shells
   with shell integration print). The plugin's state ends the same way.
 - **Done and Error** stay, even after the process exits, until you have
-  seen the session: you pressed a key in its terminal (the answers the
-  terminal itself gives a program do not count), or clicked into its pane,
-  or showed it in the focused pane. They are then dimmed, and ask for
-  nothing, until the next report.
+  seen the session: you pressed a key, clicked or pasted in its terminal
+  (the answers the terminal itself gives a program, and the window gaining
+  or losing the focus, do not count), clicked into its pane, or picked it
+  for the focused pane. Resizing or splitting panes does not count. They
+  are then dimmed, and ask for nothing, until the next report.
 - **Idle** stays until it is replaced, and goes with the process.
 - A full reset of the terminal clears everything a program reported.
   Stopping or restarting the session forgets everything. Nothing of it is
@@ -213,10 +217,10 @@ While Claude asks for permission, the row says so until the tool runs,
 the turn ends, or you answer in the terminal (Enter, a number, or Escape).
 
 termx never guesses from the screen. The hooks say nothing when you
-interrupt Claude Code, so a state that comes from the plugin alone keeps
-one safety net: if it says it is working and then nothing is heard and
-nothing is printed for 60 seconds, the state becomes _unknown_. This net is
-off for a session whose program has reported through the protocol since it
-started: that program says _idle_ when it is interrupted, and needs no
-guess. Whatever the source, when the Claude Code process the hooks named is
-gone without saying goodbye, what the hooks said becomes _unknown_.
+interrupt Claude Code, so whenever what termx shows comes from the plugin,
+it keeps one safety net: if it says it is working and then nothing is heard
+and nothing is printed for 60 seconds, the state becomes _unknown_. What a
+program reports through the protocol is never guessed about: a program
+that reports says _idle_ when it is interrupted. Whatever the source, when
+the Claude Code process the hooks named is gone without saying goodbye,
+what the hooks said becomes _unknown_.
