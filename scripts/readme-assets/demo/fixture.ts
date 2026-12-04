@@ -458,6 +458,86 @@ export function shellScreen(): string {
   ].join("\r\n");
 }
 
+/** Claude Code says what it wrote: paths to rest the pointer on (the card shown on hover). */
+export function hoverScreen(): string {
+  return screen([
+    ...welcome(`${HOME}/termx-pty-batching`),
+    "",
+    ...prompt(["Write up the batching design, with a diagram, for the review."]),
+    "",
+    tool("Write", "docs/pty-batching.pdf"),
+    result(`Wrote ${bold("3")} pages`),
+    "",
+    tool("Write", "docs/architecture.png"),
+    result(`Wrote ${bold("1600×1000")} image`),
+    "",
+    `${dot()} The reader now reuses one buffer: see`,
+    "  crates/termx-core/src/pty/reader.rs:42 for the loop. I also removed",
+    "  docs/old-plan.md, which the new design replaces.",
+    "",
+    ...inputBox(IDLE_HINT),
+  ]);
+}
+
+/**
+ * A PDF of the batching design, three pages of text and boxes, with its
+ * cross-reference table counted from its bytes.
+ */
+export function designPdf(): ArrayBuffer {
+  const text = (x: number, y: number, size: number, words: string) =>
+    `BT /F1 ${String(size)} Tf ${String(x)} ${String(y)} Td (${words}) Tj ET`;
+  const box = (x: number, y: number, w: number, h: number, rgb: string) =>
+    `${rgb} rg ${String(x)} ${String(y)} ${String(w)} ${String(h)} re f`;
+  const first = [
+    box(0, 712, 612, 80, "0.07 0.15 0.24"),
+    "1 1 1 rg",
+    text(48, 744, 26, "PTY output batching"),
+    "0.1 0.1 0.1 rg",
+    text(48, 672, 13, "termx design note - review draft"),
+    text(48, 630, 12, "The reader reuses one 8 KiB buffer and gathers output into"),
+    text(48, 612, 12, "16 KiB batches, flushed when full or after 4 ms of quiet."),
+    box(48, 420, 150, 90, "0.0 0.69 1.0"),
+    box(231, 420, 150, 90, "0.37 0.84 0.0"),
+    box(414, 420, 150, 90, "1.0 0.69 0.0"),
+    "0.05 0.05 0.05 rg",
+    text(70, 460, 14, "PTY reader"),
+    text(268, 460, 14, "Batch"),
+    text(440, 460, 14, "Window"),
+    "0.4 0.4 0.4 rg",
+    text(48, 380, 11, "Figure 1. One buffer, one batch, one message per 16 KiB."),
+    text(48, 330, 12, "Results: 9x fewer IPC messages under heavy output."),
+  ].join("\n");
+  const other = (n: number) =>
+    [text(48, 740, 18, `Section ${String(n)}`), text(48, 700, 12, "Details of the design.")].join(
+      "\n",
+    );
+  const contents = [first, other(2), other(3)];
+  const objects: string[] = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    `<< /Type /Pages /Kids [${contents.map((_, i) => `${String(4 + i * 2)} 0 R`).join(" ")}] /Count ${String(contents.length)} >>`,
+    "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
+  ];
+  contents.forEach((content, i) => {
+    objects.push(
+      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${String(5 + i * 2)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Length ${String(content.length)} >>\nstream\n${content}\nendstream`,
+    );
+  });
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${String(index + 1)} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`;
+  const bytes = new Uint8Array(body.length);
+  for (let i = 0; i < body.length; i++) bytes[i] = body.charCodeAt(i) & 0xff;
+  return bytes.buffer;
+}
+
 // --- Changes and diffs -----------------------------------------------------
 
 export const PTY_CHANGES: GitRepoChanges = {

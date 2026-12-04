@@ -196,10 +196,64 @@ const FILES: Record<string, { path: string; diff: unknown }> = {
   "tok-mod": { path: fx.PTY_CHANGES.files[2]!.path, diff: fx.MOD_DIFF },
 };
 
+/**
+ * The files of the card shown on hover (`demo.hoverScene`): what
+ * `preview_peek` answers for each. The image is served by the capture
+ * script at the address WebView2 gives the termx-preview protocol.
+ */
+const HOVER_FILES: Record<string, { path: string; peek: () => unknown }> = {
+  "tok-design": {
+    path: "docs/pty-batching.pdf",
+    peek: () => ({
+      ...fileAt("docs/pty-batching.pdf"),
+      kind: "pdf",
+      mediaType: "application/pdf",
+      sizeBytes: fx.designPdf().byteLength,
+    }),
+  },
+  "tok-arch": {
+    path: "docs/architecture.png",
+    peek: () => ({
+      ...fileAt("docs/architecture.png"),
+      kind: "image",
+      mediaType: "image/png",
+      dimensions: { width: 1600, height: 1000 },
+      sizeBytes: 184_320,
+      imageUrl: "http://termx-preview.localhost/tok-arch?v=1",
+    }),
+  },
+  "tok-plan": {
+    path: "docs/old-plan.md",
+    peek: () => {
+      // eslint-disable-next-line @typescript-eslint/only-throw-error -- a CommandError, as Tauri rejects with
+      throw {
+        command: "preview_peek",
+        kind: "notFound",
+        message: "The file is not there any more.",
+      };
+    },
+  },
+};
+
+function fileAt(path: string) {
+  return {
+    path: `${fx.PTY_CHANGES.root}/${path}`,
+    displayPath: path,
+    lossy: false,
+    truncated: false,
+    modifiedAt: Date.now() - 90_000,
+  };
+}
+
+function peekPreview(args: Args): unknown {
+  const file = HOVER_FILES[args.token as string];
+  return file ? file.peek() : readPreview(args);
+}
+
 function resolvePaths(args: Args): unknown {
   return (args.candidates as string[]).map((candidate) => {
     const bare = candidate.replace(/:\d+(:\d+)?$/, "");
-    const entry = Object.entries(FILES).find(
+    const entry = Object.entries({ ...FILES, ...HOVER_FILES }).find(
       ([, file]) => file.path === bare || file.path.endsWith(`/${bare}`),
     );
     if (!entry) return { candidate, resolved: null };
@@ -306,6 +360,10 @@ function handle(command: string, args: Args): unknown {
       return resolvePaths(args);
     case "preview_read":
       return readPreview(args);
+    case "preview_peek":
+      return peekPreview(args);
+    case "preview_pdf":
+      return fx.designPdf();
     case "git_repo_changes":
       return fx.PTY_CHANGES;
     case "git_file_diff":
@@ -381,6 +439,13 @@ const demo = {
     spinners.auth = { verb: "Verifying", seconds: 4 };
     redraw("auth");
     demo.setAgent("auth", "working");
+  },
+  /** Claude Code lists what it wrote: paths for the card shown on hover. */
+  hoverScene(): void {
+    screens.pty = fx.hoverScreen;
+    spinners.pty = { verb: "", seconds: 0 };
+    redraw("pty");
+    demo.setAgent("pty", "done");
   },
   setTheme(id: string): void {
     config = withTheme(id);
