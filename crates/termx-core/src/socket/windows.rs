@@ -98,12 +98,17 @@ impl Listener {
                     }
                 }
             };
+            let peer = if connected {
+                client_process(&client)
+            } else {
+                None
+            };
             let shared = Arc::clone(&shared);
             let mut stop = stopped.clone();
             tokio::spawn(async move {
                 if connected {
                     tokio::select! {
-                        () = serve_connection(client, &shared) => {}
+                        () = serve_connection(client, &shared, peer) => {}
                         _ = stop.changed() => {}
                     }
                 }
@@ -111,6 +116,19 @@ impl Listener {
             });
         }
     }
+}
+
+/// The process at the other end of `pipe`, as the system tells it.
+#[allow(unsafe_code)]
+fn client_process(pipe: &NamedPipeServer) -> Option<u32> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+
+    let mut pid = 0u32;
+    // SAFETY: the handle is that of a connected pipe instance, open for the
+    // whole call; the identifier is written to a local.
+    let ok = unsafe { GetNamedPipeClientProcessId(pipe.as_raw_handle(), &raw mut pid) };
+    (ok != 0 && pid != 0).then_some(pid)
 }
 
 /// A security descriptor that grants every access to the current user,

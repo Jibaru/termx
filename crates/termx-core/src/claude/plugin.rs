@@ -10,6 +10,7 @@
 //!     hooks/hooks.json                  the hooks, which run bin/termx-cli-<hash> hook
 //!     .mcp.json                         the MCP server "termx": bin/termx-cli-<hash> mcp
 //!     skills/termx-config/SKILL.md      how to change the settings of termx
+//!     skills/termx-sessions/SKILL.md    titling this session, watching others
 //!     bin/termx-cli-<hash>[.exe]        a copy of termx-cli
 //!     bin/termx                         `termx`, on the PATH of the Bash tool
 //!     bin/termx.cmd                     the same, on Windows
@@ -60,6 +61,10 @@ const MCP_JSON: &str = include_str!("../../../../plugin/.mcp.json");
 /// The skill that tells Claude how to configure termx.
 const CONFIG_SKILL: &str = include_str!("../../../../plugin/skills/termx-config/SKILL.md");
 
+/// The skill that tells Claude to title its session, and how to watch
+/// other sessions.
+const SESSIONS_SKILL: &str = include_str!("../../../../plugin/skills/termx-sessions/SKILL.md");
+
 /// `termx` for the Bash tool, with `@TERMX_CLI_NAME@`.
 const TERMX_SCRIPT: &str = include_str!("../../../../plugin/bin/termx");
 
@@ -70,8 +75,11 @@ const TERMX_CMD: &str = include_str!("../../../../plugin/bin/termx.cmd");
 /// `mcp__plugin_termx_termx__<tool>`.
 pub const MCP_SERVER: &str = "termx";
 
-/// The name of the skill.
+/// The name of the skill about the configuration.
 pub const SKILL: &str = "termx-config";
+
+/// The name of the skill about sessions.
+pub const SESSIONS_SKILL_NAME: &str = "termx-sessions";
 
 /// The version written into the plugin: that of termx, and of the format of
 /// its files, so that a change to the plugin alone also counts as a new
@@ -82,7 +90,7 @@ pub fn version() -> String {
 }
 
 /// Raised whenever what termx writes in the plugin changes.
-const FORMAT: u32 = 2;
+const FORMAT: u32 = 3;
 
 /// One file of the plugin and what it holds.
 pub struct PluginFile {
@@ -167,6 +175,15 @@ pub fn files(dir: &Path, binary: &[u8]) -> Vec<PluginFile> {
         PluginFile {
             path: Path::new(NAME).join("skills").join(SKILL).join("SKILL.md"),
             content: CONFIG_SKILL.as_bytes().to_vec(),
+            executable: false,
+            named_by_content: false,
+        },
+        PluginFile {
+            path: Path::new(NAME)
+                .join("skills")
+                .join(SESSIONS_SKILL_NAME)
+                .join("SKILL.md"),
+            content: SESSIONS_SKILL.as_bytes().to_vec(),
             executable: false,
             named_by_content: false,
         },
@@ -312,13 +329,22 @@ mod tests {
     }
 
     #[test]
-    fn the_skill_has_the_front_matter_claude_code_reads() {
+    fn the_skills_have_the_front_matter_claude_code_reads() {
+        for (name, mentions) in [
+            (SKILL, "set_config"),
+            (SESSIONS_SKILL_NAME, "rename_session"),
+        ] {
+            check_skill(name, mentions);
+        }
+    }
+
+    fn check_skill(name: &str, mentions: &str) {
         let files = files(Path::new("/x"), b"binary");
         let skill = files
             .iter()
             .find(|file| {
                 file.path
-                    .ends_with(Path::new("skills").join(SKILL).join("SKILL.md"))
+                    .ends_with(Path::new("skills").join(name).join("SKILL.md"))
             })
             .unwrap();
         let text = std::str::from_utf8(&skill.content).unwrap();
@@ -330,7 +356,7 @@ mod tests {
             let (key, value) = line.split_once(": ").unwrap();
             assert!(fields.insert(key, value).is_none(), "{key} twice");
         }
-        assert_eq!(fields["name"], SKILL);
+        assert_eq!(fields["name"], name);
         // Listed with `when_to_use` in at most 1,536 characters.
         let listed = fields["description"].len() + fields["when_to_use"].len();
         assert!(listed < 1536, "{listed}");
@@ -349,7 +375,7 @@ mod tests {
         // Under 500 lines, and no angle brackets (shown escaped).
         assert!(text.lines().count() < 500);
         assert!(!front.contains('<') && !front.contains('>'));
-        assert!(body.contains("set_config"));
+        assert!(body.contains(mentions));
     }
 
     #[test]

@@ -18,6 +18,9 @@ import {
   type ClaudeIntegrationErrorKind,
   type ClaudePluginStatus,
   type NotificationClicked,
+  type McpApproved,
+  type SessionSendEnded,
+  type SessionSendRequested,
   type NotificationPermission,
   type RestartAnswer,
   UPDATE_STATES,
@@ -123,6 +126,7 @@ const SESSION_KEYS = {
   command: true,
   title: true,
   name: true,
+  taskTitle: true,
   autoTitle: true,
   project: true,
   git: true,
@@ -331,6 +335,28 @@ const NOTIFICATION_CLICKED_KEYS = {
   sessionId: true,
 } satisfies Record<keyof NotificationClicked, true>;
 
+const SEND_REQUESTED_KEYS = {
+  id: true,
+  sessionId: true,
+  sessionTitle: true,
+  sessionProject: true,
+  sessionKind: true,
+  callerId: true,
+  callerTitle: true,
+  text: true,
+  keys: true,
+  timeoutMs: true,
+} satisfies Record<keyof SessionSendRequested, true>;
+
+const SEND_ENDED_KEYS = {
+  id: true,
+} satisfies Record<keyof SessionSendEnded, true>;
+
+const MCP_APPROVED_KEYS = {
+  allowSend: true,
+  readAll: true,
+} satisfies Record<keyof McpApproved, true>;
+
 const NOTIFICATION_PERMISSIONS = [
   "granted",
   "denied",
@@ -440,6 +466,8 @@ const CONFIG_KEYS = {
   log: true,
   sessions: true,
   updates: true,
+  claude: true,
+  mcp: true,
 } satisfies Record<keyof Config, true>;
 
 const THEMES_KEYS = {
@@ -671,6 +699,9 @@ describe("the contract with the Rust side", () => {
     expect(typeof preview.note).toBe("string");
     for (const change of preview.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
+    expectKeys(contract.sendRequested, SEND_REQUESTED_KEYS);
+    expectKeys(contract.sendEnded, SEND_ENDED_KEYS);
+    expectKeys(contract.mcpApproved, MCP_APPROVED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
   });
 

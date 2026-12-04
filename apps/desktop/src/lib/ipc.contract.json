@@ -163,6 +163,9 @@
           "waiting_notify": true,
           "waiting_sound": false
         },
+        "claude": {
+          "auto_title": true
+        },
         "editor": {
           "command": []
         },
@@ -174,6 +177,10 @@
         "keybindings": {},
         "log": {
           "level": "info"
+        },
+        "mcp": {
+          "allow_send": false,
+          "read_scope": "project"
         },
         "preview": {
           "hover": true,
@@ -563,6 +570,9 @@
             "waiting_notify": true,
             "waiting_sound": false
           },
+          "claude": {
+            "auto_title": true
+          },
           "editor": {
             "command": []
           },
@@ -574,6 +584,10 @@
           "keybindings": {},
           "log": {
             "level": "info"
+          },
+          "mcp": {
+            "allow_send": false,
+            "read_scope": "project"
           },
           "preview": {
             "hover": true,
@@ -1051,6 +1065,7 @@
           "state": {
             "status": "running"
           },
+          "taskTitle": null,
           "terminalId": 7,
           "title": "Login work",
           "warning": null
@@ -1285,6 +1300,10 @@
       "message": "Your shell profile did not run the command: a file your shell reads when it starts (such as ~/.zshrc or ~/.bashrc) may start another shell, stop with an error or wait for an answer."
     }
   ],
+  "mcpApproved": {
+    "allowSend": true,
+    "readAll": false
+  },
   "notificationClicked": {
     "sessionId": "s-claude"
   },
@@ -1550,6 +1569,23 @@
       "running": 2
     }
   ],
+  "sendEnded": {
+    "id": 3
+  },
+  "sendRequested": {
+    "callerId": "s-claude",
+    "callerTitle": "Login work",
+    "id": 3,
+    "keys": [
+      "enter"
+    ],
+    "sessionId": "s-shell",
+    "sessionKind": "shell",
+    "sessionProject": "app",
+    "sessionTitle": "Dev server",
+    "text": "npm test",
+    "timeoutMs": 60000
+  },
   "snapshot": {
     "layout": {
       "focused": 2,
@@ -1641,6 +1677,7 @@
         "state": {
           "status": "running"
         },
+        "taskTitle": null,
         "terminalId": 7,
         "title": "Login work",
         "warning": null
@@ -1667,8 +1704,9 @@
         "state": {
           "status": "dormant"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       },
       {
@@ -1697,6 +1735,7 @@
         "state": {
           "status": "starting"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "ngrok http 3000",
         "warning": {
@@ -1732,6 +1771,7 @@
           "signal": null,
           "status": "exited"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "Claude Code",
         "warning": null
@@ -1761,8 +1801,9 @@
           "signal": "Hangup",
           "status": "exited"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       },
       {
@@ -1797,8 +1838,9 @@
         "state": {
           "status": "running"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": 9,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       }
     ]

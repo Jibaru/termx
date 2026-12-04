@@ -40,6 +40,7 @@ use termx_core::preview::{
     RepoChanges, Resolution, Resolved, TextEncoding,
 };
 
+use crate::claude::{SendEnded, SendRequested};
 use crate::commands::claude::ClaudePreview;
 use crate::commands::config::{ConfigChange, ImportedPrefs};
 use crate::commands::error::{CommandError, ErrorKind};
@@ -51,6 +52,7 @@ use crate::notify::permission::NotificationPermission;
 use crate::preview::PreviewChanged;
 use crate::terminal::SessionEvent;
 use crate::updates::{RestartAnswer, Status as UpdateStatus};
+use termx_core::control::McpApproved;
 
 /// Where the contract is kept, next to the types it guards.
 const CONTRACT_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/ipc.contract.json");
@@ -189,6 +191,7 @@ fn running_claude() -> Session {
         command: None,
         title: "Login work".to_owned(),
         name: Some("Login work".to_owned()),
+        task_title: None,
         auto_title: Some("Fix the login".to_owned()),
         project: git_project(),
         git: Some(GitInfo {
@@ -219,8 +222,9 @@ fn dormant_shell() -> Session {
         cwd: PathBuf::from("/work/notes"),
         live_cwd: None,
         command: None,
-        title: "Shell".to_owned(),
+        title: "Tidy the notes".to_owned(),
         name: None,
+        task_title: Some("Tidy the notes".to_owned()),
         auto_title: None,
         project: folder_project(),
         git: None,
@@ -654,6 +658,20 @@ fn contract() -> Value {
         "notificationClicked": NotificationClicked {
             session_id: "s-claude".to_owned(),
         },
+        "sendRequested": SendRequested {
+            id: 3,
+            session_id: "s-shell".to_owned(),
+            session_title: "Dev server".to_owned(),
+            session_project: "app".to_owned(),
+            session_kind: "shell".to_owned(),
+            caller_id: Some("s-claude".to_owned()),
+            caller_title: Some("Login work".to_owned()),
+            text: "npm test".to_owned(),
+            keys: vec!["enter".to_owned()],
+            timeout_ms: 60_000,
+        },
+        "sendEnded": SendEnded { id: 3 },
+        "mcpApproved": McpApproved { allow_send: true, read_all: false },
         "notificationPermission": [
             NotificationPermission::Granted,
             NotificationPermission::Denied,

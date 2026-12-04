@@ -78,6 +78,21 @@
         "sound_volume"
       ]
     },
+    "Claude": {
+      "description": "What termx lets Claude Code do in its own session.",
+      "properties": {
+        "auto_title": {
+          "default": true,
+          "description": "Whether Claude Code may give its own session a short title for the task it works on, shown in the sidebar. It never renames another session, and never replaces a name you gave: rename a session yourself to keep your name, clear the name to let Claude title it again.",
+          "title": "Claude titles its session",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "auto_title"
+      ]
+    },
     "CursorStyle": {
       "description": "The shape of the cursor.",
       "oneOf": [
@@ -668,6 +683,28 @@
         }
       ]
     },
+    "Mcp": {
+      "description": "What the tools of termx for Claude (its MCP server and the `termx` command) may do to other sessions. Only you can change these: tools may not, and a change made to the file outside Settings waits for you to confirm it in the window.",
+      "properties": {
+        "allow_send": {
+          "default": false,
+          "description": "Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it.",
+          "title": "Allow typing into other sessions",
+          "type": "boolean"
+        },
+        "read_scope": {
+          "$ref": "#/$defs/ReadScope",
+          "default": "project",
+          "description": "Which sessions Claude may read and wait on (`read_session`, `wait_for_session`) from a session: `project`, those of the same project (its background commands included), or `all`.",
+          "title": "Sessions Claude may read"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "read_scope",
+        "allow_send"
+      ]
+    },
     "OptionAsMeta": {
       "description": "Which Option keys are Meta, on macOS.",
       "oneOf": [
@@ -711,6 +748,21 @@
       "x-termx-order": [
         "hover",
         "hover_delay_ms"
+      ]
+    },
+    "ReadScope": {
+      "description": "Which sessions a program may read and wait on.",
+      "oneOf": [
+        {
+          "const": "project",
+          "description": "The sessions of the project of the session that asks, its background commands included.",
+          "type": "string"
+        },
+        {
+          "const": "all",
+          "description": "Every session.",
+          "type": "string"
+        }
       ]
     },
     "Renderer": {
@@ -898,6 +950,13 @@
       "description": "How termx tells you about a session that needs you, is done or failed while you look elsewhere: a notification of the system, a count on the icon of the app (the Dock on macOS, the taskbar on Windows, launchers that support it on Linux), and a short sound. Each status takes any combination of them.",
       "title": "Alerts"
     },
+    "claude": {
+      "$ref": "#/$defs/Claude",
+      "default": {
+        "auto_title": true
+      },
+      "title": "Claude Code"
+    },
     "editor": {
       "$ref": "#/$defs/Editor",
       "default": {
@@ -926,6 +985,14 @@
         "level": "info"
       },
       "title": "Log"
+    },
+    "mcp": {
+      "$ref": "#/$defs/Mcp",
+      "default": {
+        "allow_send": false,
+        "read_scope": "project"
+      },
+      "title": "Tools for Claude (MCP)"
     },
     "preview": {
       "$ref": "#/$defs/Preview",
@@ -1010,6 +1077,8 @@
     "keybindings",
     "log",
     "sessions",
-    "updates"
+    "updates",
+    "claude",
+    "mcp"
   ]
 }

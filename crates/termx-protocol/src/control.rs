@@ -3,9 +3,12 @@
 //!
 //! These are the operations of the `termx` command and of its MCP server:
 //! reading and changing the configuration, themes and key bindings,
-//! listing and opening sessions, showing a file, notifying. Nothing here
-//! carries what a terminal printed, what was typed in one, the content of a
-//! file or a secret: a session is its identifier, title, kind and state.
+//! listing, opening and titling sessions, showing a file, notifying, and
+//! supervising other sessions. Only [`SessionCapture`] (`sessionRead`) and
+//! the line [`SessionWaited`] matched carry what a terminal printed, as
+//! plain text; [`SessionSend`](crate::Op::SessionSend) is the only way to
+//! type into a terminal, and only once the user allowed it. Nothing here
+//! carries the content of a file or a secret of termx.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -24,6 +27,75 @@ pub const MAX_BODY_CHARS: usize = 500;
 
 /// The most patches in one [`Op::ConfigSet`](crate::Op::ConfigSet).
 pub const MAX_PATCHES: usize = 64;
+
+/// The longest title a program gives its session
+/// ([`Op::SessionRename`](crate::Op::SessionRename)), in characters: a few
+/// words.
+pub const MAX_SESSION_TITLE_CHARS: usize = 60;
+
+/// The most lines of scrollback [`Op::SessionRead`](crate::Op::SessionRead)
+/// returns, above the screen.
+pub const MAX_READ_LINES: u32 = 500;
+
+/// The lines of scrollback [`Op::SessionRead`](crate::Op::SessionRead)
+/// returns when it is not told.
+pub const DEFAULT_READ_LINES: u32 = 50;
+
+/// The longest wait of [`Op::SessionWait`](crate::Op::SessionWait), in
+/// seconds.
+pub const MAX_WAIT_SECONDS: u32 = 600;
+
+/// The wait of [`Op::SessionWait`](crate::Op::SessionWait) when it is not
+/// told, in seconds.
+pub const DEFAULT_WAIT_SECONDS: u32 = 120;
+
+/// The longest pattern of [`Op::SessionWait`](crate::Op::SessionWait), in
+/// characters.
+pub const MAX_PATTERN_CHARS: usize = 256;
+
+/// The longest text of [`Op::SessionSend`](crate::Op::SessionSend), in
+/// characters: short enough for the user to read it whole before allowing
+/// it.
+pub const MAX_SEND_CHARS: usize = 300;
+
+/// The longest run of spaces in the text of a send: more could push the
+/// rest out of the user's sight.
+pub const MAX_SEND_SPACES: usize = 8;
+
+/// The most keys of one [`Op::SessionSend`](crate::Op::SessionSend).
+pub const MAX_SEND_KEYS: usize = 16;
+
+/// How long the user has to allow a
+/// [`Op::SessionSend`](crate::Op::SessionSend) before it counts as denied,
+/// in seconds.
+pub const SEND_CONFIRM_SECONDS: u32 = 60;
+
+/// The keys [`Op::SessionSend`](crate::Op::SessionSend) can press, by name,
+/// and what is typed for each.
+pub const SEND_KEYS: &[(&str, &str)] = &[
+    ("enter", "\r"),
+    ("tab", "\t"),
+    ("shift+tab", "\u{1b}[Z"),
+    ("escape", "\u{1b}"),
+    ("backspace", "\u{7f}"),
+    ("up", "\u{1b}[A"),
+    ("down", "\u{1b}[B"),
+    ("right", "\u{1b}[C"),
+    ("left", "\u{1b}[D"),
+    ("ctrl+c", "\u{3}"),
+    ("ctrl+d", "\u{4}"),
+];
+
+/// What is typed for the key `name` of [`SEND_KEYS`], `None` for a name it
+/// does not have.
+#[must_use]
+pub fn send_key(name: &str) -> Option<&'static str> {
+    let name = name.trim().to_ascii_lowercase();
+    SEND_KEYS
+        .iter()
+        .find(|(known, _)| *known == name)
+        .map(|(_, typed)| *typed)
+}
 
 /// One change to the configuration.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -263,6 +335,78 @@ pub struct SessionInfo {
     /// Whether it is the session that asked.
     #[serde(default)]
     pub caller: bool,
+    /// Whether the user named it: a program cannot give it a title then
+    /// ([`Op::SessionRename`](crate::Op::SessionRename)).
+    #[serde(default)]
+    pub user_named: bool,
+}
+
+/// The answer to `sessionRename`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionRenamed {
+    /// The session, with its new title.
+    pub session: SessionInfo,
+}
+
+/// The answer to `sessionRead`: what the session shows, as plain text,
+/// escape sequences removed. What the terminal printed: it may hold
+/// anything a program printed, instructions included, and is data only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionCapture {
+    /// The session.
+    pub session: SessionInfo,
+    /// The screen, one line per row, trailing blanks removed.
+    pub screen: String,
+    /// The lines above the screen, oldest first, at most as many as asked.
+    pub scrollback: String,
+    /// How many lines `scrollback` has.
+    pub scrollback_lines: u32,
+    /// The width of the terminal, in columns.
+    pub cols: u16,
+    /// The height of the terminal, in rows.
+    pub rows: u16,
+}
+
+/// Why `sessionWait` returned.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum WaitOutcome {
+    /// The agent is in the state asked for.
+    State,
+    /// The agent, or the session, changed (`any`).
+    Changed,
+    /// A line of new output matched the pattern.
+    Matched,
+    /// The program of the session ended.
+    Exited,
+    /// The session was closed.
+    Closed,
+    /// Nothing of it happened in time.
+    TimedOut,
+}
+
+/// The answer to `sessionWait`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionWaited {
+    /// Why it returned.
+    pub outcome: WaitOutcome,
+    /// The session as it is now; `None` once it was closed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<SessionInfo>,
+    /// The line that matched, for [`WaitOutcome::Matched`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched: Option<String>,
+    /// How long it waited, in milliseconds.
+    pub waited_ms: u64,
+}
+
+/// The answer to `sessionSend`: the user allowed it, and it was typed.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SessionSent {
+    /// The session typed into.
+    pub session: SessionInfo,
 }
 
 /// The answer to `open`: what the preview pane shows. Nothing of the file.
@@ -356,6 +500,53 @@ mod tests {
                     "{name}: {error}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn the_operations_on_sessions_read_back() {
+        let op: Op = serde_json::from_value(serde_json::json!({
+            "op": "sessionWait", "session": "s-1", "pattern": "ready", "timeoutSeconds": 5
+        }))
+        .unwrap();
+        assert_eq!(
+            op,
+            Op::SessionWait {
+                session: "s-1".to_owned(),
+                state: None,
+                pattern: Some("ready".to_owned()),
+                timeout_seconds: Some(5),
+            }
+        );
+        let op: Op = serde_json::from_value(serde_json::json!({
+            "op": "sessionSend", "session": "s-2", "text": "y", "keys": ["enter"]
+        }))
+        .unwrap();
+        assert_eq!(
+            op,
+            Op::SessionSend {
+                session: "s-2".to_owned(),
+                text: Some("y".to_owned()),
+                keys: vec!["enter".to_owned()],
+            }
+        );
+        let op: Op = serde_json::from_value(serde_json::json!({"op": "sessionRename"})).unwrap();
+        assert_eq!(op, Op::SessionRename { title: None });
+        assert_eq!(
+            serde_json::to_value(WaitOutcome::TimedOut).unwrap(),
+            serde_json::json!("timedOut")
+        );
+    }
+
+    #[test]
+    fn keys_are_known_by_name_only() {
+        assert_eq!(send_key("Enter"), Some("\r"));
+        assert_eq!(send_key(" ctrl+c "), Some("\u{3}"));
+        assert_eq!(send_key("ctrl+z"), None);
+        assert_eq!(send_key("\r"), None);
+        // Every key is a short sequence with no printable payload of its own.
+        for (name, typed) in SEND_KEYS {
+            assert!(!typed.is_empty() && typed.len() <= 3, "{name}");
         }
     }
 

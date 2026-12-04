@@ -459,3 +459,48 @@ mod windows {
         assert!(options.create(address).is_err());
     }
 }
+
+#[test]
+fn the_handler_learns_which_process_connected() {
+    /// The caller each request named, and the process that sent it.
+    type Seen = Arc<Mutex<Vec<(Option<String>, Option<u32>)>>>;
+    struct Peers(Seen);
+    impl termx_core::socket::Handler for Peers {
+        fn handle(&self, _: Op) -> Response {
+            unreachable!()
+        }
+        fn handle_request(&self, request: termx_core::socket::Incoming) -> Response {
+            self.0
+                .lock()
+                .unwrap()
+                .push((request.caller.clone(), request.peer));
+            Response::with_result(&serde_json::json!({}))
+        }
+    }
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    #[cfg(unix)]
+    let dir = socket_dir();
+    #[cfg_attr(not(unix), allow(unused_mut))]
+    let mut config = ServerConfig::default();
+    #[cfg(unix)]
+    {
+        config.dir = Some(dir.path().join("run"));
+    }
+    let server = Server::start(Arc::new(Peers(Arc::clone(&seen))), config).unwrap();
+
+    // Whatever the request says about its caller, the process is the
+    // system's word.
+    let response = send(
+        &server,
+        Request::new(server.ticket(), Op::SessionList)
+            .from_session("s-someone-else")
+            .to_line(),
+    );
+
+    assert!(response.ok, "{response:?}");
+    let seen = seen.lock().unwrap().clone();
+    assert_eq!(
+        seen,
+        [(Some("s-someone-else".to_owned()), Some(std::process::id()))]
+    );
+}

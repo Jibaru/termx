@@ -40,7 +40,7 @@ fn main() -> ExitCode {
         Some("mcp") => {
             let env = |name: &str| std::env::var(name).ok();
             let stdin = std::io::stdin().lock();
-            let stdout = std::io::stdout().lock();
+            let stdout = std::io::stdout();
             return match mcp::serve(stdin, stdout, &env) {
                 Ok(()) => ExitCode::SUCCESS,
                 Err(_) => ExitCode::FAILURE,

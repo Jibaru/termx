@@ -1,26 +1,112 @@
 //! A termx for the tests: the real socket and controller, a configuration
-//! in memory, an empty home directory.
+//! in memory, an empty home directory, and a window whose terminals are
+//! recorded output.
 
 #![allow(clippy::unwrap_used, dead_code)]
 
+use std::collections::HashMap;
 use std::io::Write;
 use std::process::{Command, Output, Stdio};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use termx_core::config::{ConfigPaths, Platform};
 use termx_core::control::configure::{ConfigApi, Recording, TermxConfig};
-use termx_core::control::{ConfigService, Controller, NoUi};
-use termx_core::socket::{Server, ServerConfig};
-use termx_core::workspace::{NewSession, Session, SessionKind, Workspace, WorkspaceConfig};
+use termx_core::control::{
+    ConfigService, Confirmation, Controller, McpApproved, OpenedPreview, SendRequest,
+    TerminalOutput, Ui, UiError,
+};
+use termx_core::session::ReplayBuffer;
+use termx_core::socket::{Hangup, Server, ServerConfig};
+use termx_core::workspace::{
+    LaunchMode, NewSession, Session, SessionKey, SessionKind, Workspace, WorkspaceConfig,
+};
 
 pub const BINARY: &str = env!("CARGO_BIN_EXE_termx-cli");
 
+/// How long the user has to allow a send, in these tests.
+pub const CONFIRM: Duration = Duration::from_secs(2);
+
+/// A window with no notifications nor preview pane, whose terminals print
+/// what a test says, and whose user answers sends as a test says.
+#[derive(Default)]
+pub struct Window {
+    pub outputs: Mutex<HashMap<u64, ReplayBuffer>>,
+    pub processes: Mutex<HashMap<u64, u32>>,
+    pub typed: Mutex<Vec<(u64, Vec<u8>)>>,
+    pub asked: Mutex<Vec<SendRequest>>,
+    /// `None`: the user never answers.
+    pub answer: Mutex<Option<Confirmation>>,
+    /// How many questions were withdrawn because their client went away.
+    pub withdrawn: Mutex<usize>,
+}
+
+impl Ui for Window {
+    fn notify(&self, _: &str, _: &str, _: Option<&SessionKey>) {}
+
+    fn open_preview(&self, _: &SessionKey, _: &str) -> Result<OpenedPreview, UiError> {
+        Err(UiError::Unavailable(
+            "this termx has no window to show the file in".to_owned(),
+        ))
+    }
+
+    fn terminal_output(&self, terminal: u64) -> Option<TerminalOutput> {
+        let outputs = self.outputs.lock().unwrap();
+        let buffer = outputs.get(&terminal)?;
+        Some(TerminalOutput {
+            output: buffer.output(),
+            total: buffer.total(),
+            cols: 80,
+            rows: 6,
+        })
+    }
+
+    fn terminal_output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)> {
+        let outputs = self.outputs.lock().unwrap();
+        let buffer = outputs.get(&terminal)?;
+        Some((buffer.since(total), buffer.total()))
+    }
+
+    fn terminal_process(&self, terminal: u64) -> Option<u32> {
+        self.processes.lock().unwrap().get(&terminal).copied()
+    }
+
+    fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), UiError> {
+        self.typed.lock().unwrap().push((terminal, bytes.to_vec()));
+        Ok(())
+    }
+
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
+        self.asked.lock().unwrap().push(request.clone());
+        let answer = self.answer.lock().unwrap().clone();
+        if let Some(answer) = answer {
+            return answer;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if hangup.is_set() {
+                *self.withdrawn.lock().unwrap() += 1;
+                return Confirmation::Cancelled;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Confirmation::TimedOut
+    }
+}
+
 pub struct Termx {
+    pub controller: Arc<Controller>,
     pub server: Server,
     pub workspace: Arc<Workspace>,
     pub config: Arc<Recording<termx_core::config::ConfigService>>,
     pub session: Session,
     pub home: tempfile::TempDir,
+    pub window: Arc<Window>,
 }
 
 pub fn termx() -> Termx {
@@ -36,28 +122,41 @@ pub fn termx() -> Termx {
         ConfigPaths::new(home.path().join(".config").join("termx")),
         Platform::current(),
     )));
+    let window = Arc::new(Window::default());
     let controller = Controller::new(
         &workspace,
         Some(Arc::new(TermxConfig::new(Arc::clone(&config))) as Arc<dyn ConfigService>),
-        Arc::new(NoUi),
+        Arc::clone(&window) as Arc<dyn Ui>,
     )
-    .with_home(Some(home.path().to_owned()));
+    .with_home(Some(home.path().to_owned()))
+    .with_supervision_timing(
+        Duration::from_millis(10),
+        Duration::from_millis(100),
+        CONFIRM,
+    );
     #[cfg_attr(not(unix), allow(unused_mut))]
     let mut server_config = ServerConfig::default();
     #[cfg(unix)]
     {
         server_config.dir = Some(home.path().join("run"));
     }
-    let server = Server::start(Arc::new(controller), server_config).unwrap();
+    let controller = Arc::new(controller);
+    let server = Server::start(
+        Arc::clone(&controller) as Arc<dyn termx_core::socket::Handler>,
+        server_config,
+    )
+    .unwrap();
     let session = workspace
         .create_session(NewSession::new(SessionKind::Claude, home.path()))
         .unwrap();
     Termx {
+        controller,
         server,
         workspace,
         config,
         session,
         home,
+        window,
     }
 }
 
@@ -77,6 +176,65 @@ impl Termx {
                 .join("config.toml"),
         )
         .ok()
+    }
+
+    /// Starts `session` on the terminal `terminal`, whose process is
+    /// `process`: this test, for the session the commands run in.
+    pub fn start(&self, session: &Session, terminal: u64, process: u32) -> Session {
+        let launch = self
+            .workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        assert!(
+            self.workspace
+                .terminal_started(&session.id, launch.generation, terminal)
+        );
+        self.window
+            .processes
+            .lock()
+            .unwrap()
+            .insert(terminal, process);
+        self.print(terminal, b"");
+        self.workspace.session(&session.id).unwrap()
+    }
+
+    /// A new session of `kind`, started on `terminal` by a process that is
+    /// none of this test's.
+    pub fn other(&self, kind: SessionKind, terminal: u64) -> Session {
+        let session = self
+            .workspace
+            .create_session(NewSession::new(kind, self.home.path()))
+            .unwrap();
+        self.start(&session, terminal, u32::MAX - 7)
+    }
+
+    /// `bytes`, printed by the terminal `terminal`.
+    pub fn print(&self, terminal: u64, bytes: &[u8]) {
+        self.window
+            .outputs
+            .lock()
+            .unwrap()
+            .entry(terminal)
+            .or_default()
+            .push(bytes);
+    }
+
+    /// Turns typing into other sessions on, in the file and confirmed in
+    /// the window.
+    pub fn allow_sends(&self) {
+        self.user_config("[mcp]\nallow_send = true\n");
+        self.controller.mcp_approval().set(McpApproved {
+            allow_send: true,
+            read_all: false,
+        });
+    }
+
+    /// Writes `text` as config.toml, as the user would, and reloads it.
+    pub fn user_config(&self, text: &str) {
+        let dir = self.home.path().join(".config").join("termx");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("config.toml"), text).unwrap();
+        self.config.inner().reload();
     }
 
     /// The variables termx gives the programs of this session.

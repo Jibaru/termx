@@ -445,3 +445,48 @@ fn an_older_termx_is_said_to_be_older() {
     assert_eq!(sent["v"], 2);
     assert_eq!(sent["caller"], "s-1");
 }
+
+#[test]
+fn a_session_is_titled_read_waited_on_and_not_typed_into_while_off() {
+    let termx = termx();
+    termx.start(&termx.session, 1, std::process::id());
+    let other = termx.other(termx_core::workspace::SessionKind::Shell, 2);
+    termx.print(2, b"one\r\ntwo\r\n$ ");
+    let id = other.id.to_string();
+
+    let renamed = termx.run(&["session", "rename", "Review the parser"]);
+    assert_eq!(renamed.status.code(), Some(0), "{}", stderr(&renamed));
+    assert_eq!(stdout(&renamed).trim(), "Review the parser");
+    let long = "x".repeat(61);
+    let refused = termx.run(&["session", "rename", &long]);
+    assert_eq!(refused.status.code(), Some(4), "{}", stderr(&refused));
+
+    let read = termx.run(&["session", "read", &id]);
+    assert_eq!(read.status.code(), Some(0), "{}", stderr(&read));
+    assert_eq!(stdout(&read), "one\ntwo\n$\n");
+
+    let waited = termx.run(&[
+        "session",
+        "wait",
+        &id,
+        "--pattern",
+        "never",
+        "--timeout",
+        "1",
+    ]);
+    assert_eq!(waited.status.code(), Some(1), "{}", stderr(&waited));
+    assert!(
+        stdout(&waited).contains("nothing happened"),
+        "{}",
+        stdout(&waited)
+    );
+
+    let sent = termx.run(&["session", "send", &id, "ls", "--key", "enter"]);
+    assert_eq!(sent.status.code(), Some(6), "{}", stderr(&sent));
+    assert!(
+        stderr(&sent).contains("mcp.allow_send"),
+        "{}",
+        stderr(&sent)
+    );
+    assert!(termx.window.asked.lock().unwrap().is_empty());
+}

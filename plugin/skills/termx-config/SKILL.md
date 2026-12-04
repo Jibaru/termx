@@ -36,8 +36,9 @@ errors is not used; its last good version stays in effect.
 4. **Settings you cannot change**: `shell.*` and `editor.*` (they choose
    the programs termx runs, so changing them could run anything in every new
    session), `version` (the format of the file, which termx manages) and
-   `log.*` (what termx records) and `updates.*` (whether termx learns of
-   its security fixes). termx refuses them to tools
+   `log.*` (what termx records), `updates.*` (whether termx learns of
+   its security fixes) and `mcp.*` (whether you may type into other
+   sessions). termx refuses them to tools
    (`requiresUser`, exit status 6). Ask the user to change them in termx
    Settings, and say why; never work around it (no hand edit, no other
    tool). You can still read them.

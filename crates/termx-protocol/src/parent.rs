@@ -47,6 +47,106 @@ pub fn claude_process() -> Option<u32> {
     None
 }
 
+/// How many processes up [`descends_from`] looks.
+pub const MAX_ANCESTRY: usize = 32;
+
+/// Whether the process `pid` is `ancestor`, or was started by it, directly
+/// or through at most [`MAX_ANCESTRY`] processes. `None` when this system
+/// does not tell the parents of processes.
+///
+/// termx uses it to check that a program that says it runs in a session
+/// does: its process descends from the process of that terminal.
+#[must_use]
+pub fn descends_from(pid: u32, ancestor: u32) -> Option<bool> {
+    ancestry(pid).map(|line| line.contains(&ancestor))
+}
+
+/// `pid`, its parent, the parent of that... at most [`MAX_ANCESTRY`] up,
+/// nearest first. `None` when this system does not tell the parents of
+/// processes.
+///
+/// On Windows a process keeps the identifier of its parent after that
+/// parent ended, and the identifier can be given to a new process: a
+/// parent that started after its child is not its parent, and ends the
+/// line there.
+#[must_use]
+pub fn ancestry(pid: u32) -> Option<Vec<u32>> {
+    if cfg!(not(any(target_os = "linux", target_os = "macos", windows))) {
+        return None;
+    }
+    let mut line = vec![pid];
+    let mut current = pid;
+    for _ in 0..MAX_ANCESTRY {
+        if current <= 1 {
+            break;
+        }
+        match parent_of(current) {
+            // A parent of its own (the idle process of Windows) ends it.
+            Some((parent, _)) if parent != current && parent != 0 => {
+                if !started_before(parent, current) {
+                    break;
+                }
+                line.push(parent);
+                current = parent;
+            }
+            _ => break,
+        }
+    }
+    Some(line)
+}
+
+/// Whether `parent` started no later than `child`: always on Linux and
+/// macOS, where a process that loses its parent is given another one.
+#[cfg(not(windows))]
+fn started_before(_parent: u32, _child: u32) -> bool {
+    true
+}
+
+/// Whether `parent` started no later than `child`, by their creation
+/// times. A process whose time cannot be read is not trusted as a parent.
+#[cfg(windows)]
+fn started_before(parent: u32, child: u32) -> bool {
+    match (created(parent), created(child)) {
+        (Some(parent), Some(child)) => parent <= child,
+        _ => false,
+    }
+}
+
+/// When `pid` started, in 100 ns since 1601.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn created(pid: u32) -> Option<u64> {
+    use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
+    use windows_sys::Win32::System::Threading::{
+        GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+
+    // SAFETY: plain call; the handle is closed below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        return None;
+    }
+    let zero = FILETIME {
+        dwLowDateTime: 0,
+        dwHighDateTime: 0,
+    };
+    let (mut creation, mut exit, mut kernel, mut user) = (zero, zero, zero, zero);
+    // SAFETY: the handle is open; the times are written to locals.
+    let ok = unsafe {
+        GetProcessTimes(
+            handle,
+            &raw mut creation,
+            &raw mut exit,
+            &raw mut kernel,
+            &raw mut user,
+        )
+    };
+    // SAFETY: the handle is open and owned here.
+    unsafe { CloseHandle(handle) };
+    (ok != 0)
+        .then(|| (u64::from(creation.dwHighDateTime) << 32) | u64::from(creation.dwLowDateTime))
+}
+
 /// Whether `name`, the name of a program with or without `.exe`, is one
 /// of [`SHELLS`].
 fn is_shell(name: &str) -> bool {
@@ -179,6 +279,29 @@ mod tests {
         for program in ["claude", "node", "node.exe", "claude.exe", "bashful"] {
             assert!(!is_shell(program), "{program}");
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_process_descends_from_its_parents_and_from_itself_only() {
+        let me = std::process::id();
+        let (parent, _) = parent_of(me).unwrap();
+        assert_eq!(descends_from(me, me), Some(true));
+        assert_eq!(descends_from(me, parent), Some(true));
+        assert_eq!(descends_from(parent, me), Some(false));
+        // A child of this process descends from it.
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sleep" })
+            .args(if cfg!(windows) {
+                vec!["/c", "ping", "-n", "3", "127.0.0.1"]
+            } else {
+                vec!["2"]
+            })
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert_eq!(descends_from(child.id(), me), Some(true));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

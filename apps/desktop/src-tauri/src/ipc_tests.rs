@@ -660,6 +660,21 @@ fn the_notification_permission_is_read_asked_and_its_settings_opened() {
 }
 
 #[test]
+fn an_answer_to_a_send_that_no_longer_waits_does_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let app = Harness::new(home.path());
+
+    assert_eq!(
+        app.ok("session_send_answer", json!({ "id": 7, "allow": true })),
+        false
+    );
+    assert!(
+        app.invoke("session_send_answer", json!({ "id": 7 }))
+            .is_err()
+    );
+}
+
+#[test]
 fn the_attention_badge_takes_a_count() {
     let home = tempfile::tempdir().unwrap();
     let app = Harness::new(home.path());
@@ -879,6 +894,35 @@ fn the_configuration_is_read_changed_and_refused_through_ipc() {
             .unwrap()
             .contains("size = 16")
     );
+
+    // What the user turns on in the settings counts at once.
+    assert_eq!(
+        harness.ok("mcp_approval", json!({})),
+        json!({ "allowSend": false, "readAll": false })
+    );
+    harness.ok(
+        "config_set",
+        json!({ "changes": [{ "op": "set", "key": "mcp.allow_send", "value": true }] }),
+    );
+    assert_eq!(
+        harness.ok("mcp_approval", json!({})),
+        json!({ "allowSend": true, "readAll": false })
+    );
+    harness.ok(
+        "config_set",
+        json!({ "changes": [{ "op": "unset", "key": "mcp.allow_send" }] }),
+    );
+    assert_eq!(harness.ok("mcp_approval", json!({}))["allowSend"], false);
+    // A confirmation of values the file no longer has records nothing.
+    assert_eq!(
+        harness.ok(
+            "mcp_confirm",
+            json!({ "shown": { "allowSend": true, "readAll": false } })
+        ),
+        false
+    );
+    assert_eq!(harness.ok("mcp_approval", json!({}))["allowSend"], false);
+    assert!(harness.invoke("mcp_confirm", json!({})).is_err());
 
     let refused = harness.ok(
         "config_set",

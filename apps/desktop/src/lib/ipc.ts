@@ -377,10 +377,12 @@ export interface Session {
   liveCwd: string | null;
   /** The command line of a background session; `null` otherwise. */
   command: string | null;
-  /** What to show: `name`, else `autoTitle`, else a default for the kind. */
+  /** What to show: `name`, else `taskTitle`, else `autoTitle`, else a default for the kind. */
   title: string;
-  /** The name the user gave. It always wins over the automatic title. */
+  /** The name the user gave. It always wins over the other titles. */
   name: string | null;
+  /** The title Claude Code gave the session for its task; never set while it has a `name`. */
+  taskTitle: string | null;
   /** The title the program set for its terminal. */
   autoTitle: string | null;
   /** The project of `liveCwd` when known, else of `cwd`. */
@@ -1041,6 +1043,85 @@ export interface NotificationClicked {
   sessionId: SessionId;
 }
 
+/**
+ * The payload of `session-send-requested`: a program (Claude, through
+ * `send_to_session`) asks to type into a session. The window asks the user,
+ * without blocking anything, and answers with `answerSessionSend`; no
+ * answer within `timeoutMs` is a no.
+ */
+export interface SessionSendRequested {
+  id: number;
+  /** The session typed into. */
+  sessionId: SessionId;
+  sessionTitle: string;
+  /** The name of its project. */
+  sessionProject: string;
+  sessionKind: "claude" | "shell" | "background";
+  /**
+   * The session the program that asks runs in, as termx found it from its
+   * process; `null` for a program termx could not place: show it as unverified.
+   */
+  callerId: SessionId | null;
+  callerTitle: string | null;
+  /** Exactly what would be typed. Show it as text, never as markup. */
+  text: string;
+  /** Keys pressed after it, by name: `enter`, `ctrl+c`... */
+  keys: string[];
+  timeoutMs: number;
+}
+
+/**
+ * What the user confirmed of `mcp.*`. A value `config.toml` has that is not
+ * confirmed (written outside the settings) does not count until the user
+ * confirms it: `mcpConfirm`.
+ */
+export interface McpApproved {
+  allowSend: boolean;
+  readAll: boolean;
+}
+
+/** What the user confirmed of `mcp.*`. */
+export function mcpApproval(): Promise<McpApproved> {
+  return call("mcp_approval");
+}
+
+/**
+ * The user confirms `shown`, the values of `mcp.*` they were shown. Recorded
+ * only if `config.toml` still has them; resolves with whether it was.
+ */
+export function mcpConfirm(shown: McpApproved): Promise<boolean> {
+  return call("mcp_confirm", { shown });
+}
+
+/** The payload of `session-send-ended`: a send no longer waits for an answer. */
+export interface SessionSendEnded {
+  id: number;
+}
+
+/**
+ * Answers the send `id`: `allow` types it, else nothing is typed. Resolves
+ * with whether it was still waiting.
+ */
+export function answerSessionSend(id: number, allow: boolean): Promise<boolean> {
+  return call("session_send_answer", { id, allow });
+}
+
+/** Calls `handler` for every `session-send-requested`. Resolves with how to stop listening. */
+export function onSessionSendRequested(
+  handler: (request: SessionSendRequested) => void,
+): Promise<() => void> {
+  return listen<SessionSendRequested>("session-send-requested", (event) => {
+    handler(event.payload);
+  });
+}
+
+/** Calls `handler` for every `session-send-ended`. Resolves with how to stop listening. */
+export function onSessionSendEnded(handler: (id: number) => void): Promise<() => void> {
+  return listen<SessionSendEnded>("session-send-ended", (event) => {
+    handler(event.payload.id);
+  });
+}
+
 /** Whether Claude Code and the plugin are installed, and what the user answered. */
 export function getClaudeIntegration(): Promise<ClaudeIntegration> {
   return call("get_claude_integration");
@@ -1278,6 +1359,8 @@ export interface Config {
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
   sessions: { kill_grace_ms: number };
   updates: { check: boolean };
+  claude: { auto_title: boolean };
+  mcp: { allow_send: boolean; read_scope: "project" | "all" };
 }
 
 /** `[alerts]` of `config.toml`: what each status of a session sets off. */

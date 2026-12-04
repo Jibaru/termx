@@ -260,6 +260,58 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         body: Option<String>,
     },
+    /// Gives the caller's own session a title for its task:
+    /// [`control::SessionRenamed`]. Never another session, never over a
+    /// name the user gave. Limited in rate.
+    SessionRename {
+        /// At most [`control::MAX_SESSION_TITLE_CHARS`] characters on one
+        /// line. `None` or blank removes the title of the task.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        title: Option<String>,
+    },
+    /// What a session shows, as plain text: [`control::SessionCapture`].
+    SessionRead {
+        /// The session (`s-...`).
+        session: String,
+        /// How many lines of scrollback above the screen, at most
+        /// [`control::MAX_READ_LINES`]; [`control::DEFAULT_READ_LINES`]
+        /// when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        lines: Option<u32>,
+    },
+    /// Waits until the agent of a session reaches a state, or changes, or
+    /// until its new output matches a pattern: [`control::SessionWaited`].
+    SessionWait {
+        /// The session (`s-...`).
+        session: String,
+        /// An agent state (`working`, `waitingForPermission`,
+        /// `waitingForInput`, `done`), or `any` for any change. `any` when
+        /// neither this nor `pattern` is given.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+        /// A regular expression, matched against each line of the output
+        /// that follows, escapes removed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        pattern: Option<String>,
+        /// At most [`control::MAX_WAIT_SECONDS`];
+        /// [`control::DEFAULT_WAIT_SECONDS`] when absent.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        timeout_seconds: Option<u32>,
+    },
+    /// Types text and keys into another session, once the user allows it
+    /// in the window: [`control::SessionSent`]. Off unless the user turned
+    /// `mcp.allow_send` on.
+    SessionSend {
+        /// The session (`s-...`); never the caller's own.
+        session: String,
+        /// Text to type, on one line, at most [`control::MAX_SEND_CHARS`]
+        /// characters.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// Keys to press after it, by name ([`control::SEND_KEYS`]).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        keys: Vec<String>,
+    },
 }
 
 impl Op {
@@ -293,6 +345,10 @@ impl Op {
             "sessionNew",
             "open",
             "notify",
+            "sessionRename",
+            "sessionRead",
+            "sessionWait",
+            "sessionSend",
         ];
         match version {
             1 => V1,
@@ -511,6 +567,9 @@ pub enum ErrorKind {
     /// may not (version 2). Nothing was changed. The message is meant to be
     /// passed on to the user.
     RequiresUser,
+    /// The user was asked, and said no or did not answer in time (version
+    /// 2). Nothing was done.
+    Denied,
     /// A kind this version of the protocol does not know.
     #[serde(other)]
     Other,

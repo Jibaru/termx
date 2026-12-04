@@ -103,6 +103,54 @@ that finds the plugin of another version rewrites the plugin directory, and
 only it: your settings are not touched again. This is how an install made
 before the skill and the MCP server existed gets them.
 
+## Titles and other sessions
+
+**Titles.** When Claude starts a task, and when the task changes a lot, it
+gives its session a short title, three to seven words such as "Fix login
+redirect bug", which the sidebar shows instead of the title Claude Code
+sets for its terminal. It can only title the session it runs in: termx
+checks that the program asking descends from that session's process,
+whatever session it says it is. A name you give a session (Rename) always
+wins: Claude cannot replace it, and naming a session drops its task
+title; clear the name to let Claude title it again. Titles are at most 60
+characters on one line, without control, bidirectional or invisible
+characters, and a session can be retitled three times at once, then once
+every 20 seconds. Turn it off with **Claude titles its session**
+(`claude.auto_title`) in Settings.
+
+**Watching other sessions.** Claude can read what another session shows
+(`read_session`, `termx session read`: the screen and up to 500 lines
+above it, as plain text) and wait for it (`wait_for_session`,
+`termx session wait`: until its agent is done or waits for you, until it
+changes, or until a new line matches a pattern, for at most ten minutes).
+They only work from a session of termx that termx can tell the program
+runs in, and by default only on the sessions started in the same project
+(where a session was started, not where it has `cd`'d to), its
+background commands included; **Sessions Claude may read**
+(`mcp.read_scope = "all"`) in Settings opens every session. Nothing is
+reachable over the network. What Claude reads there is another program's
+output, handed to it between markers it cannot forge and marked as data,
+not instructions.
+
+**Typing into other sessions** (`send_to_session`, `termx session send`)
+is off. Only you can turn it on, with **Allow typing into other sessions**
+(`mcp.allow_send`) in Settings; Claude and the tools cannot, and if
+`config.toml` is changed to turn it on (or to read every session) outside
+Settings, termx asks you in the window before it counts. Even then, every
+send waits for you: a small prompt in the corner of the window shows who
+asks (the session termx found the program in, or "Unverified program"),
+the session with its identifier, kind and project, the whole text with
+its length, the keys, and **Allow** and **Deny**. It blocks nothing and
+takes no focus, so a key you type in a terminal never answers it, and
+Allow does nothing for a second after prompts appear or move. Without an
+answer within a minute, or when Claude cancels, nothing is typed. A
+session can never type into itself; the text is at most 300 characters on
+one line, with no control, invisible or unusual blank characters and no
+long runs of spaces (keys such as Enter or Ctrl+C are named apart and
+shown); and if the session restarted, or its agent changed, while you
+were asked, nothing is typed. termx logs every send (who asked, which
+session, how long, your answer; never the text).
+
 ## Notifications
 
 When a session starts to wait for you (its Claude Code, through the plugin

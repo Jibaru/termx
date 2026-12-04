@@ -188,6 +188,8 @@ describe("the configuration of the window", () => {
       "log",
       "sessions",
       "updates",
+      "claude",
+      "mcp",
     ]);
     const font = sections().find((section) => section.key === "font");
     expect(

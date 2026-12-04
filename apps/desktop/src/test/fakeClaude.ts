@@ -5,6 +5,7 @@ import type {
   ClaudeIntegrationPreview,
   NotificationPermission,
   SessionId,
+  SessionSendRequested,
 } from "../lib/ipc";
 
 /**
@@ -58,6 +59,9 @@ export function fakeClaude(
   let permission: NotificationPermission = options.permission ?? "granted";
   let clicked: ((id: SessionId) => void) | null = null;
   let changed: (() => void) | null = null;
+  let sendRequested: ((request: SessionSendRequested) => void) | null = null;
+  let sendEnded: ((id: number) => void) | null = null;
+  let approved = { allowSend: false, readAll: false };
 
   const answer = (command: keyof ClaudeBackend, args: unknown[], fallback: () => unknown) => {
     calls.push({ command, args });
@@ -111,6 +115,25 @@ export function fakeClaude(
         clicked = null;
       });
     },
+    onSessionSendRequested: (handler) => {
+      sendRequested = handler;
+      return Promise.resolve(() => {
+        sendRequested = null;
+      });
+    },
+    onSessionSendEnded: (handler) => {
+      sendEnded = handler;
+      return Promise.resolve(() => {
+        sendEnded = null;
+      });
+    },
+    answerSessionSend: (id, allow) => answer("answerSessionSend", [id, allow], () => true),
+    mcpApproval: () => answer("mcpApproval", [], () => ({ ...approved })),
+    mcpConfirm: (shown) =>
+      answer("mcpConfirm", [shown], () => {
+        approved = { ...shown };
+        return true;
+      }),
   };
 
   const callsOf = (command: keyof ClaudeBackend) =>
@@ -128,9 +151,23 @@ export function fakeClaude(
     changed();
   };
 
+  /** A program asks to type into a session. */
+  const requestSend = (request: SessionSendRequested) => {
+    if (!sendRequested) throw new Error("nobody listens to sends");
+    sendRequested(request);
+  };
+
+  /** A send no longer waits. */
+  const endSend = (id: number) => {
+    if (!sendEnded) throw new Error("nobody listens to the end of sends");
+    sendEnded(id);
+  };
+
   return {
     backend,
     announceChange,
+    requestSend,
+    endSend,
     calls,
     callsOf,
     click,

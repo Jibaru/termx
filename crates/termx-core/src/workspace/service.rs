@@ -17,8 +17,8 @@ use super::launch::{
 };
 use super::layout::{Direction, Edge, Layout, LayoutError, PaneId, Placement, SplitId};
 use super::model::{
-    MAX_COMMAND_BYTES, Session, SessionKey, SessionKind, SessionState, clean_title,
-    is_valid_claude_session_id, now_ms,
+    MAX_COMMAND_BYTES, Session, SessionKey, SessionKind, SessionState, clean_task_title,
+    clean_title, is_valid_claude_session_id, now_ms,
 };
 use super::notify::{ChangeHub, ChangeSet, Subscription};
 use super::project::{self, Detected, Project};
@@ -602,6 +602,7 @@ impl State {
                         cwd: session.cwd.clone(),
                         command: session.command.clone(),
                         name: session.name.clone(),
+                        task_title: session.task_title.clone(),
                         auto_title: session.auto_title.clone(),
                         project: Some(session.project.clone()),
                         git: session.git.clone(),
@@ -1131,6 +1132,7 @@ impl Workspace {
                     command,
                     title: String::new(),
                     name: stored.name.and_then(|name| clean_title(&name, false)),
+                    task_title: stored.task_title.and_then(|title| clean_task_title(&title)),
                     auto_title: stored
                         .auto_title
                         .and_then(|title| clean_title(&title, false)),
@@ -1350,6 +1352,7 @@ impl Workspace {
             command,
             title: String::new(),
             name: new.name.and_then(|name| clean_title(&name, false)),
+            task_title: None,
             auto_title: None,
             project: detected.project,
             git: detected.git,
@@ -1414,12 +1417,60 @@ impl Workspace {
         self.shared.mutate(|state, mutation| {
             let session = &mut state.entry(key)?.session;
             if session.name != name {
+                // A name of the user replaces the title of the task: the
+                // task title would show again, stale, once the name is
+                // cleared.
+                if name.is_some() {
+                    session.task_title = None;
+                }
                 session.name = name;
                 session.refresh_title();
                 mutation.changes.session(key);
                 mutation.persist_now = true;
             }
             Ok(())
+        })
+    }
+
+    /// The project of `folder`, as a session created there has it: found
+    /// now, on this thread, by the detector of the workspace, and nothing
+    /// is shown from it. It reads the disk: do not call it from a thread
+    /// that must stay responsive.
+    #[must_use]
+    pub fn project_of(&self, folder: &Path) -> Project {
+        (self.shared.config.detector)(folder).project
+    }
+
+    /// Gives a session the title of the task Claude Code works on in it, or
+    /// removes it (`None`, or a title with nothing to show). Refused while
+    /// the user named the session: a name of the user is never replaced.
+    /// The title is cleaned as a name is, and cut at
+    /// [`MAX_TASK_TITLE_CHARS`](super::MAX_TASK_TITLE_CHARS) characters.
+    ///
+    /// Returns the session as it is now, and whether the title was set
+    /// (`false` when the user named it).
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::UnknownSession`].
+    pub fn set_task_title(
+        &self,
+        key: &SessionKey,
+        title: Option<&str>,
+    ) -> Result<(Session, bool), WorkspaceError> {
+        let title = title.and_then(clean_task_title);
+        self.shared.mutate(|state, mutation| {
+            let session = &mut state.entry(key)?.session;
+            if session.name.is_some() {
+                return Ok((session.clone(), false));
+            }
+            if session.task_title != title {
+                session.task_title = title;
+                session.refresh_title();
+                mutation.changes.session(key);
+                mutation.persist = true;
+            }
+            Ok((session.clone(), true))
         })
     }
 

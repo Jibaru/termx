@@ -15,7 +15,8 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
     propagate_version = true,
     after_help = "Exit status: 0 done, 1 refused or failed, 2 wrong arguments, 3 not inside termx \
 (or termx unreachable), 4 the configuration would not be valid, 5 asked too often, 6 a setting only \
-you can change, in Settings (shell.*, editor.*, version, log.*)."
+you can change, in Settings (shell.*, editor.*, version, log.*, updates.*, mcp.*), or a session you \
+named."
 )]
 pub struct Cli {
     /// Print JSON instead of text, for programs.
@@ -37,7 +38,7 @@ pub enum Command {
     /// List and change key bindings.
     #[command(subcommand)]
     Keys(KeysCommand),
-    /// List sessions, and open a shell or Claude Code session.
+    /// List, open, title, read, wait on and type into sessions.
     #[command(subcommand)]
     Session(SessionCommand),
     /// Show a file in the preview pane, next to this session.
@@ -155,6 +156,61 @@ pub enum SessionCommand {
     /// Open a new shell or Claude Code session and show it. A command (a
     /// background session) is only started from the termx window.
     New(NewSession),
+    /// Title this session after the task it works on: a few words. Without
+    /// a title, remove it. Never another session, never over a name you
+    /// gave it.
+    #[command(
+        after_help = "Examples:\n  termx session rename \"Fix the login bug\"\n  termx session rename"
+    )]
+    Rename {
+        /// At most 60 characters, on one line.
+        title: Option<String>,
+    },
+    /// Print what a session shows, as plain text: its screen, and lines
+    /// above it.
+    #[command(after_help = "Example:\n  termx session read s-0123456789abcdef --lines 100")]
+    Read {
+        /// The session, as `termx session list` names it.
+        session: String,
+        /// Lines of scrollback above the screen (at most 500).
+        #[arg(long, default_value_t = termx_protocol::control::DEFAULT_READ_LINES)]
+        lines: u32,
+    },
+    /// Wait until the agent of a session reaches a state, changes, or until
+    /// a line it prints matches a pattern. Exit status 1 when the time runs
+    /// out.
+    #[command(
+        after_help = "Examples:\n  termx session wait s-0123456789abcdef --state done\n  termx session wait s-0123456789abcdef --pattern 'listening on port \\d+' --timeout 300"
+    )]
+    Wait {
+        /// The session.
+        session: String,
+        /// working, waitingForPermission, waitingForInput, waitingForAuth,
+        /// done, error, idle, or any
+        /// (any change; the default without --pattern).
+        #[arg(long)]
+        state: Option<String>,
+        /// A regular expression, matched against each new line.
+        #[arg(long)]
+        pattern: Option<String>,
+        /// Seconds, at most 600.
+        #[arg(long, default_value_t = termx_protocol::control::DEFAULT_WAIT_SECONDS)]
+        timeout: u32,
+    },
+    /// Type text and keys into another session, once you allow it in the
+    /// termx window. Off unless mcp.allow_send is on in Settings.
+    #[command(
+        after_help = "Keys: enter, tab, shift+tab, escape, backspace, up, down, right, left, ctrl+c, ctrl+d.\n\nExample:\n  termx session send s-0123456789abcdef 'npm test' --key enter"
+    )]
+    Send {
+        /// The session.
+        session: String,
+        /// The text, on one line.
+        text: Option<String>,
+        /// A key to press after the text; repeat for more.
+        #[arg(long = "key")]
+        keys: Vec<String>,
+    },
 }
 
 #[derive(Debug, Args)]

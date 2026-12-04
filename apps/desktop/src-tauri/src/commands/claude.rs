@@ -175,6 +175,30 @@ pub fn notify<R: Runtime>(app: AppHandle<R>, title: String, body: String, sessio
     crate::notify::show(&app, &title, &body, session_id);
 }
 
+/// Gives the answer of the user to the send `id` a program asked for
+/// (`session-send-requested`): `allow` types it into the session, else
+/// nothing is typed. Resolves with whether it was still waiting: an answer
+/// after the time ran out does nothing.
+#[tauri::command]
+pub fn session_send_answer(state: State<'_, ClaudeState>, id: u64, allow: bool) -> bool {
+    state.answer_send(id, allow)
+}
+
+/// What the user confirmed of `mcp.*` in the window: a value `config.toml`
+/// has that is not confirmed does not count, and the window asks.
+#[tauri::command]
+pub fn mcp_approval(state: State<'_, ClaudeState>) -> termx_core::control::McpApproved {
+    state.mcp_approved()
+}
+
+/// The user confirmed `shown`, the values of `mcp.*` the window showed
+/// them. Recorded only if `config.toml` still has them; resolves with
+/// whether it was.
+#[tauri::command]
+pub fn mcp_confirm(state: State<'_, ClaudeState>, shown: termx_core::control::McpApproved) -> bool {
+    state.confirm_mcp(shown)
+}
+
 /// Whether the system shows the notifications of termx. Never asks.
 #[tauri::command]
 pub async fn notification_permission() -> CommandResult<NotificationPermission> {

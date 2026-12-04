@@ -16,15 +16,22 @@
 //! termx (when the user accepted it) and looks again every
 //! [`CHECK_INTERVAL`] for changes made elsewhere.
 
+use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak, mpsc};
+use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::claude::{Integration, IntegrationStatus, Paths};
 use termx_core::control::configure::TermxConfig;
-use termx_core::control::{Controller, OpenedPreview, Ui, UiError};
+use termx_core::control::{
+    Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, TerminalOutput, Ui, UiError,
+};
 use termx_core::diagnostics::tracing::{info, warn};
 use termx_core::preview::Previews;
+use termx_core::session::SessionId;
+use termx_core::socket::Hangup;
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{AgentChannel, SessionKey, Workspace};
 
@@ -114,6 +121,48 @@ impl ClaudeState {
             ui,
             server: Mutex::new(None),
         }
+    }
+
+    /// Gives the answer of the user to the send `id`
+    /// ([`SEND_REQUESTED_EVENT`]). Returns whether it was still waiting.
+    pub fn answer_send(&self, id: u64, allow: bool) -> bool {
+        self.ui.answer_send(id, allow)
+    }
+
+    /// What the user confirmed of `mcp.*`.
+    #[must_use]
+    pub fn mcp_approved(&self) -> McpApproved {
+        self.controller.mcp_approval().get()
+    }
+
+    /// Records that the user set `key` to `value` (`None`: the default) in
+    /// the settings of the window.
+    pub fn mcp_user_set(&self, key: &str, value: Option<&serde_json::Value>) {
+        self.controller.mcp_approval().user_set(key, value);
+    }
+
+    /// The user confirmed `shown`, the values of `mcp.*` the window showed
+    /// them. Recorded only when `config.toml` still has them: a change made
+    /// since is asked about again. Returns whether it was recorded.
+    pub fn confirm_mcp(&self, shown: McpApproved) -> bool {
+        let read = |key: &str| {
+            self.controller
+                .config()
+                .and_then(|config| config.get(Some(key)).ok())
+                .map(|(value, _)| value)
+        };
+        let approved = McpApproved {
+            allow_send: read("mcp.allow_send") == Some(serde_json::Value::Bool(true)),
+            read_all: read("mcp.read_scope")
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                == Some("all"),
+        };
+        if approved != shown {
+            return false;
+        }
+        self.controller.mcp_approval().set(approved);
+        true
     }
 
     /// What answers the socket, and opens the session that configures
@@ -227,11 +276,120 @@ pub struct PreviewOpenRequested {
     pub outside: bool,
 }
 
-/// What the operations of the socket do in the window: notifications, and
-/// the preview pane. Until the window runs, nothing.
+/// The event the window receives when a program asks to type into a
+/// session (`send_to_session`), with [`SendRequested`]: the window asks the
+/// user, without blocking anything, and answers with the command
+/// `session_send_answer`.
+pub const SEND_REQUESTED_EVENT: &str = "session-send-requested";
+
+/// The event the window receives when a send it was asked about no longer
+/// waits for an answer (the time ran out), with [`SendEnded`]: the window
+/// stops asking.
+pub const SEND_ENDED_EVENT: &str = "session-send-ended";
+
+/// The payload of [`SEND_REQUESTED_EVENT`]: what the user is shown.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SendRequested {
+    /// What the answer names.
+    pub id: u64,
+    /// The session typed into.
+    pub session_id: String,
+    /// Its title.
+    pub session_title: String,
+    /// The name of its project.
+    pub session_project: String,
+    /// What it runs: `claude`, `shell` or `background`.
+    pub session_kind: String,
+    /// The session the program that asks runs in, as termx found it from
+    /// its process; `None` for a program termx could not place, which the
+    /// window shows as unverified.
+    pub caller_id: Option<String>,
+    /// Its title.
+    pub caller_title: Option<String>,
+    /// The text, exactly as it would be typed: shown as text, never as
+    /// markup.
+    pub text: String,
+    /// The keys pressed after it, by name.
+    pub keys: Vec<String>,
+    /// How long the user has to answer, in milliseconds; no answer is a
+    /// no.
+    pub timeout_ms: u64,
+}
+
+/// The payload of [`SEND_ENDED_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SendEnded {
+    /// The send that no longer waits.
+    pub id: u64,
+}
+
+/// What the window is sent about sends.
+#[derive(Debug, Clone)]
+pub enum SendEvent {
+    /// [`SEND_REQUESTED_EVENT`].
+    Requested(SendRequested),
+    /// [`SEND_ENDED_EVENT`].
+    Ended(SendEnded),
+}
+
+/// The terminals of the window, as the operations of the socket reach them.
+pub trait Terminals: Send + Sync {
+    /// `TerminalState::output`.
+    fn output(&self, terminal: u64) -> Option<TerminalOutput>;
+    /// `TerminalState::output_since`.
+    fn output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)>;
+    /// `TerminalState::process_id`.
+    fn process_id(&self, terminal: u64) -> Option<u32>;
+    /// `TerminalState::type_into`.
+    ///
+    /// # Errors
+    ///
+    /// When the terminal is gone or cannot be written.
+    fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), String>;
+}
+
+/// The terminals of the application, through its [`crate::terminal::TerminalState`].
+struct AppTerminals<R: Runtime>(AppHandle<R>);
+
+impl<R: Runtime> AppTerminals<R> {
+    fn state(&self) -> Option<tauri::State<'_, crate::terminal::TerminalState>> {
+        self.0.try_state::<crate::terminal::TerminalState>()
+    }
+}
+
+impl<R: Runtime> Terminals for AppTerminals<R> {
+    fn output(&self, terminal: u64) -> Option<TerminalOutput> {
+        self.state()?.output(SessionId::from_raw(terminal))
+    }
+
+    fn output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)> {
+        self.state()?
+            .output_since(SessionId::from_raw(terminal), total)
+    }
+
+    fn process_id(&self, terminal: u64) -> Option<u32> {
+        self.state()?.process_id(SessionId::from_raw(terminal))
+    }
+
+    fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), String> {
+        self.state()
+            .ok_or_else(|| "termx is quitting".to_owned())?
+            .type_into(SessionId::from_raw(terminal), bytes)
+    }
+}
+
+/// What the operations of the socket do in the window: notifications, the
+/// preview pane, the terminals, and asking the user about a send. Until the
+/// window runs, nothing.
 pub struct WindowUi {
     notify: OnceLock<Notifier>,
     emit: OnceLock<Emit>,
+    emit_send: OnceLock<EmitSend>,
+    terminals: OnceLock<Box<dyn Terminals>>,
+    /// The sends waiting for the user, by id.
+    pending: Mutex<HashMap<u64, mpsc::Sender<bool>>>,
+    next_send: AtomicU64,
     workspace: Weak<Workspace>,
     previews: Option<Arc<Previews>>,
 }
@@ -242,6 +400,10 @@ type Notifier = Box<dyn Fn(&str, &str, Option<&SessionKey>) + Send + Sync>;
 /// Sends [`PREVIEW_OPEN_EVENT`] to the window; whether it could.
 type Emit = Box<dyn Fn(&PreviewOpenRequested) -> bool + Send + Sync>;
 
+/// Sends [`SEND_REQUESTED_EVENT`] or [`SEND_ENDED_EVENT`] to the window;
+/// whether it could.
+type EmitSend = Box<dyn Fn(&SendEvent) -> bool + Send + Sync>;
+
 impl WindowUi {
     /// For the sessions of `workspace`, opening files through `previews`.
     #[must_use]
@@ -249,6 +411,10 @@ impl WindowUi {
         Self {
             notify: OnceLock::new(),
             emit: OnceLock::new(),
+            emit_send: OnceLock::new(),
+            terminals: OnceLock::new(),
+            pending: Mutex::new(HashMap::new()),
+            next_send: AtomicU64::new(1),
             workspace: Arc::downgrade(workspace),
             previews,
         }
@@ -258,6 +424,25 @@ impl WindowUi {
     #[cfg(test)]
     pub(crate) fn emit_to(&self, emit: Emit) {
         let _ = self.emit.set(emit);
+    }
+
+    /// Sends what the window would get about sends to `emit`, and reaches
+    /// `terminals`, instead of those of the application: for tests.
+    #[cfg(test)]
+    pub(crate) fn send_to(&self, emit: EmitSend, terminals: Box<dyn Terminals>) {
+        let _ = self.emit_send.set(emit);
+        let _ = self.terminals.set(terminals);
+    }
+
+    /// Gives the answer of the user to the send `id`. Returns whether it
+    /// was still waiting.
+    pub fn answer_send(&self, id: u64, allow: bool) -> bool {
+        // Sent under the lock: a send that just ran out of time either has
+        // the answer, or finds nothing to answer.
+        let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+        pending
+            .remove(&id)
+            .is_some_and(|sender| sender.send(allow).is_ok())
     }
 
     /// Lets the operations reach the window of `app`.
@@ -275,6 +460,14 @@ impl WindowUi {
         let _ = self.emit.set(Box::new(move |payload| {
             emit_app.emit(PREVIEW_OPEN_EVENT, payload.clone()).is_ok()
         }));
+        let send_app = app.clone();
+        let _ = self.emit_send.set(Box::new(move |event| match event {
+            SendEvent::Requested(payload) => {
+                send_app.emit(SEND_REQUESTED_EVENT, payload.clone()).is_ok()
+            }
+            SendEvent::Ended(payload) => send_app.emit(SEND_ENDED_EVENT, payload.clone()).is_ok(),
+        }));
+        let _ = self.terminals.set(Box::new(AppTerminals(app.clone())));
     }
 }
 
@@ -329,6 +522,104 @@ impl Ui for WindowUi {
             outside: resolved.outside,
             line: resolved.line,
         })
+    }
+
+    fn terminal_output(&self, terminal: u64) -> Option<TerminalOutput> {
+        self.terminals.get()?.output(terminal)
+    }
+
+    fn terminal_output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)> {
+        self.terminals.get()?.output_since(terminal, total)
+    }
+
+    fn terminal_process(&self, terminal: u64) -> Option<u32> {
+        self.terminals.get()?.process_id(terminal)
+    }
+
+    fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), UiError> {
+        self.terminals
+            .get()
+            .ok_or_else(|| UiError::Unavailable("the window of termx is not open".to_owned()))?
+            .type_into(terminal, bytes)
+            .map_err(UiError::Failed)
+    }
+
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
+        let Some(emit) = self.emit_send.get() else {
+            return Confirmation::Unavailable("the window of termx is not open".to_owned());
+        };
+        let id = self.next_send.fetch_add(1, Ordering::Relaxed);
+        let (sender, answers) = mpsc::channel();
+        self.pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, sender);
+        let payload = SendRequested {
+            id,
+            session_id: request.session.to_string(),
+            session_title: request.session_title.clone(),
+            session_project: request.session_project.clone(),
+            session_kind: request.session_kind.clone(),
+            caller_id: request.caller.as_ref().map(ToString::to_string),
+            caller_title: request.caller_title.clone(),
+            text: request.text.clone(),
+            keys: request.keys.clone(),
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        };
+        if !emit(&SendEvent::Requested(payload)) {
+            self.pending
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            return Confirmation::Unavailable("the window of termx is not open".to_owned());
+        }
+        // In slices, to withdraw the question as soon as the program that
+        // asked goes away.
+        let deadline = std::time::Instant::now() + timeout;
+        let mut answer = None;
+        let mut cancelled = false;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match answers.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(allow) => {
+                    answer = Some(allow);
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if hangup.is_set() {
+                cancelled = true;
+                break;
+            }
+        }
+        // From here an answer finds nothing to answer; one given just
+        // before is in the channel.
+        let waited = self
+            .pending
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&id)
+            .is_some();
+        let answer = answer.or_else(|| answers.try_recv().ok());
+        if answer.is_none() && waited {
+            emit(&SendEvent::Ended(SendEnded { id }));
+        }
+        match answer {
+            // The program is gone: whatever the user said, nothing is typed.
+            _ if cancelled || hangup.is_set() => Confirmation::Cancelled,
+            Some(true) => Confirmation::Allowed,
+            Some(false) => Confirmation::Denied,
+            None => Confirmation::TimedOut,
+        }
     }
 }
 
@@ -415,6 +706,210 @@ mod tests {
         )
         .unwrap();
         assert_eq!(unknown.error.unwrap().kind, ErrorKind::UnknownSession);
+        state.shutdown();
+    }
+
+    /// Terminals of a test: one, terminal 3, run by `process`.
+    struct FakeTerminals {
+        typed: Arc<Mutex<Vec<Vec<u8>>>>,
+    }
+
+    impl Terminals for FakeTerminals {
+        fn output(&self, terminal: u64) -> Option<TerminalOutput> {
+            (terminal == 3).then(|| TerminalOutput {
+                output: b"hello\r\n".to_vec(),
+                total: 7,
+                cols: 80,
+                rows: 24,
+            })
+        }
+
+        fn output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)> {
+            (terminal == 3).then(|| (Vec::new(), total))
+        }
+
+        fn process_id(&self, terminal: u64) -> Option<u32> {
+            (terminal == 3).then_some(42)
+        }
+
+        fn type_into(&self, _: u64, bytes: &[u8]) -> Result<(), String> {
+            self.typed.lock().unwrap().push(bytes.to_vec());
+            Ok(())
+        }
+    }
+
+    fn send_request(workspace: &Workspace) -> SendRequest {
+        let session = workspace
+            .create_session(NewSession::new(SessionKind::Shell, std::env::temp_dir()))
+            .unwrap();
+        SendRequest {
+            session: session.id,
+            session_title: "Dev server".to_owned(),
+            session_project: "app".to_owned(),
+            session_kind: "shell".to_owned(),
+            caller: None,
+            caller_title: None,
+            text: "npm test".to_owned(),
+            keys: vec!["enter".to_owned()],
+        }
+    }
+
+    #[test]
+    fn the_window_is_asked_about_a_send_and_its_answer_is_kept() {
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let ui = Arc::new(WindowUi::new(&workspace, None));
+        let events = Arc::new(Mutex::new(Vec::<SendEvent>::new()));
+        let typed = Arc::new(Mutex::new(Vec::new()));
+        let record = Arc::clone(&events);
+        ui.send_to(
+            Box::new(move |event| {
+                record.lock().unwrap().push(event.clone());
+                true
+            }),
+            Box::new(FakeTerminals {
+                typed: Arc::clone(&typed),
+            }),
+        );
+        assert_eq!(ui.terminal_process(3), Some(42));
+        assert_eq!(ui.terminal_output(3).unwrap().output, b"hello\r\n");
+        ui.type_into(3, b"x").unwrap();
+        assert_eq!(*typed.lock().unwrap(), [b"x".to_vec()]);
+        let request = send_request(&workspace);
+
+        // Allowed, from another thread, as the command answers.
+        let answering = {
+            let ui = Arc::clone(&ui);
+            let events = Arc::clone(&events);
+            std::thread::spawn(move || {
+                loop {
+                    let id = events.lock().unwrap().iter().find_map(|event| match event {
+                        SendEvent::Requested(payload) => Some(payload.id),
+                        SendEvent::Ended(_) => None,
+                    });
+                    if let Some(id) = id {
+                        assert!(ui.answer_send(id, true));
+                        assert!(!ui.answer_send(id, true), "answered twice");
+                        return;
+                    }
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            })
+        };
+        let answer = ui.confirm_send(&request, Duration::from_secs(10), &Hangup::new());
+        answering.join().unwrap();
+        assert_eq!(answer, Confirmation::Allowed);
+        let SendEvent::Requested(payload) = events.lock().unwrap()[0].clone() else {
+            panic!("not asked");
+        };
+        assert_eq!(payload.text, "npm test");
+        assert_eq!(payload.session_title, "Dev server");
+        assert_eq!(payload.timeout_ms, 10_000);
+        let json = serde_json::to_value(&payload).unwrap();
+        assert_eq!(json["sessionId"], request.session.to_string());
+        assert_eq!(json["keys"], serde_json::json!(["enter"]));
+
+        // Not answered: a denial, and the window is told to stop asking.
+        events.lock().unwrap().clear();
+        let answer = ui.confirm_send(&request, Duration::from_millis(30), &Hangup::new());
+        assert_eq!(answer, Confirmation::TimedOut);
+        let events = events.lock().unwrap().clone();
+        let [SendEvent::Requested(asked), SendEvent::Ended(ended)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(asked.id, ended.id);
+        // A late answer does nothing.
+        assert!(!ui.answer_send(asked.id, true));
+    }
+
+    #[test]
+    fn a_send_whose_program_went_away_is_withdrawn_and_an_allow_types_nothing() {
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let ui = Arc::new(WindowUi::new(&workspace, None));
+        let events = Arc::new(Mutex::new(Vec::<SendEvent>::new()));
+        let record = Arc::clone(&events);
+        ui.send_to(
+            Box::new(move |event| {
+                record.lock().unwrap().push(event.clone());
+                true
+            }),
+            Box::new(FakeTerminals {
+                typed: Arc::new(Mutex::new(Vec::new())),
+            }),
+        );
+        let request = send_request(&workspace);
+        let hangup = Hangup::new();
+        let leaving = {
+            let hangup = hangup.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                hangup.set();
+            })
+        };
+
+        let answer = ui.confirm_send(&request, Duration::from_secs(10), &hangup);
+        leaving.join().unwrap();
+
+        assert_eq!(answer, Confirmation::Cancelled);
+        let events = events.lock().unwrap().clone();
+        let [SendEvent::Requested(asked), SendEvent::Ended(ended)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(asked.id, ended.id);
+        // Allow clicked after: nothing waits for it.
+        assert!(!ui.answer_send(asked.id, true));
+    }
+
+    #[test]
+    fn without_a_window_a_send_is_not_asked_and_nothing_is_typed() {
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let ui = WindowUi::new(&workspace, None);
+        let request = send_request(&workspace);
+        assert!(matches!(
+            ui.confirm_send(&request, Duration::from_millis(10), &Hangup::new()),
+            Confirmation::Unavailable(_)
+        ));
+        assert!(ui.type_into(1, b"x").is_err());
+        assert_eq!(ui.terminal_output(1), None);
+    }
+
+    #[test]
+    fn only_the_mcp_values_the_user_was_shown_are_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("config.toml"), "[mcp]\nallow_send = true\n").unwrap();
+        let service = termx_core::config::ConfigService::open(
+            termx_core::config::ConfigPaths::new(&config_dir),
+            termx_core::config::Platform::current(),
+        );
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let (previews, _) = crate::preview::PreviewState::with_workspace(&workspace);
+        let state = ClaudeState::start(
+            &workspace,
+            Some(dir.path()),
+            Some(service.clone()),
+            Arc::clone(previews.previews()),
+        );
+        let shown = McpApproved {
+            allow_send: true,
+            read_all: false,
+        };
+
+        // The file changed after the window showed it: nothing is recorded.
+        std::fs::write(
+            config_dir.join("config.toml"),
+            "[mcp]\nallow_send = true\nread_scope = \"all\"\n",
+        )
+        .unwrap();
+        service.reload();
+        assert!(!state.confirm_mcp(shown));
+        assert_eq!(state.mcp_approved(), McpApproved::default());
+
+        // As shown: recorded.
+        std::fs::write(config_dir.join("config.toml"), "[mcp]\nallow_send = true\n").unwrap();
+        service.reload();
+        assert!(state.confirm_mcp(shown));
+        assert_eq!(state.mcp_approved(), shown);
         state.shutdown();
     }
 

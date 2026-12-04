@@ -7,6 +7,7 @@
 //! that use this (they exit right after).
 
 use std::io::{self, BufRead, BufReader, Read, Write};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -22,6 +23,8 @@ pub enum ClientError {
     TimedOut,
     /// The answer was not a response.
     Malformed,
+    /// The caller gave up before termx answered.
+    Cancelled,
 }
 
 impl std::fmt::Display for ClientError {
@@ -30,6 +33,7 @@ impl std::fmt::Display for ClientError {
             Self::Io(error) => write!(f, "{error}"),
             Self::TimedOut => f.write_str("termx did not answer in time"),
             Self::Malformed => f.write_str("termx sent something that is not a response"),
+            Self::Cancelled => f.write_str("cancelled"),
         }
     }
 }
@@ -58,9 +62,95 @@ pub fn send(address: &str, line: Vec<u8>, timeout: Duration) -> Result<Response,
         .map_err(|_| ClientError::TimedOut)?
 }
 
+/// As [`send`], but gives up as soon as `cancel` is set: the connection is
+/// then closed, so that termx sees the client leave and stops what it does
+/// for it, and the answer is [`ClientError::Cancelled`]. On macOS and Linux
+/// the socket is shut down; on Windows the read of the thread that holds the
+/// pipe is cancelled (`CancelSynchronousIo`), which ends it and closes the
+/// pipe.
+///
+/// # Errors
+///
+/// Those of [`send`], and [`ClientError::Cancelled`].
+pub fn send_cancellable(
+    address: &str,
+    line: Vec<u8>,
+    timeout: Duration,
+    cancel: &AtomicBool,
+) -> Result<Response, ClientError> {
+    /// How often `cancel` is looked at.
+    const LOOK: Duration = Duration::from_millis(50);
+    let deadline = Instant::now() + timeout;
+    let (sender, receiver) = mpsc::channel();
+    #[cfg(unix)]
+    let (stream_sender, stream_receiver) = mpsc::channel::<std::os::unix::net::UnixStream>();
+    let address = address.to_owned();
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    let thread = thread::Builder::new()
+        .name("termx-client".to_owned())
+        .spawn(move || {
+            let answer = connect(&address, deadline)
+                .map_err(ClientError::Io)
+                .and_then(|stream| {
+                    #[cfg(unix)]
+                    if let Ok(clone) = stream.try_clone() {
+                        let _ = stream_sender.send(clone);
+                    }
+                    exchange_on(stream, &line)
+                });
+            let _ = sender.send(answer);
+        })
+        .map_err(ClientError::Io)?;
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return Err(ClientError::TimedOut);
+        }
+        match receiver.recv_timeout(left.min(LOOK)) {
+            Ok(answer) => return answer,
+            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(ClientError::TimedOut),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if cancel.load(Ordering::Acquire) {
+            #[cfg(unix)]
+            if let Ok(stream) = stream_receiver.try_recv() {
+                let _ = stream.shutdown(std::net::Shutdown::Both);
+            }
+            #[cfg(windows)]
+            interrupt(&thread);
+            return Err(ClientError::Cancelled);
+        }
+    }
+}
+
+/// Cancels the I/O `thread` is blocked in, until it ends: a synchronous
+/// read of a pipe cannot be stopped otherwise. A cancel can come before the
+/// read starts, hence the retries; after a second the thread is left to
+/// its deadline.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn interrupt(thread: &thread::JoinHandle<()>) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+
+    for _ in 0..100 {
+        if thread.is_finished() {
+            return;
+        }
+        // SAFETY: the handle is that of a thread that has not been joined,
+        // so it is open; cancelling I/O it does not have is harmless.
+        unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+        thread::sleep(Duration::from_millis(10));
+    }
+}
+
 /// Connects, writes the request and reads the response line.
 fn exchange(address: &str, line: &[u8], deadline: Instant) -> Result<Response, ClientError> {
-    let mut stream = connect(address, deadline).map_err(ClientError::Io)?;
+    exchange_on(connect(address, deadline).map_err(ClientError::Io)?, line)
+}
+
+/// Writes the request on `stream` and reads the response line.
+fn exchange_on(mut stream: impl Read + Write, line: &[u8]) -> Result<Response, ClientError> {
     stream.write_all(line).map_err(ClientError::Io)?;
     stream.flush().map_err(ClientError::Io)?;
     let mut reader = BufReader::new(stream.take(MAX_RESPONSE_BYTES as u64));
@@ -180,6 +270,46 @@ mod tests {
 
         assert_eq!(response, Response::ok());
         assert_eq!(server.join().unwrap(), b"{\"op\":\"ping\"}\n");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_cancelled_request_closes_its_connection_at_once() {
+        let dir = tempdir();
+        let path = dir.join("slow.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&path).unwrap();
+        // Reads the request, then waits for the client to leave.
+        let server = thread::spawn(move || {
+            let (stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream);
+            let mut line = Vec::new();
+            reader.read_until(b'\n', &mut line).unwrap();
+            let mut rest = Vec::new();
+            reader.read_to_end(&mut rest).unwrap();
+        });
+        let cancel = std::sync::Arc::new(AtomicBool::new(false));
+        let canceller = {
+            let cancel = std::sync::Arc::clone(&cancel);
+            thread::spawn(move || {
+                thread::sleep(Duration::from_millis(100));
+                cancel.store(true, Ordering::Release);
+            })
+        };
+        let started = Instant::now();
+
+        let result = send_cancellable(
+            path.to_str().unwrap(),
+            b"{}\n".to_vec(),
+            Duration::from_secs(30),
+            &cancel,
+        );
+
+        assert!(matches!(result, Err(ClientError::Cancelled)), "{result:?}");
+        assert!(started.elapsed() < Duration::from_secs(5));
+        // The server saw the connection end.
+        server.join().unwrap();
+        canceller.join().unwrap();
         let _ = std::fs::remove_dir_all(dir);
     }
 

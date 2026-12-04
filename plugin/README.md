@@ -36,13 +36,18 @@ it, and the program gives up on termx after 300 ms.
 - **A skill**, `termx-config` (`skills/termx-config/SKILL.md`), tells Claude
   how termx is configured and how to change it safely: through the tools
   below, validated, explaining each change and offering to undo it.
+- **A skill**, `termx-sessions` (`skills/termx-sessions/SKILL.md`), tells
+  Claude to give its session a short title for its task, and how to read,
+  wait on and (only when you allow it) type into other sessions.
 - **An MCP server**, `termx` (`.mcp.json`), runs `termx-cli mcp`. Its tools
   read and change the configuration, list and preview themes, change key
   bindings, list sessions, open a shell or Claude Code session in a folder
   (never a command: starting a program stays yours), show a file in the
-  preview pane and send
-  a notification. They only work inside termx; outside, each says so. None
-  returns what a terminal printed, the content of a file or a secret.
+  preview pane, send a notification, title this session, read and wait on
+  other sessions, and type into one once you allow it (off unless you turn
+  it on). They only work inside termx; outside, each says so. Only
+  `read_session` and `wait_for_session` return what a terminal printed;
+  none returns the content of a file or a secret.
 - **The `termx` command** (`bin/termx`), on the `PATH` of Claude's Bash tool
   while the plugin is enabled: `termx config set font.size 16`,
   `termx theme list`, `termx --help`.

@@ -98,8 +98,47 @@ pub struct Incoming {
     /// The version of the protocol of the request.
     pub version: u32,
     /// The session the client says it runs in. Only as trustworthy as the
-    /// ticket: any program with the ticket can name any session.
+    /// ticket: any program with the ticket can name any session. See
+    /// [`peer`](Self::peer) for how to check it.
     pub caller: Option<String>,
+    /// The process of the client, as the system tells it (the credentials
+    /// of a Unix socket, the client of a named pipe): what it says cannot
+    /// change it. `None` when the system does not tell.
+    pub peer: Option<u32>,
+    /// Set when the client goes away before it is answered: an operation
+    /// that waits stops then.
+    pub hangup: Hangup,
+}
+
+/// Whether the client of a request went away: it closed the connection, or
+/// its process ended. Shared between the connection, which sets it, and
+/// the handler, which looks.
+#[derive(Debug, Clone, Default)]
+pub struct Hangup(Arc<std::sync::atomic::AtomicBool>);
+
+impl Hangup {
+    /// A client that has not gone away.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the client went away.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records that the client went away.
+    pub fn set(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl PartialEq for Hangup {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_set() == other.is_set()
+    }
 }
 
 impl Incoming {
@@ -111,7 +150,17 @@ impl Incoming {
             version: op.version().max(2),
             op,
             caller: caller.map(str::to_owned),
+            peer: None,
+            hangup: Hangup::new(),
         }
+    }
+
+    /// The same request, from the process `peer`: for handlers and their
+    /// tests.
+    #[must_use]
+    pub fn from_peer(mut self, peer: Option<u32>) -> Self {
+        self.peer = peer;
+        self
     }
 }
 
@@ -272,7 +321,11 @@ fn new_ticket() -> io::Result<String> {
 
 /// Serves one connection until it ends, goes silent, or sends something
 /// that is not worth answering further.
-async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &Arc<Shared>) {
+async fn serve_connection(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    shared: &Arc<Shared>,
+    peer: Option<u32>,
+) {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -300,7 +353,27 @@ async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &
             Ok(Ok(Line::Complete)) => {
                 let request = std::mem::take(&mut line);
                 let shared = Arc::clone(shared);
-                match tokio::task::spawn_blocking(move || answer(&request, &shared)).await {
+                let hangup = Hangup::new();
+                let task = {
+                    let hangup = hangup.clone();
+                    tokio::task::spawn_blocking(move || answer(&request, &shared, peer, &hangup))
+                };
+                tokio::pin!(task);
+                // Meanwhile, the end of the connection means the client went
+                // away; more input (a next request) means it is still there.
+                let mut watching = true;
+                let answered = loop {
+                    tokio::select! {
+                        answered = &mut task => break answered,
+                        more = reader.fill_buf(), if watching => {
+                            watching = false;
+                            if more.map_or(true, |more| more.is_empty()) {
+                                hangup.set();
+                            }
+                        }
+                    }
+                };
+                match answered {
                     Ok(answered) => answered,
                     Err(_) => (
                         Response::error(ErrorKind::Internal, "termx could not carry it out"),
@@ -394,7 +467,7 @@ fn is_power_of_ten(mut n: u64) -> bool {
 
 /// The response to one line, and whether to close the connection after
 /// it.
-fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
+fn answer(line: &[u8], shared: &Shared, peer: Option<u32>, hangup: &Hangup) -> (Response, bool) {
     let refuse = |kind, message: &str| (Response::error(kind, message), true);
     let Ok(serde_json::Value::Object(mut request)) = serde_json::from_slice(line) else {
         debug!(
@@ -461,6 +534,8 @@ fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
                 op,
                 version,
                 caller,
+                peer,
+                hangup: hangup.clone(),
             };
             // A panic in the handler is a bug; it must not take the
             // server down with it.
@@ -495,7 +570,7 @@ mod tests {
 
     fn answer_to(line: &str) -> (serde_json::Value, bool) {
         let shared = shared(|_| Response::ok());
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, None, &Hangup::new());
         (serde_json::to_value(response).unwrap(), close)
     }
 
@@ -569,7 +644,7 @@ mod tests {
         let shared = shared(Recorder(Arc::clone(&seen)));
         let line = format!(r#"{{"v":2,"ticket":"{TICKET}","caller":"s-1","op":"sessionList"}}"#);
 
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
 
         assert!(!close);
         assert_eq!(response.v, 2);
@@ -577,6 +652,7 @@ mod tests {
         let seen = seen.lock().unwrap().clone().unwrap();
         assert_eq!(seen.op, Op::SessionList);
         assert_eq!(seen.caller.as_deref(), Some("s-1"));
+        assert_eq!(seen.peer, Some(7));
         assert_eq!(seen.version, 2);
     }
 
@@ -586,7 +662,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, _) = answer(line.as_bytes(), &shared);
+        let (response, _) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
         assert_eq!(response.v, 1);
     }
 
@@ -603,7 +679,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
         assert_eq!(response.error.unwrap().kind, ErrorKind::Internal);
         assert!(!close);
     }

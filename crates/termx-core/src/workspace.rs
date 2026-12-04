@@ -121,8 +121,8 @@ pub use layout::{Direction, Edge, Layout, LayoutError, Node, PaneId, Placement, 
 pub(crate) use model::random_hex;
 pub use model::{
     AgentSource, AgentState, AgentStatus, InvalidSessionKey, MAX_AGENT_MESSAGE_CHARS,
-    MAX_CLAUDE_SESSION_ID_BYTES, MAX_COMMAND_BYTES, MAX_TITLE_CHARS, Session, SessionKey,
-    SessionKind, SessionState, clean_title, default_title, now_ms,
+    MAX_CLAUDE_SESSION_ID_BYTES, MAX_COMMAND_BYTES, MAX_TASK_TITLE_CHARS, MAX_TITLE_CHARS, Session,
+    SessionKey, SessionKind, SessionState, clean_task_title, clean_title, default_title, now_ms,
 };
 pub use notify::{ChangeSet, Subscription};
 pub use project::{GitInfo, Project, ProjectKind};

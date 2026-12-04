@@ -16,7 +16,9 @@ keeps the comments and order of your `config.toml`.
 The integration gives Claude three things, all inside termx's own plugin:
 
 - the **`termx-config` skill**, which explains how termx is configured and
-  how to change it safely;
+  how to change it safely, and the **`termx-sessions` skill**, which tells
+  Claude to title its session after its task and how to keep an eye on
+  other sessions (see [Titles and other sessions](claude-code.md#titles-and-other-sessions));
 - the **`termx` MCP server**, whose tools are listed below;
 - the **`termx` command**, on the `PATH` of Claude's Bash tool.
 
@@ -47,8 +49,9 @@ Some settings can only be changed by you, in Settings or in `config.toml`:
 `shell.*` and `editor.*` (they choose the programs termx runs: changed by a
 program in a terminal, or by Claude steered by something it read, they
 could make termx start anything in every new session), `version` (the
-format of the file), `log.*` (what termx records) and `updates.*` (whether
-termx learns of the releases that fix it). termx refuses them
+format of the file), `log.*` (what termx records), `updates.*` (whether
+termx learns of the releases that fix it) and `mcp.*` (whether Claude may
+type into other sessions). termx refuses them
 whenever a program asks (the MCP tools, the `termx` command, also when it
 writes the file directly while termx is not running), and tells Claude to
 ask you instead. Claude can still read them.
@@ -73,21 +76,25 @@ Inside a terminal of termx (and in Claude's Bash tool):
 | `termx keys set <action> <chord>` / `termx keys reset <action>`      | Binds a chord (`cmd+shift+t`, `none`), or gives the default back.                                    |
 | `termx session list`                                                 | Sessions: identifier, kind, state, title, folder.                                                    |
 | `termx session new [--kind claude\|shell] [--cwd DIR] [--name NAME]` | Opens a session and shows it.                                                                        |
+| `termx session rename [title]`                                       | Titles this session after its task (a few words); without a title, removes it.                       |
+| `termx session read <id> [--lines N]`                                | What a session shows, as plain text: its screen and up to N lines above it (at most 500).            |
+| `termx session wait <id> [--state S] [--pattern RE] [--timeout SEC]` | Waits for an agent state, any change, or a new line that matches; exit status 1 when time runs out.  |
+| `termx session send <id> [text] [--key K]...`                        | Types into another session once you allow it in termx; off unless `mcp.allow_send` is on.            |
 | `termx open <path[:line[:column]]>`                                  | Shows a file in the preview pane, next to this session.                                              |
 | `termx notify <title> [body]`                                        | A notification of the system, titled `termx · <session>:`; 2 at once per session, then one a minute. |
 
 `--json` prints JSON for programs (errors as `{"error": {"kind",
 "message", "details"}}`), and `--help` works on every command.
 
-| Exit status | Meaning                                                      |
-| ----------- | ------------------------------------------------------------ |
-| 0           | Done.                                                        |
-| 1           | termx refused it or it failed (a theme that does not exist). |
-| 2           | Wrong arguments.                                             |
-| 3           | Not inside termx, or termx cannot be reached.                |
-| 4           | The configuration would not be valid: nothing was written.   |
-| 5           | Asked too often (notifications).                             |
-| 6           | A setting only you can change, in Settings.                  |
+| Exit status | Meaning                                                             |
+| ----------- | ------------------------------------------------------------------- |
+| 0           | Done.                                                               |
+| 1           | termx refused it or it failed (a theme that does not exist).        |
+| 2           | Wrong arguments.                                                    |
+| 3           | Not inside termx, or termx cannot be reached.                       |
+| 4           | The configuration would not be valid: nothing was written.          |
+| 5           | Asked too often (notifications, titles, sends).                     |
+| 6           | A setting only you can change, in Settings, or a session you named. |
 
 **Outside termx** there is no window to talk to, and nothing outside termx
 may drive it. The configuration commands then work on `config.toml` (in
@@ -119,15 +126,23 @@ the plugin's `bin/termx` runs its copy of it.
 | `set_theme`         | Saves a theme.                                                                                |
 | `list_keybindings`  | Actions, keys, defaults and reserved keys.                                                    |
 | `set_keybinding`    | Binds a key to an action, or the default back (`key: null`).                                  |
-| `list_sessions`     | The sessions, without anything they printed.                                                  |
+| `list_sessions`     | The sessions, without anything they printed; `userNamed` says which ones you named.           |
+| `rename_session`    | Titles this session after its task (3 to 7 words); never another, never over your name.       |
+| `read_session`      | What another session of the project shows, as plain text: screen and up to 500 lines above.   |
+| `wait_for_session`  | Waits (at most 10 min) for an agent state, any change, or a new line matching a pattern.      |
+| `send_to_session`   | Types into another session; off by default, and each send waits for your Allow.               |
 | `open_session`      | Opens a Claude Code or shell session in a folder; never a command (that needs you, in termx). |
 | `open_preview`      | Shows a file in the preview pane; nothing of it is returned.                                  |
 | `notify`            | A notification of the system, rate limited.                                                   |
 
 The server speaks MCP over standard input and output, with the
 `initialize` handshake (versions 2024-11-05 to 2025-11-25) and with
-per-request metadata (2026-07-28). Outside termx its tools are listed but
-each answers that it only works inside termx. No tool returns what a
-terminal printed, the content of a file, or a secret.
+per-request metadata (2026-07-28). Tool calls run side by side, up to
+eight at once (more are answered as busy), so a long wait holds up no
+other tool; `notifications/cancelled` stops a call, closes its request to
+termx and sends no answer. Outside termx its tools are listed but
+each answers that it only works inside termx. Only `read_session` and
+`wait_for_session` return what a terminal printed, marked as data for
+Claude; no tool returns the content of a file or a secret.
 
 They all use the [socket protocol](protocol.md), version 2.

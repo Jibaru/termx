@@ -10,6 +10,7 @@ import {
 
 import {
   ConfigBanner,
+  McpConfirmBanner,
   Hint,
   LiveRegion,
   Notices,
@@ -37,6 +38,7 @@ import { NewSessionDialog } from "./components/NewSessionDialog";
 import { SettingsDialog } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
 import {
   type Binding,
@@ -404,6 +406,7 @@ function Window() {
       <main className="main-area" aria-label="Terminals">
         <UpdateBanner />
         <ConfigBanner />
+        <McpConfirmBanner />
         <PersistenceBanner />
         <ClaudeConsentBanner />
         <RestoreBanner />
@@ -416,6 +419,7 @@ function Window() {
           )}
         </div>
         <Notices />
+        <SendRequests />
         <Hint />
       </main>
       {preview.visible && (

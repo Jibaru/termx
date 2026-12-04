@@ -170,9 +170,9 @@ change up within half a second.
 
 A program that acts for you, driven by a model (the `termx` command, its MCP
 server), cannot change the keys that run programs or belong to termx:
-`shell.*`, `editor.*`, `log.*`, `updates.*` and `version`. It is told _"This
-setting runs programs; change it yourself in Settings"_ (or, for `log`,
-`updates` and `version`,
+`shell.*`, `editor.*`, `log.*`, `updates.*`, `mcp.*` and `version`. It is
+told _"This setting runs programs; change it yourself in Settings"_ (or,
+for `log`, `updates`, `mcp` and `version`,
 _"This setting belongs to termx and to you; change it yourself in
 Settings"_), with the kind `requiresUser`. Only you, in the settings or the
 file, can.
@@ -309,6 +309,19 @@ option applies at once.
 | Key | Default | Description |
 | --- | --- | --- |
 | `updates.check` | `true` | **Check for updates.** Whether termx asks GitHub, when it starts and every few hours, if a new version was released, and offers to install it. The request says nothing about you, your sessions or your files. **Check for Updates…** in the menu still works when this is off. |
+
+### Claude Code: `[claude]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `claude.auto_title` | `true` | **Claude titles its session.** Whether Claude Code may give its own session a short title for the task it works on, shown in the sidebar. It never renames another session, and never replaces a name you gave: rename a session yourself to keep your name, clear the name to let Claude title it again. |
+
+### Tools for Claude (MCP): `[mcp]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `mcp.read_scope` | `"project"` | **Sessions Claude may read.** Which sessions Claude may read and wait on (`read_session`, `wait_for_session`) from a session: `project`, those of the same project (its background commands included), or `all`. One of `"project"`: The sessions of the project of the session that asks, its background commands included; `"all"`: Every session. |
+| `mcp.allow_send` | `false` | **Allow typing into other sessions.** Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it. |
 
 <!-- prettier-ignore-end -->
 <!-- END GENERATED REFERENCE -->
