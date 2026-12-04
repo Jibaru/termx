@@ -57,6 +57,8 @@ fn the_defaults_are_the_taste_of_termx() {
     assert!(config.terminal.osc52_write);
     assert!(config.shell.program.is_empty() && config.shell.args.is_empty());
     assert!(config.editor.command.is_empty());
+    assert!(config.preview.hover);
+    assert_eq!(config.preview.hover_delay_ms, 350);
     assert!(config.notifications.enabled && !config.notifications.on_done);
     assert_eq!((config.sidebar.width, config.sidebar.visible), (280, true));
     assert_eq!(config.log.level, schema::LogLevelSetting::Info);
@@ -98,6 +100,8 @@ fn the_default_file_documents_every_option_and_reads_as_the_defaults() {
             "program",
             "args",
             "command",
+            "hover",
+            "hover_delay_ms",
             "enabled",
             "on_done",
             "width",
@@ -170,6 +174,40 @@ fn a_syntax_error_has_its_line_and_column() {
         "{}",
         errors[0]
     );
+}
+
+#[test]
+fn the_preview_on_hover_is_read_and_its_delay_bounded() {
+    let parsed = parse_config("[preview]\nhover = false\nhover_delay_ms = 800\n", MAC);
+    assert_eq!(parsed.diagnostics, vec![]);
+    let config = parsed.config.unwrap();
+    assert!(!config.preview.hover);
+    assert_eq!(config.preview.hover_delay_ms, 800);
+    assert_eq!(get_value(&config, "preview.hover"), Some(false.into()));
+
+    let parsed = parse_config("[preview]\nhover = \"yes\"\nhover_delay_ms = 20\n", MAC);
+    assert!(parsed.config.is_none());
+    let messages: Vec<(Option<&str>, &str)> = errors(&parsed)
+        .iter()
+        .map(|d| (d.key.as_deref(), d.message.as_str()))
+        .collect();
+    assert!(
+        messages.iter().any(
+            |(key, message)| *key == Some("preview.hover") && message.contains("true or false")
+        ),
+        "{messages:#?}"
+    );
+    assert!(
+        messages
+            .iter()
+            .any(|(key, message)| *key == Some("preview.hover_delay_ms")
+                && message.contains("a whole number from 100 to 3000")),
+        "{messages:#?}"
+    );
+
+    // A tool acting for the user may change it: it runs nothing.
+    assert!(!requires_user("preview.hover"));
+    assert!(!requires_user("preview.hover_delay_ms"));
 }
 
 #[test]

@@ -7871,6 +7871,7 @@ text once.
 | micromark-util-types | 2.0.3 | MIT |
 | ms | 2.1.3 | MIT |
 | parse-entities | 4.0.2 | MIT |
+| pdfjs-dist | 6.5.438 | Apache-2.0 |
 | property-information | 7.2.0 | MIT |
 | react | 19.3.1 | MIT |
 | react-dom | 19.3.1 | MIT |
@@ -7903,7 +7904,7 @@ is given with the Rust crates.
 
 #### Apache-2.0
 
-Used by: @tauri-apps/api 2.12.5.
+Used by: @tauri-apps/api 2.12.5, pdfjs-dist 6.5.438.
 
 ```text
                                  Apache License

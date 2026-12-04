@@ -259,6 +259,8 @@ const PREVIEW_KEYS = {
   imageUrl: true,
   entries: true,
   modifiedAt: true,
+  mediaType: true,
+  dimensions: true,
 } satisfies Record<keyof FilePreview, true>;
 
 const DIR_ENTRY_KEYS = { name: true, kind: true } satisfies Record<keyof DirEntry, true>;
@@ -431,6 +433,7 @@ const CONFIG_KEYS = {
   terminal: true,
   shell: true,
   editor: true,
+  preview: true,
   notifications: true,
   sidebar: true,
   keybindings: true,
@@ -711,7 +714,12 @@ describe("the contract with the Rust side", () => {
         "encoding",
         "imageUrl",
         "entries",
+        "mediaType",
+        "dimensions",
       ]);
+      if (preview.dimensions !== undefined) {
+        expectKeys(preview.dimensions, { width: true, height: true });
+      }
       if (preview.encoding !== undefined) expect(TEXT_ENCODINGS).toContain(preview.encoding);
       for (const entry of (preview.entries as Json[] | undefined) ?? []) {
         expectKeys(entry, DIR_ENTRY_KEYS);

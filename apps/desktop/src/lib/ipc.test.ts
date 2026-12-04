@@ -23,6 +23,8 @@ import {
   gitRepoChanges,
   isCommandError,
   openExternal,
+  peekPreview,
+  readPdf,
   readPreview,
   resolvePaths,
   unwatchPreview,
@@ -259,6 +261,8 @@ describe("preview commands", () => {
     await resolvePaths({ sessionId: "s-abc", candidates: ["src/main.rs:42:7", "README.md"] });
     await readPreview({ token });
     await readPreview({ token, sessionId: "s-abc" });
+    await peekPreview({ token, sessionId: "s-abc" });
+    await readPdf({ token });
     await gitFileDiff({ token });
     await gitRepoChanges({ sessionId: "s-abc" });
     await openExternal({ token, line: 42, column: 7 });
@@ -272,6 +276,8 @@ describe("preview commands", () => {
       },
       { command: "preview_read", args: { token, sessionId: undefined } },
       { command: "preview_read", args: { token, sessionId: "s-abc" } },
+      { command: "preview_peek", args: { token, sessionId: "s-abc" } },
+      { command: "preview_pdf", args: { token, sessionId: undefined, allowOutside: undefined } },
       { command: "git_file_diff", args: { token, sessionId: undefined } },
       { command: "git_repo_changes", args: { sessionId: "s-abc" } },
       {

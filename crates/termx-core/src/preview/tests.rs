@@ -710,6 +710,357 @@ fn folders_list_their_entries() {
     );
 }
 
+/// A PNG of `width` by `height` pixels, as far as its header goes.
+fn png_header(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+    bytes.extend_from_slice(&width.to_be_bytes());
+    bytes.extend_from_slice(&height.to_be_bytes());
+    bytes.extend_from_slice(b"\x08\x06\0\0\0");
+    bytes
+}
+
+#[test]
+fn the_card_shown_on_hover_reads_only_the_start() {
+    let f = Fixture::new();
+    let line = "let x = 1;\n";
+    let big = line.repeat(10_000);
+    f.write("big.rs", &big);
+    for index in 0..60 {
+        f.write(&format!("many/file-{index:02}.txt"), "");
+    }
+    f.write("many/sub/x", "");
+
+    let peek = f.previews.peek(&f.token("big.rs"), None).unwrap();
+    assert_eq!(peek.kind, PreviewKind::Code);
+    assert!(peek.truncated);
+    assert_eq!(peek.size_bytes, big.len() as u64);
+    assert_eq!(peek.text.unwrap().len() as u64, PEEK_LIMITS.text_bytes);
+    // The pane still reads it all.
+    let full = f.previews.read(&f.token("big.rs"), None).unwrap();
+    assert!(!full.truncated);
+
+    let folder = f.previews.peek(&f.token("many"), None).unwrap();
+    let entries = folder.entries.unwrap();
+    assert!(folder.truncated);
+    assert_eq!(entries.len(), PEEK_LIMITS.entries);
+    // Sorted before they are cut: the folder comes first.
+    assert_eq!(entries[0].name, "sub");
+    assert_eq!(entries[1].name, "file-00.txt");
+    let all = f.previews.read(&f.token("many"), None).unwrap();
+    assert_eq!(all.entries.unwrap().len(), 61);
+}
+
+#[test]
+fn the_card_shown_on_hover_never_reads_outside_the_session() {
+    let f = Fixture::new();
+    f.write("notes.md", "# notes\n");
+    f.write("project/.env", "SECRET=1");
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = normalize(elsewhere.path()).join("system.conf");
+    std::fs::write(&outside, "x").unwrap();
+
+    let found = f.resolve(&outside.to_string_lossy()).unwrap();
+    assert!(found.outside);
+    assert!(matches!(
+        f.previews.peek(&found.token, None),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    // A click still shows it.
+    assert!(f.previews.read(&found.token, None).is_ok());
+    // Nor a secret of the project.
+    let secret = f.resolve("project/.env").unwrap();
+    assert!(secret.outside);
+    assert!(matches!(
+        f.previews.peek(&secret.token, None),
+        Err(PreviewError::NotPermitted(_))
+    ));
+
+    // The same checks of the token as every read.
+    let token = f.token("notes.md");
+    assert!(f.previews.peek(&token, Some(&key("s-1"))).is_ok());
+    assert!(matches!(
+        f.previews.peek(&token, Some(&key("s-2"))),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    for not_a_token in ["", "notes.md", &format!("../{token}")] {
+        assert!(
+            matches!(
+                f.previews.peek(not_a_token, None),
+                Err(PreviewError::NotPermitted(_))
+            ),
+            "{not_a_token:?}"
+        );
+    }
+    assert!(matches!(
+        f.previews.peek(&"0".repeat(32), None),
+        Err(PreviewError::TokenExpired)
+    ));
+    f.close("s-1");
+    assert!(matches!(
+        f.previews.peek(&token, None),
+        Err(PreviewError::TokenExpired)
+    ));
+}
+
+#[test]
+fn the_card_shown_on_hover_loads_only_small_images() {
+    let f = Fixture::new();
+    f.write("small.png", png_header(320, 240));
+    f.write("vast.png", png_header(20_000, 20_000));
+    let heavy = f.write("heavy.png", png_header(100, 100));
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&heavy)
+        .unwrap();
+    file.set_len(MAX_PEEK_IMAGE_BYTES + 1).unwrap();
+    drop(file);
+
+    let small = f.previews.peek(&f.token("small.png"), None).unwrap();
+    assert_eq!(small.kind, PreviewKind::Image);
+    assert_eq!(small.media_type, Some("image/png"));
+    assert_eq!(
+        small.dimensions,
+        Some(Dimensions {
+            width: 320,
+            height: 240
+        })
+    );
+    assert!(small.image_url.is_some());
+    assert!(!small.truncated);
+
+    for name in ["vast.png", "heavy.png"] {
+        let peek = f.previews.peek(&f.token(name), None).unwrap();
+        assert_eq!(peek.kind, PreviewKind::Image, "{name}");
+        assert_eq!(peek.image_url, None, "{name}");
+        assert!(peek.truncated, "{name}");
+        // The pane shows them.
+        assert!(
+            f.previews
+                .read(&f.token(name), None)
+                .unwrap()
+                .image_url
+                .is_some(),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn the_size_of_a_jpeg_is_found_past_its_metadata() {
+    let f = Fixture::new();
+    // SOI, then an APP1 (EXIF) segment of 60 KiB, then the frame header.
+    let mut jpeg = vec![0xff, 0xd8, 0xff, 0xe1];
+    let exif = 60 * 1024u16;
+    jpeg.extend_from_slice(&exif.to_be_bytes());
+    jpeg.resize(jpeg.len() + usize::from(exif) - 2, 0);
+    jpeg.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08, 0x02, 0x58, 0x03, 0x20]);
+    f.write("photo.jpg", &jpeg);
+    let preview = f.previews.read(&f.token("photo.jpg"), None).unwrap();
+    assert_eq!(preview.media_type, Some("image/jpeg"));
+    assert_eq!(
+        preview.dimensions,
+        Some(Dimensions {
+            width: 800,
+            height: 600
+        })
+    );
+}
+
+#[test]
+fn pdf_documents_are_served_by_token_and_by_their_bytes() {
+    let f = Fixture::new();
+    let pdf = b"%PDF-1.7\n1 0 obj << >> endobj\ntrailer << >>\n%%EOF\n";
+    f.write("report.pdf", pdf);
+    f.write("fake.pdf", "just text");
+    f.write("renamed.txt", pdf);
+
+    let token = f.token("report.pdf");
+    let preview = f.previews.read(&token, None).unwrap();
+    assert_eq!(preview.kind, PreviewKind::Pdf);
+    assert_eq!(preview.media_type, Some("application/pdf"));
+    assert_eq!(preview.text, None);
+    assert!(!preview.truncated);
+    assert_eq!(
+        f.previews.peek(&token, None).unwrap().kind,
+        PreviewKind::Pdf
+    );
+    assert_eq!(f.previews.pdf(&token, None, false).unwrap(), pdf);
+    assert_eq!(
+        f.previews.pdf(&token, Some(&key("s-1")), false).unwrap(),
+        pdf
+    );
+
+    // Only a PDF, by its name and by its bytes.
+    assert_eq!(
+        f.previews.read(&f.token("fake.pdf"), None).unwrap().kind,
+        PreviewKind::Text
+    );
+    for name in ["fake.pdf", "renamed.txt", "notes"] {
+        if name == "notes" {
+            f.write("notes", "x");
+        }
+        assert!(
+            matches!(
+                f.previews.pdf(&f.token(name), None, false),
+                Err(PreviewError::NotPermitted(_))
+            ),
+            "{name}"
+        );
+    }
+    // And by a token of the session.
+    assert!(matches!(
+        f.previews.pdf(&token, Some(&key("s-2")), false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(matches!(
+        f.previews.pdf("report.pdf", None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(matches!(
+        f.previews.pdf(&"0".repeat(32), None, false),
+        Err(PreviewError::TokenExpired)
+    ));
+    // Nor a folder.
+    std::fs::create_dir(f.root.join("folder.pdf")).unwrap();
+    assert!(matches!(
+        f.previews.pdf(&f.token("folder.pdf"), None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+
+    let huge = f.write("huge.pdf", pdf);
+    let file = std::fs::OpenOptions::new().write(true).open(&huge).unwrap();
+    file.set_len(read::MAX_PDF_BYTES + 1).unwrap();
+    drop(file);
+    let token = f.token("huge.pdf");
+    let preview = f.previews.read(&token, None).unwrap();
+    assert_eq!(preview.kind, PreviewKind::Pdf);
+    assert!(preview.truncated);
+    assert!(matches!(
+        f.previews.pdf(&token, None, false),
+        Err(PreviewError::TooLarge { .. })
+    ));
+
+    f.close("s-1");
+    assert!(matches!(
+        f.previews.pdf(&token, None, false),
+        Err(PreviewError::TokenExpired)
+    ));
+}
+
+#[test]
+fn the_card_shown_on_hover_loads_no_image_whose_size_it_cannot_tell() {
+    let f = Fixture::new();
+    // A JPEG whose EXIF runs past what is read for its size.
+    let mut jpeg = vec![0xff, 0xd8];
+    for _ in 0..5 {
+        jpeg.extend_from_slice(&[0xff, 0xe1, 0xff, 0xff]);
+        jpeg.resize(jpeg.len() + 0xffff - 2, 0);
+    }
+    jpeg.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10]);
+    assert!(jpeg.len() as u64 > read::IMAGE_HEADER_BYTES);
+    f.write("deep.jpg", &jpeg);
+    // A PNG whose header is broken.
+    f.write("broken.png", b"\x89PNG\r\n\x1a\n\0\0\0\rXXXX");
+    f.write("small.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+    let mut big = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
+    big.push_str(&"<!-- padding -->".repeat(80_000));
+    big.push_str("</svg>");
+    f.write("big.svg", &big);
+
+    for name in ["deep.jpg", "broken.png", "big.svg"] {
+        let peek = f.previews.peek(&f.token(name), None).unwrap();
+        assert_eq!(peek.kind, PreviewKind::Image, "{name}");
+        assert_eq!(peek.dimensions, None, "{name}");
+        assert_eq!(peek.image_url, None, "{name}");
+        assert!(peek.truncated, "{name}");
+    }
+    let svg = f.previews.peek(&f.token("small.svg"), None).unwrap();
+    assert!(svg.image_url.is_some());
+}
+
+#[test]
+fn a_pdf_outside_the_session_is_served_only_for_a_click() {
+    let f = Fixture::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = normalize(elsewhere.path()).join("report.pdf");
+    std::fs::write(&outside, b"%PDF-1.7\n").unwrap();
+    let found = f.resolve(&outside.to_string_lossy()).unwrap();
+    assert!(found.outside);
+    assert!(matches!(
+        f.previews.pdf(&found.token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(f.previews.pdf(&found.token, None, true).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pdf_replaced_by_a_pipe_or_a_link_is_not_served() {
+    let f = Fixture::new();
+    let pipe = f.write("pipe.pdf", b"%PDF-1.7\n");
+    let link = f.write("link.pdf", b"%PDF-1.7\n");
+    f.write("other.pdf", b"%PDF-1.7\nother");
+    let pipe_token = f.token("pipe.pdf");
+    let link_token = f.token("link.pdf");
+
+    std::fs::remove_file(&pipe).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = Instant::now();
+    assert!(matches!(
+        f.previews.pdf(&pipe_token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(f.root.join("other.pdf"), &link).unwrap();
+    assert!(matches!(
+        f.previews.pdf(&link_token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pdf_swapped_for_a_link_is_not_served() {
+    let f = Fixture::new();
+    f.write("dir/report.pdf", b"%PDF-1.7\n");
+    f.write("secret/report.pdf", b"%PDF-1.7\nsecret");
+    let token = f.token("dir/report.pdf");
+    std::fs::rename(f.root.join("dir"), f.root.join("old")).unwrap();
+    std::os::unix::fs::symlink(f.root.join("secret"), f.root.join("dir")).unwrap();
+    assert!(matches!(
+        f.previews.pdf(&token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+}
+
+#[test]
+fn media_files_say_what_they_are_without_being_read_as_text() {
+    let f = Fixture::new();
+    let mut mp4 = b"\0\0\0\x18ftypisom\0\0\x02\0isomiso2".to_vec();
+    mp4.resize(4 * 1024 * 1024, b'a');
+    f.write("clip.mp4", &mp4);
+    f.write("song.mp3", b"ID3\x04\0\0\0\0\0\0more");
+    let clip = f.previews.read(&f.token("clip.mp4"), None).unwrap();
+    assert_eq!(
+        (clip.kind, clip.media_type, clip.text),
+        (PreviewKind::Binary, Some("video/mp4"), None)
+    );
+    assert_eq!(clip.size_bytes, mp4.len() as u64);
+    let song = f.previews.peek(&f.token("song.mp3"), None).unwrap();
+    assert_eq!(
+        (song.kind, song.media_type),
+        (PreviewKind::Binary, Some("audio/mpeg"))
+    );
+}
+
 #[test]
 fn a_deleted_file_is_not_found() {
     let f = Fixture::new();
@@ -1022,6 +1373,31 @@ mod git_repositories {
             .map(|(_, text)| text)
             .collect();
         assert_eq!(added, ["staged", "unstaged"]);
+    }
+
+    #[test]
+    fn a_changed_secret_is_never_read_on_hover() {
+        let f = Fixture::new();
+        let dir = repo(&f, "app");
+        std::fs::write(dir.join("notes.md"), "a\n").unwrap();
+        std::fs::write(dir.join(".env.local"), "TOKEN=1\n").unwrap();
+        let changes = f.previews.repo_changes(&key("s-1"), &places(&dir));
+        let token = |path: &str| {
+            changes
+                .files
+                .iter()
+                .find(|c| c.path == path)
+                .unwrap()
+                .token
+                .clone()
+        };
+        assert!(f.previews.peek(&token("notes.md"), None).is_ok());
+        assert!(matches!(
+            f.previews.peek(&token(".env.local"), None),
+            Err(PreviewError::NotPermitted(_))
+        ));
+        // The pane still shows it, as for a click.
+        assert!(f.previews.read(&token(".env.local"), None).is_ok());
     }
 
     #[test]

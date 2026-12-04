@@ -15,10 +15,11 @@ import {
   WarningIcon,
   WrapIcon,
 } from "../icons/glyphs";
-import type { GitChangedFile, FilePreview, ResolvedPath } from "../lib/ipc";
+import type { GitChangedFile, FilePreview, ResolvedPath, SessionId } from "../lib/ipc";
 import { isBoolean, readPref, writePref } from "../lib/prefs";
 import { useShortcut, useWorkbench, useWorkbenchContext, withShortcut } from "../workspace/context";
 import { CodeView } from "./CodeView";
+import { formatSize } from "./format";
 import {
   joinPath,
   type Loadable,
@@ -27,6 +28,7 @@ import {
   type PreviewStore,
   type PreviewTarget,
 } from "./previewStore";
+import { PdfView } from "./PdfView";
 import { ChangesView, DiffView, DirectoryView, ImageView } from "./PreviewViews";
 import { usePreview } from "./usePreview";
 
@@ -359,6 +361,7 @@ function Body({
           store={store}
           content={content}
           file={file}
+          sessionId={target.sessionId}
           revision={state.revision}
           findRequest={state.findRequest}
           wrap={wrap}
@@ -373,6 +376,7 @@ function Content({
   store,
   content,
   file,
+  sessionId,
   revision,
   findRequest,
   wrap,
@@ -381,6 +385,7 @@ function Content({
   store: PreviewStore;
   content: FilePreview;
   file: ResolvedPath;
+  sessionId: SessionId;
   revision: number;
   findRequest: number;
   wrap: boolean;
@@ -427,6 +432,21 @@ function Content({
     case "image":
       view = <ImageView content={content} />;
       break;
+    case "pdf":
+      view = (
+        <PdfView
+          // A new document, or the same one changed on disk: drawn afresh
+          // from its first page, the one before released.
+          key={`${file.token}:${String(revision)}`}
+          backend={store.backend}
+          content={content}
+          token={file.token}
+          sessionId={sessionId}
+          revision={revision}
+          allowOutside={file.outside}
+        />
+      );
+      break;
     case "directory":
       view = <DirectoryView content={content} onOpen={(name) => void store.openEntry(name)} />;
       break;
@@ -452,12 +472,15 @@ function Content({
           Read as {content.encoding === "utf16le" ? "UTF-16 LE" : "UTF-16 BE"}.
         </div>
       )}
-      {content.truncated && content.kind !== "directory" && content.kind !== "image" && (
-        <div className="preview-note" role="status">
-          Only the beginning of this file is shown ({formatSize(content.sizeBytes)} in all).
-          <OpenExternally file={file} asButton />
-        </div>
-      )}
+      {content.truncated &&
+        content.kind !== "directory" &&
+        content.kind !== "image" &&
+        content.kind !== "pdf" && (
+          <div className="preview-note" role="status">
+            Only the beginning of this file is shown ({formatSize(content.sizeBytes)} in all).
+            <OpenExternally file={file} asButton />
+          </div>
+        )}
       {view}
     </>
   );
@@ -540,10 +563,4 @@ function changedPath(root: string, file: GitChangedFile): ResolvedPath {
     outside: false,
     token: file.token,
   };
-}
-
-function formatSize(bytes: number): string {
-  if (bytes < 1024) return `${String(bytes)} bytes`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }

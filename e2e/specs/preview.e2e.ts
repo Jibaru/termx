@@ -68,6 +68,39 @@ async function hoverLink(terminal: Terminal, text: string): Promise<{ x: number;
   );
 }
 
+/**
+ * A PDF of one page with a blue square on it, its cross-reference table
+ * counted from its bytes: what pdf.js reads without complaint.
+ */
+function onePagePdf(): Buffer {
+  const content = "0 0 1 rg 20 20 160 160 re f";
+  const objects = [
+    "<< /Type /Catalog /Pages 2 0 R >>",
+    "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+    "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 200] /Contents 4 0 R /Resources << >> >>",
+    `<< /Length ${String(content.length)} >>\nstream\n${content}\nendstream`,
+  ];
+  let body = "%PDF-1.4\n";
+  const offsets: number[] = [];
+  objects.forEach((object, index) => {
+    offsets.push(body.length);
+    body += `${String(index + 1)} 0 obj\n${object}\nendobj\n`;
+  });
+  const xref = body.length;
+  body += `xref\n0 ${String(objects.length + 1)}\n0000000000 65535 f \n`;
+  for (const offset of offsets) body += `${String(offset).padStart(10, "0")} 00000 n \n`;
+  body += `trailer\n<< /Size ${String(objects.length + 1)} /Root 1 0 R >>\nstartxref\n${String(xref)}\n%%EOF\n`;
+  return Buffer.from(body, "latin1");
+}
+
+/** The status and kind of the card shown on hover, or `null` while there is none. */
+function hoverCard(driver: WebDriver): Promise<{ status: string; kind: string | null } | null> {
+  return driver.execute<{ status: string; kind: string | null } | null>(
+    `const card = document.querySelector('[data-testid="hover-card"]');
+     return card ? { status: card.dataset.status, kind: card.dataset.kind ?? null } : null;`,
+  );
+}
+
 /** Cmd+click (Ctrl+click) on a link, as a person does. */
 async function click(terminal: Terminal, point: { x: number; y: number }): Promise<void> {
   await terminal.mouse("mousedown", point, PREVIEW);
@@ -119,6 +152,101 @@ describe("links and the preview", () => {
         describe: () => textOf(app.driver, '[data-testid="code-view"]'),
       },
     );
+  });
+
+  it("shows a card when the pointer rests on a path, and closes it when the pointer leaves", async () => {
+    const { app, terminal } = fixture;
+    const token = terminal.token("h");
+    const name = `${token}.ts`;
+    writeFileSync(join(app.home, name), `const first = "${token}";\nconst second = 2;\n`);
+
+    await terminal.submit(`echo ${name}`);
+    await terminal.waitForExactLine(name);
+    const onLink = await hoverLink(terminal, name);
+
+    await waitFor(
+      async () => (await textOf(app.driver, '[data-testid="hover-card-code"]'))?.includes(token),
+      {
+        what: "the first lines of the file in the card",
+        describe: () => textOf(app.driver, '[data-testid="hover-card"]'),
+      },
+    );
+    // The terminal keeps the keyboard.
+    expect(
+      await app.driver.execute<boolean>(
+        `return document.activeElement?.classList.contains("xterm-helper-textarea") ?? false;`,
+      ),
+    ).toBe(true);
+
+    // Off the link: two rows above or below it, wherever the card is not.
+    const away = await app.driver.execute<{ x: number; y: number } | null>(
+      `const [x, y] = [arguments[0], arguments[1]];
+       const card = document.querySelector('[data-testid="hover-card"]').getBoundingClientRect();
+       const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+       const inCard = (p) => p.x >= card.left && p.x <= card.right && p.y >= card.top && p.y <= card.bottom;
+       const inScreen = (p) => p.y > screen.top && p.y < screen.bottom;
+       return [{ x, y: y - 40 }, { x, y: y + 40 }].find((p) => inScreen(p) && !inCard(p)) ?? null;`,
+      onLink.x,
+      onLink.y,
+    );
+    expect(away).not.toBeNull();
+    if (away) await terminal.mouse("mousemove", away);
+    await waitFor(async () => (await hoverCard(app.driver)) === null, {
+      what: "the card to close",
+      describe: async () => ({
+        card: await hoverCard(app.driver),
+        away,
+        onLink,
+        pointerOnLink: await terminal.pointerOnLink(),
+        under: await app.driver.execute<string | null>(
+          `const e = document.elementFromPoint(arguments[0], arguments[1]);
+           return e ? e.tagName + "." + e.className : null;`,
+          away?.x ?? 0,
+          away?.y ?? 0,
+        ),
+      }),
+    });
+  });
+
+  it("draws the first page of a PDF in the card, with pdf.js", async () => {
+    const { app, terminal } = fixture;
+    const token = terminal.token("d");
+    const name = `${token}.pdf`;
+    writeFileSync(join(app.home, name), onePagePdf());
+
+    await terminal.submit(`echo ${name}`);
+    await terminal.waitForExactLine(name);
+    await hoverLink(terminal, name);
+
+    await waitFor(
+      async () => {
+        const card = await hoverCard(app.driver);
+        return card?.status === "ready" && card.kind === "pdf";
+      },
+      { what: "the card of the PDF", describe: () => hoverCard(app.driver) },
+    );
+    const page = await waitFor(
+      () =>
+        app.driver.execute<string | null>(
+          `const card = document.querySelector('[data-testid="hover-card"]');
+           const image = card?.querySelector(".hover-card-page img");
+           if (image) return image.getAttribute("src");
+           const quiet = card?.querySelector(".hover-card-quiet");
+           return quiet ? "problem: " + quiet.textContent : null;`,
+        ),
+      {
+        what: "the first page, drawn",
+        describe: () => textOf(app.driver, '[data-testid="hover-card"]'),
+      },
+    );
+    expect(page).toMatch(/^data:image\/png;base64,/);
+    // Drawn in the worker bundled with termx (its .mjs file, served by the
+    // packaged application), not by the fallback of pdf.js on the main
+    // thread, which loads the worker's code into the page and leaves this.
+    expect(await app.driver.execute<string>(`return typeof globalThis.pdfjsWorker;`)).toBe(
+      "undefined",
+    );
+    expect(await textOf(app.driver, '[data-testid="hover-card"]')).toContain("1 page");
   });
 
   it("lists the changes of the repository and shows the diff of a file", async () => {

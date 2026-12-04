@@ -32,7 +32,8 @@ open-source terminal built around that problem:
   your answer is marked, listed under **Needs you** and notified, and one key
   takes you to it.
 - **See what Claude changed without leaving.** File paths in the terminal are
-  links, and a preview pane shows the file or its diff.
+  links: rest the pointer on one for a quick look, and a preview pane shows the
+  file, the PDF or its diff.
 - **Nothing to lose on restart.** Sessions come back after termx restarts, and
   Claude Code resumes its conversation (`claude --resume`).
 - **Yours.** 100% local: no account, no telemetry, no analytics. MIT licensed.
@@ -235,9 +236,17 @@ relative and absolute paths, `src/app.ts:12:5`, Windows paths, Claude Code's
 opens one in the preview pane; add <kbd>Shift</kbd> to open it in your editor
 at its line.
 
+Rest the pointer on a path for a moment and a card shows a quick look at it
+next to the pointer: an image with its size, the first page of a PDF, the
+first lines of a file (around the line it points at), Markdown rendered, the
+first entries of a folder, or the type and size of anything else. The keyboard
+stays in the terminal, and <kbd>Esc</kbd>, typing or moving away closes it.
+`preview.hover` turns it off, and `preview.hover_delay_ms` sets how long to
+wait.
+
 The preview is read-only. It shows code with colours and line numbers,
-Markdown rendered (its HTML is never run), images and folders, and follows the
-file as it changes on disk. **Changes**
+Markdown rendered (its HTML is never run), images, PDF documents a page at a
+time with a zoom, and folders, and follows the file as it changes on disk. **Changes**
 (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>G</kbd>) lists the changed files of the
 session's repository, which is what Claude changed, with the diff of each.
 [Links to files and their preview](docs/links-and-preview.md) has the details.

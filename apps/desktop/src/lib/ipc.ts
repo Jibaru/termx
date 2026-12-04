@@ -1268,6 +1268,8 @@ export interface Config {
   };
   shell: { program: string; args: string[] };
   editor: { command: string[] };
+  /** The card shown when the pointer rests on a path, and after how long. */
+  preview: { hover: boolean; hover_delay_ms: number };
   notifications: { enabled: boolean; on_done: boolean };
   sidebar: { width: number; visible: boolean };
   /** Only what the file sets: action → chord, `"none"`, or a chord per platform. */
@@ -1501,8 +1503,11 @@ export interface PathResolution {
   resolved: ResolvedPath | null;
 }
 
-/** What a preview shows. */
-export type PreviewKind = "markdown" | "code" | "image" | "text" | "binary" | "directory";
+/**
+ * What a preview shows. `pdf`: a PDF document, drawn by the window from the
+ * bytes of `readPdf`.
+ */
+export type PreviewKind = "markdown" | "code" | "image" | "text" | "binary" | "directory" | "pdf";
 
 export const PREVIEW_KINDS = [
   "markdown",
@@ -1511,6 +1516,7 @@ export const PREVIEW_KINDS = [
   "text",
   "binary",
   "directory",
+  "pdf",
 ] as const satisfies readonly PreviewKind[];
 
 /** How the text of a preview was decoded. */
@@ -1566,6 +1572,19 @@ export interface FilePreview {
   entries?: DirEntry[];
   /** When it last changed, in milliseconds since 1970. */
   modifiedAt: number;
+  /**
+   * What the file holds, when its first bytes say: `image/png`,
+   * `application/pdf`, `video/mp4`, `audio/mpeg`, `application/zip`...
+   * Never for text or folders.
+   */
+  mediaType?: string;
+  /** The size of an image in pixels, from its header. Not for SVG and AVIF. */
+  dimensions?: ImageDimensions;
+}
+
+export interface ImageDimensions {
+  width: number;
+  height: number;
 }
 
 export type DiffLineKind = "context" | "add" | "del";
@@ -1710,6 +1729,40 @@ export function readPreview(request: {
   sessionId?: SessionId;
 }): Promise<FilePreview> {
   return call("preview_read", { token: request.token, sessionId: request.sessionId });
+}
+
+/**
+ * What the card shown on hover says about the path behind `token`: the
+ * preview of `readPreview`, cut short (the first 32 KiB of text, the first
+ * 50 entries of a folder), with an `imageUrl` only for an image of at most
+ * 10 MiB and 40 megapixels (else `truncated`). Fails with `notPermitted`
+ * for a path `outside` the folders of the session, which is read only on a
+ * click.
+ */
+export function peekPreview(request: {
+  token: PreviewToken;
+  sessionId?: SessionId;
+}): Promise<FilePreview> {
+  return call("preview_peek", { token: request.token, sessionId: request.sessionId });
+}
+
+/**
+ * The bytes of the PDF document behind `token`, to draw with pdf.js. Fails
+ * with `notPermitted` for a file that is not a PDF (by its name and its
+ * bytes), and for a path `outside` the session unless `allowOutside` (the
+ * preview pane, after a click on it; never the card shown on hover);
+ * `tooLarge` past 64 MiB.
+ */
+export function readPdf(request: {
+  token: PreviewToken;
+  sessionId?: SessionId;
+  allowOutside?: boolean;
+}): Promise<ArrayBuffer> {
+  return call("preview_pdf", {
+    token: request.token,
+    sessionId: request.sessionId,
+    allowOutside: request.allowOutside,
+  });
 }
 
 /** What changed in the file behind `token` since the last commit. */

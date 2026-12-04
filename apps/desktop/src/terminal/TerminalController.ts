@@ -379,11 +379,14 @@ export class TerminalController implements WebglHolder {
       // Rows that scroll into view are checked ahead too, once things settle.
       this.terminal.onScroll(() => {
         this.fileLinks?.noteOutput();
+        // What the card showed has moved from under the pointer.
+        this.links?.hover?.dismiss(this.sessionId);
       });
     }
 
     this.terminal.attachCustomKeyEventHandler((event) => this.handleKey(event));
     this.terminal.onData((data) => {
+      this.links?.hover?.dismiss(this.sessionId);
       this.handleInput(data, false);
     });
     this.terminal.onBinary((data) => {

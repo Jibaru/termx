@@ -50,6 +50,10 @@ pub struct Grant {
     /// volume and file index). The file opened later must be the same.
     /// `None` for a path that did not exist then.
     pub identity: Option<super::guard::FileId>,
+    /// The path is outside the folders of the session, its project and the
+    /// home directory, as it was last found: it is read only on a click,
+    /// never for the card shown on hover.
+    pub outside: bool,
 }
 
 #[derive(Debug)]
@@ -90,6 +94,7 @@ impl Grants {
         {
             entry.last_used = now;
             entry.grant.display_path = grant.display_path;
+            entry.grant.outside = grant.outside;
             return token.clone();
         }
         if self.entries.len() >= self.capacity {
@@ -263,6 +268,7 @@ mod tests {
             display_path: path.to_owned(),
             git: None,
             identity: None,
+            outside: false,
         }
     }
 

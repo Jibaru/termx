@@ -1059,6 +1059,18 @@ describe("links", () => {
     return { host, paths, preview };
   }
 
+  it("close the card shown on hover when the terminal scrolls or the user types", async () => {
+    const { host } = linkHost([]);
+    const hover = { enter: vi.fn(), leave: vi.fn(), dismiss: vi.fn() };
+    const { terminal } = await attached({ links: { ...host, hover } });
+    terminal.scroll(3);
+    expect(hover.dismiss).toHaveBeenCalledTimes(1);
+    terminal.type("l");
+    expect(hover.dismiss).toHaveBeenCalledTimes(2);
+    // Only the card of this terminal's session.
+    expect(hover.dismiss).toHaveBeenLastCalledWith(SESSION);
+  });
+
   it("look for file paths only when there is somewhere to open them", async () => {
     const without = await attached();
     expect(without.terminal.linkProviders).toHaveLength(0);

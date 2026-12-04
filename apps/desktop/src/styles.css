@@ -2056,6 +2056,231 @@ body {
   white-space: nowrap;
 }
 
+/* --- The card shown when the pointer rests on a path ---------------------- */
+
+.hover-card {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(440px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 16px));
+  overflow: hidden;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 6px;
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.4;
+  box-shadow: 0 6px 24px rgb(0 0 0 / 28%);
+  animation: hover-card-in 120ms ease-out;
+}
+
+.hover-card[data-placed="false"] {
+  visibility: hidden;
+}
+
+@keyframes hover-card-in {
+  from {
+    opacity: 0;
+    transform: translateY(2px);
+  }
+
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hover-card {
+    animation: none;
+  }
+}
+
+.hover-card-header,
+.hover-card-footer {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 8px;
+}
+
+.hover-card-header {
+  border-bottom: 1px solid var(--color-border);
+  color: var(--color-text-muted);
+}
+
+.hover-card-path {
+  overflow: hidden;
+  font-family: var(--font-mono);
+  color: var(--color-text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hover-card-line {
+  color: var(--color-text-muted);
+}
+
+.hover-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hover-card-footer {
+  justify-content: space-between;
+  border-top: 1px solid var(--color-border);
+}
+
+.hover-card-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  cursor: pointer;
+}
+
+.hover-card-action:hover {
+  border-color: var(--color-border-strong);
+  background-color: var(--color-hover);
+}
+
+.hover-card-hint {
+  color: var(--color-text-muted);
+}
+
+.hover-card-quiet {
+  margin: 0;
+  padding: 8px;
+  color: var(--color-text-muted);
+}
+
+.hover-card-quiet .icon {
+  vertical-align: -2px;
+}
+
+.hover-card-meta {
+  margin: 0;
+  padding: 4px 8px 6px;
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.hover-card-media {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 8px 0;
+}
+
+.hover-card-media img {
+  display: block;
+  max-width: 280px;
+  max-height: 220px;
+  object-fit: contain;
+}
+
+.hover-card-page img {
+  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+}
+
+.hover-card-code {
+  margin: 0;
+  padding: 6px 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.45;
+}
+
+.hover-card-code-line {
+  display: flex;
+  padding: 0 8px 0 0;
+  white-space: pre;
+}
+
+.hover-card-code-line[data-marked] {
+  background-color: var(--color-line-highlight);
+}
+
+.hover-card-code-number {
+  flex: none;
+  padding: 0 8px;
+  color: var(--color-text-muted);
+  text-align: right;
+  white-space: pre;
+}
+
+.hover-card-code-line code {
+  overflow: hidden;
+  font: inherit;
+  text-overflow: ellipsis;
+}
+
+.hover-card-more {
+  padding: 0 8px;
+  color: var(--color-text-muted);
+  list-style: none;
+}
+
+.hover-card-markdown {
+  max-height: 260px;
+  overflow: hidden;
+}
+
+.hover-card-markdown .markdown-view {
+  padding: 6px 10px 4px;
+  overflow: hidden;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.hover-card-entries {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+}
+
+.hover-card-entries li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 1px 8px;
+  white-space: nowrap;
+}
+
+.hover-card-entries li[data-kind="directory"] .icon {
+  color: var(--color-accent);
+}
+
+.hover-card-facts {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  gap: 2px 12px;
+  margin: 0;
+  padding: 8px;
+}
+
+.hover-card-facts dt {
+  color: var(--color-text-muted);
+}
+
+.hover-card-facts dd {
+  margin: 0;
+}
+
 /* --- The preview pane ------------------------------------------------------ */
 
 .preview-resizer {
@@ -2545,6 +2770,75 @@ body {
     8px -8px,
     -8px 0;
   background-size: 16px 16px;
+}
+
+/* PDF documents: a page at a time, with the way to the others and a zoom. */
+
+.pdf-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pdf-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+}
+
+.pdf-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-muted);
+}
+
+.pdf-page-input {
+  width: 3.5em;
+  padding: 1px 4px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.pdf-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.pdf-zoom-level {
+  min-width: 3.5em;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pdf-zoom-level:hover {
+  border-color: var(--color-border-strong);
+}
+
+.pdf-frame {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  text-align: center;
+}
+
+.pdf-page-canvas {
+  display: inline-block;
+  border: 1px solid var(--color-border);
+  background-color: #ffffff;
 }
 
 /* Folders, and the changes of a repository: lists to go through. */

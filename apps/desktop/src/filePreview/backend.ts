@@ -8,6 +8,8 @@ import * as ipc from "../lib/ipc";
 export interface PreviewBackend {
   resolvePaths: typeof ipc.resolvePaths;
   readPreview: typeof ipc.readPreview;
+  peekPreview: typeof ipc.peekPreview;
+  readPdf: typeof ipc.readPdf;
   gitFileDiff: typeof ipc.gitFileDiff;
   gitRepoChanges: typeof ipc.gitRepoChanges;
   openExternal: typeof ipc.openExternal;
@@ -40,6 +42,8 @@ export const NO_PREVIEW: PreviewBackend = {
   resolvePaths: ({ candidates }) =>
     Promise.resolve(candidates.map((candidate) => ({ candidate, resolved: null }))),
   readPreview: unavailable,
+  peekPreview: unavailable,
+  readPdf: unavailable,
   gitFileDiff: unavailable,
   gitRepoChanges: unavailable,
   openExternal: unavailable,
@@ -56,6 +60,8 @@ export const NO_PREVIEW: PreviewBackend = {
 export const TAURI_PREVIEW: PreviewBackend = {
   resolvePaths: ipc.resolvePaths,
   readPreview: ipc.readPreview,
+  peekPreview: ipc.peekPreview,
+  readPdf: ipc.readPdf,
   gitFileDiff: ipc.gitFileDiff,
   gitRepoChanges: ipc.gitRepoChanges,
   openExternal: ipc.openExternal,

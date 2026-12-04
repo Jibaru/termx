@@ -202,6 +202,13 @@ option applies at once.
 | --- | --- | --- |
 | `editor.command` | `[]` | **Editor command.** The program, then its arguments, that opens a file of a link (Cmd+Shift+click, Ctrl+Shift+click elsewhere). `{file}`, `{line}` and `{column}` are replaced: `["zed", "{file}:{line}:{column}"]`. Empty: Visual Studio Code when it is installed, else the application of the system. |
 
+### Preview: `[preview]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `preview.hover` | `true` | **Preview on hover.** Show a small preview of a file or folder when the pointer rests on its path in the terminal: an image, the first page of a PDF, the first lines of a file, the first entries of a folder. Cmd+click (Ctrl+click on Windows and Linux) still opens it in the preview pane. |
+| `preview.hover_delay_ms` | `350` | **Hover delay.** In milliseconds: how long the pointer rests on a path before its preview is shown. From 100 to 3000. |
+
 ### Notifications: `[notifications]`
 
 | Key | Default | Description |
