@@ -22,6 +22,7 @@ export interface WorkspaceBackend {
   reorderSession: typeof ipc.reorderSession;
   reorderProject: typeof ipc.reorderProject;
   closeSession: typeof ipc.closeSession;
+  reopenClosedSession: typeof ipc.reopenClosedSession;
   stopSession: typeof ipc.stopSession;
   splitPane: typeof ipc.splitPane;
   closePane: typeof ipc.closePane;
@@ -50,6 +51,7 @@ export const TAURI_WORKSPACE: WorkspaceBackend = {
   reorderSession: ipc.reorderSession,
   reorderProject: ipc.reorderProject,
   closeSession: ipc.closeSession,
+  reopenClosedSession: ipc.reopenClosedSession,
   stopSession: ipc.stopSession,
   splitPane: ipc.splitPane,
   closePane: ipc.closePane,

@@ -708,6 +708,18 @@ export function closeSession(id: SessionId): Promise<void> {
 }
 
 /**
+ * Reopens a session closed less than a minute ago: `id`, or the one closed
+ * last when `null`. It comes back where it was in the sidebar, with its
+ * name, folder and kind, shown and focused, and dormant: its process ended
+ * when it was closed. Start it with `startSession` in `resume` mode, which
+ * follows the rules of a session restored from the last run. Resolves with
+ * the session, or `null` when there is none to reopen.
+ */
+export function reopenClosedSession(id: SessionId | null): Promise<Session | null> {
+  return call("session_reopen_closed", { id });
+}
+
+/**
  * Stops a session without removing it: its process is killed and it
  * becomes `dormant`, keeping its place, name and conversation. Start it
  * again with `startSession` (`resume` to carry on). Stopping a session that

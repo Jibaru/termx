@@ -190,11 +190,34 @@ pub fn apply_to_text(
         };
     }
     let parsed = parse_config(&text, platform);
-    let errors: Vec<Diagnostic> = parsed
+    let mut errors: Vec<Diagnostic> = parsed
         .diagnostics
         .into_iter()
         .filter(Diagnostic::is_error)
         .collect();
+    // A key binding written takes no key another action has, on any
+    // platform: reading the file would leave that action without one.
+    let written: Vec<&str> = ops
+        .iter()
+        .filter_map(|op| op.key().strip_prefix("keybindings."))
+        .filter_map(|rest| rest.split('.').next())
+        .collect();
+    if errors.is_empty()
+        && !written.is_empty()
+        && let Some(config) = &parsed.config
+    {
+        for problem in super::keys::write_conflicts(&config.keybindings.0, &written) {
+            errors.push(Diagnostic {
+                severity: super::validate::Severity::Error,
+                kind: super::validate::DiagnosticKind::Keybinding,
+                file: super::paths::FILE_NAME.to_owned(),
+                key: Some(format!("keybindings.{}", problem.action)),
+                line: None,
+                column: None,
+                message: problem.message,
+            });
+        }
+    }
     if errors.is_empty() {
         Ok(format!("{bom}{text}"))
     } else {

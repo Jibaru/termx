@@ -71,6 +71,7 @@ export function fakeWorkspace(initial: WorkspaceSnapshot, responders: Responders
     reorderSession: record("reorderSession"),
     reorderProject: record("reorderProject"),
     closeSession: record("closeSession"),
+    reopenClosedSession: record("reopenClosedSession", null),
     stopSession: record("stopSession"),
     splitPane: record("splitPane", 2),
     closePane: record("closePane"),
@@ -124,6 +125,7 @@ export interface FakeController {
   attach: ReturnType<typeof vi.fn>;
   detach: ReturnType<typeof vi.fn>;
   focus: ReturnType<typeof vi.fn>;
+  clearScrollback: ReturnType<typeof vi.fn>;
   dispose: ReturnType<typeof vi.fn>;
   startDetached: ReturnType<typeof vi.fn>;
   reattach: ReturnType<typeof vi.fn>;
@@ -144,6 +146,7 @@ export function fakeTerminals() {
       attach: vi.fn(),
       detach: vi.fn(),
       focus: vi.fn(),
+      clearScrollback: vi.fn(),
       dispose: vi.fn(),
       startDetached: vi.fn((mode: string) => {
         controller.status = { kind: "starting" };

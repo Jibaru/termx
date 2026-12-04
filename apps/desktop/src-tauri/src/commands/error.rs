@@ -161,7 +161,9 @@ impl From<WorkspaceError> for Failure {
             }
             WorkspaceError::FolderNotFound(_) => ErrorKind::FolderMissing,
             WorkspaceError::InvalidCommand => ErrorKind::InvalidCommand,
-            WorkspaceError::SessionRunning(_) => ErrorKind::SessionRunning,
+            WorkspaceError::SessionRunning(_) | WorkspaceError::SessionClosing(_) => {
+                ErrorKind::SessionRunning
+            }
             WorkspaceError::InvalidFolder
             | WorkspaceError::InvalidClaudeSessionId
             | WorkspaceError::InvalidArguments(_) => ErrorKind::InvalidArgument,

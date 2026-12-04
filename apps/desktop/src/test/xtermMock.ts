@@ -158,6 +158,13 @@ export class FakeTerminal {
     this.keyHandler = handler;
   }
 
+  /** How many times `clear` was called. */
+  cleared = 0;
+
+  clear(): void {
+    this.cleared += 1;
+  }
+
   focus(): void {
     this.focusCount += 1;
   }

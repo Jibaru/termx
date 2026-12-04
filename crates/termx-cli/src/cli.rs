@@ -139,7 +139,7 @@ pub enum KeysCommand {
     Set {
         /// The action, as `termx keys list` names it.
         action: String,
-        /// The chord, such as cmd+shift+k or ctrl+shift+k, or `none`.
+        /// The chord, such as cmd+shift+j or ctrl+shift+j, or `none`.
         key: String,
     },
     /// Give an action its default key back.

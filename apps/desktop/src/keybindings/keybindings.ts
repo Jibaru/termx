@@ -30,6 +30,7 @@ export type CommandId =
   | "newSession"
   | "newSiblingSession"
   | "closeSession"
+  | "reopenClosedSession"
   | "splitRight"
   | "splitDown"
   | "closePane"
@@ -39,6 +40,8 @@ export type CommandId =
   | "focusPaneDown"
   | "nextSession"
   | "previousSession"
+  | "focusBack"
+  | "focusForward"
   | "jumpToSession1"
   | "jumpToSession2"
   | "jumpToSession3"
@@ -59,7 +62,9 @@ export type CommandId =
   | "togglePreview"
   | "openChanges"
   | "previewLastPath"
-  | "findInPreview";
+  | "findInPreview"
+  | "openCommandPalette"
+  | "clearScrollback";
 
 /** Where a binding applies. */
 export type BindingScope = "global" | "outside-terminal" | "preview";
@@ -88,6 +93,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   newSession: "New session…",
   newSiblingSession: "New Claude session in the same project",
   closeSession: "Close session",
+  reopenClosedSession: "Reopen the session closed last",
   splitRight: "Split right",
   splitDown: "Split down",
   closePane: "Close pane",
@@ -97,6 +103,8 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   focusPaneDown: "Focus the pane below",
   nextSession: "Next session",
   previousSession: "Previous session",
+  focusBack: "Back to the session focused before",
+  focusForward: "Forward to the session focused next",
   jumpToSession1: "Go to session 1",
   jumpToSession2: "Go to session 2",
   jumpToSession3: "Go to session 3",
@@ -118,6 +126,8 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   openChanges: "Show the changes of the repository",
   previewLastPath: "Preview the last file path printed",
   findInPreview: "Find in the preview",
+  openCommandPalette: "Command palette",
+  clearScrollback: "Clear the screen and the scrollback",
 };
 
 const JUMPS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -146,6 +156,12 @@ export function defaultBindings(platform: Platform): Binding[] {
     global("newSession", chord("KeyT", mac ? { shift: true } : {})),
     global("newSiblingSession", chord("KeyN", mac ? { shift: true } : {})),
     global("closeSession", chord("KeyW", mac ? { shift: true } : {})),
+    // Undo the close. Not Shift+Cmd+T or Ctrl+Shift+T, as in browsers: that
+    // is a new session. Not Cmd+Z or Shift+Cmd+Z on macOS: the Edit menu
+    // undoes and redoes text with them. Option+Cmd+T is "the other T";
+    // Ctrl+Shift+Z elsewhere, which no program receives as anything but
+    // Ctrl+Z.
+    global("reopenClosedSession", mac ? chord("KeyT", { alt: true }) : chord("KeyZ")),
     global("splitRight", chord("KeyD")),
     global("splitDown", mac ? chord("KeyD", { shift: true }) : chord("KeyE")),
     // Cmd+W on macOS closes a pane, never the window (see `src-tauri/src/quit.rs`).
@@ -156,6 +172,16 @@ export function defaultBindings(platform: Platform): Binding[] {
     global("focusPaneDown", focusChord(mac, "ArrowDown")),
     global("nextSession", chord("BracketRight", mac ? { shift: true } : {})),
     global("previousSession", chord("BracketLeft", mac ? { shift: true } : {})),
+    // Back and forward through the sessions focused, as in a browser:
+    // Cmd+[ and Cmd+] on macOS. Elsewhere not Alt+Left and Alt+Right, the
+    // word moves of readline, zsh and fish, nor Ctrl+- (Ctrl+_ is undo in
+    // readline and Claude Code): Alt+Shift+Left and Alt+Shift+Right, which
+    // shells and Claude Code leave unbound.
+    global("focusBack", mac ? chord("BracketLeft") : { code: "ArrowLeft", alt: true, shift: true }),
+    global(
+      "focusForward",
+      mac ? chord("BracketRight") : { code: "ArrowRight", alt: true, shift: true },
+    ),
     ...JUMPS.map((n) => global(jumpCommand(n), chord(`Digit${String(n)}`))),
     // Ctrl+B is the readline and tmux key: elsewhere it is Ctrl+Shift+B.
     global("toggleSidebar", chord("KeyB")),
@@ -176,12 +202,21 @@ export function defaultBindings(platform: Platform): Binding[] {
     // Cmd+, as in every Mac application; Ctrl+, elsewhere, which no
     // terminal program reads.
     global("openSettings", mac ? { code: "Comma", meta: true } : { code: "Comma", ctrl: true }),
-    // P for preview, G for Git, O for open. Ctrl+Shift+P, G and O are
-    // free in the terminals of Windows and Linux, and take nothing from a
-    // program: it never receives Ctrl with Shift as anything but Ctrl.
-    global("togglePreview", chord("KeyP", mac ? { shift: true } : {})),
+    // G for Git, O for open. Ctrl+Shift+G and O are free in the terminals
+    // of Windows and Linux, and take nothing from a program: it never
+    // receives Ctrl with Shift as anything but Ctrl. The preview is
+    // Option+Cmd+P on macOS (Shift+Cmd+P is the command palette) and
+    // Ctrl+Shift+Y elsewhere, a letter no termx shortcut and no GTK or IBus
+    // input method takes: not Ctrl+Shift+Alt+P, which AltGr+Shift+P types
+    // on some layouts of Windows.
+    global("togglePreview", mac ? chord("KeyP", { alt: true }) : chord("KeyY")),
     global("openChanges", chord("KeyG", mac ? { shift: true } : {})),
     global("previewLastPath", chord("KeyO", mac ? { shift: true } : {})),
+    // As in Visual Studio Code and Windows Terminal: Shift+Cmd+P,
+    // Ctrl+Shift+P.
+    global("openCommandPalette", chord("KeyP", mac ? { shift: true } : {})),
+    // As in Terminal.app and iTerm2 (Cmd+K), and Konsole (Ctrl+Shift+K).
+    global("clearScrollback", chord("KeyK")),
     // Only in the preview pane: in a terminal, Ctrl+F is the program's.
     {
       command: "findInPreview",

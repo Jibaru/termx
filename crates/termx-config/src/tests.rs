@@ -321,14 +321,21 @@ fn keybindings_are_checked_in_the_file() {
         2,
         "kept for the program in the terminal",
     );
-    has("keybindings.split_down", 3, "already bound to split_right");
     has("keybindings.close_pane", 4, "not a modifier");
     has(
         "keybindings.toggle_sidebar.windows",
         5,
         "kept for the program in the terminal",
     );
-    assert_eq!(errors.len(), 4);
+    assert_eq!(errors.len(), 3);
+    // A chord of the file wins over a default, which is left without a key.
+    assert!(
+        parsed.diagnostics.iter().any(|d| !d.is_error()
+            && d.key.as_deref() == Some("keybindings.split_right")
+            && d.message.contains("bound to split_down")),
+        "{:#?}",
+        parsed.diagnostics
+    );
 }
 
 #[test]
@@ -346,13 +353,13 @@ fn the_effective_bindings_are_by_command_for_the_platform() {
     let (_dir, paths) = folder();
     write(
         &paths.file(),
-        "[keybindings]\nsplit_right = \"none\"\nnew_session = \"cmd+alt+t\"\n",
+        "[keybindings]\nsplit_right = \"none\"\nnew_session = \"cmd+alt+y\"\n",
     );
     let effective = load(&paths, MAC).effective.unwrap();
     assert_eq!(effective.keybindings["splitRight"], None);
     assert_eq!(
         effective.keybindings["newSession"].as_ref().unwrap().code,
-        "KeyT"
+        "KeyY"
     );
     assert!(effective.keybindings["newSession"].as_ref().unwrap().alt);
     assert_eq!(effective.keybindings.len(), keys::ACTIONS.len());
@@ -1395,7 +1402,7 @@ fn a_tool_cannot_set_what_runs_programs_or_belongs_to_termx() {
             },
             PatchOp::Set {
                 key: "keybindings.split_right".into(),
-                value: json!("mod+shift+right"),
+                value: json!("mod+alt+shift+right"),
             },
         ],
         MAC,
@@ -1726,4 +1733,104 @@ fn a_truncated_file_written_again_late_never_shows_the_defaults() {
         "{:?}",
         sizes.lock().unwrap()
     );
+}
+
+/// A file that was valid before a default took one of its chords: it stays
+/// valid, its chord wins, and the action of the default is left without a
+/// key, with a warning.
+#[test]
+fn a_file_valid_before_new_defaults_stays_valid() {
+    let cases: &[(Platform, &str, &str, &str, &str)] = &[
+        // (platform, action, chord, its command, the command left without a key)
+        (
+            MAC,
+            "toggle_sidebar",
+            "cmd+k",
+            "toggleSidebar",
+            "clearScrollback",
+        ),
+        (
+            Platform::Linux,
+            "toggle_sidebar",
+            "ctrl+shift+k",
+            "toggleSidebar",
+            "clearScrollback",
+        ),
+        (MAC, "next_session", "cmd+]", "nextSession", "focusForward"),
+        (
+            Platform::Linux,
+            "new_session",
+            "mod+shift+z",
+            "newSession",
+            "reopenClosedSession",
+        ),
+        (
+            MAC,
+            "split_right",
+            "cmd+shift+p",
+            "splitRight",
+            "openCommandPalette",
+        ),
+        (
+            Platform::Windows,
+            "toggle_sidebar",
+            "ctrl+shift+p",
+            "toggleSidebar",
+            "openCommandPalette",
+        ),
+        (
+            MAC,
+            "new_session",
+            "alt+cmd+p",
+            "newSession",
+            "togglePreview",
+        ),
+        (
+            Platform::Linux,
+            "split_right",
+            "ctrl+shift+y",
+            "splitRight",
+            "togglePreview",
+        ),
+        (
+            Platform::Linux,
+            "previous_session",
+            "alt+shift+left",
+            "previousSession",
+            "focusBack",
+        ),
+    ];
+    for &(platform, action, chord, command, freed) in cases {
+        let (_dir, paths) = folder();
+        write(
+            &paths.file(),
+            &format!("[font]\nsize = 20\n\n[keybindings]\n{action} = \"{chord}\"\n"),
+        );
+        let outcome = load(&paths, platform);
+        let errors: Vec<_> = outcome
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        assert!(errors.is_empty(), "{action} = {chord}: {errors:?}");
+        let effective = outcome.effective.unwrap();
+        assert!(
+            (effective.config.font.size - 20.0).abs() < f64::EPSILON,
+            "{action} = {chord}"
+        );
+        assert_eq!(
+            effective.keybindings[command],
+            Some(keys::parse_chord_on(chord, platform).unwrap()),
+            "{action} = {chord}"
+        );
+        assert_eq!(effective.keybindings[freed], None, "{action} = {chord}");
+        assert!(
+            outcome
+                .diagnostics
+                .iter()
+                .any(|d| !d.is_error() && d.message.contains(action)),
+            "{action} = {chord}: {:?}",
+            outcome.diagnostics
+        );
+    }
 }

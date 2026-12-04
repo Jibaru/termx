@@ -61,7 +61,11 @@ function session(spec: SessionSpec, index: number): Session {
     lastActivityAt,
     agent: spec.agent ? agentState(spec.agent, lastActivityAt) : null,
     claudeSessionId: spec.kind === "claude" ? `5f0c${String(index)}a1e-demo` : null,
+    previousClaudeSessionId: null,
     warning: null,
+    resumeArgs: [],
+    droppedFlags: [],
+    resumeBlock: null,
   };
 }
 

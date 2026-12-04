@@ -55,6 +55,14 @@
 //! a background command starts anew in the same folder) or
 //! [`LaunchMode::Fresh`].
 //!
+//! # Reopening a closed session
+//!
+//! Closing a session ends its process. For [`REOPEN_WINDOW`], the last
+//! [`MAX_CLOSED`] closed sessions are kept in memory, never in the state
+//! file: [`Workspace::reopen_closed`] puts one back where it was, dormant,
+//! to be started again in [`LaunchMode::Resume`] under the rules of
+//! [`resume`], exactly like a session restored from the last run.
+//!
 //! # Saving
 //!
 //! The state file is written on the thread of the workspace, never on a
@@ -133,9 +141,9 @@ pub use project::{GitInfo, Project, ProjectKind};
 pub use resume::{FilteredArgs, InvalidArguments, ResumeBlock};
 pub use service::{
     ACTIVITY_COALESCE, ActivityHandle, AgentChannel, Delta, GIT_DETECT_BUDGET, GIT_POLL_INTERVAL,
-    HookOutcome, LAUNCH_CONFIRM_TIMEOUT, Launch, NewSession, SAVE_DEBOUNCE, SAVE_MAX_WAIT,
-    SAVE_RETRY, SHUTDOWN_WAIT, Snapshot, Workspace, WorkspaceConfig, WorkspaceError,
-    parse_reported_cwd,
+    HookOutcome, LAUNCH_CONFIRM_TIMEOUT, Launch, MAX_CLOSED, NewSession, REOPEN_WAIT,
+    REOPEN_WINDOW, SAVE_DEBOUNCE, SAVE_MAX_WAIT, SAVE_RETRY, SHUTDOWN_WAIT, Snapshot, Workspace,
+    WorkspaceConfig, WorkspaceError, parse_reported_cwd,
 };
 pub use store::{PersistenceMode, WindowGeometry};
 

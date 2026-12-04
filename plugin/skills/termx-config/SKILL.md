@@ -1,7 +1,7 @@
 ---
 name: termx-config
 description: Change the settings of termx, the terminal this session runs in - its font and size, theme and colours, key bindings, notifications and other behaviour - safely, through termx's own tools. Use when the user asks to change how termx looks or behaves.
-when_to_use: The user says things like "make the font bigger", "use a light theme", "bind Cmd+Shift+K to clear", "turn off done notifications", "change my termx settings", or asks what termx can be configured to do.
+when_to_use: The user says things like "make the font bigger", "use a light theme", "bind Cmd+Shift+X to clear the terminal", "turn off done notifications", "change my termx settings", or asks what termx can be configured to do.
 allowed-tools: mcp__plugin_termx_termx__get_config mcp__plugin_termx_termx__get_config_schema mcp__plugin_termx_termx__list_themes mcp__plugin_termx_termx__list_keybindings
 ---
 
@@ -58,11 +58,12 @@ tell the user to run Claude Code in a termx terminal.
   appearance is light, `preview_theme`, ask, `end_theme_preview keep=true`.
   If the schema has a setting that follows the system appearance, offer it;
   termx has no clock-based switching unless the schema says so.
-- "Bind Cmd+Shift+K to clear": `list_keybindings`, look for an action
-  that clears the terminal; if there is none, say termx has no such action
-  rather than binding another one. Otherwise
-  `set_keybinding action=<that action> key="cmd+shift+k"` (`ctrl+shift+k`
-  on Windows and Linux).
+- "Bind Cmd+Shift+X to clear the terminal": `list_keybindings` shows the
+  action that clears it, `clear_scrollback` (Cmd+K, Ctrl+Shift+K by
+  default); `set_keybinding action=clear_scrollback key="cmd+shift+x"`
+  (`ctrl+shift+x` on Windows and Linux). For an action termx does not have,
+  say so rather than binding another one. A chord another action has is
+  refused: say which, and offer to free it first.
 - "Turn off done notifications": `get_config key=alerts` shows what each
   status sets off (`done_notify`, `done_badge`, `done_sound`, and the same
   for `waiting` and `error`);

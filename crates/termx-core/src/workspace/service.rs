@@ -5,7 +5,7 @@ use std::collections::HashSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, Condvar, Mutex, OnceLock, PoisonError, mpsc};
 use std::thread::{self, JoinHandle, Thread};
 use std::time::{Duration, Instant};
 
@@ -91,6 +91,21 @@ pub const RESUME_FAILURE_WINDOW: Duration = Duration::from_secs(30);
 /// seconds. See [`Workspace::terminal_exited`].
 const MTIME_PRECISION: Duration = Duration::from_secs(2);
 
+/// How long a closed session can be reopened ([`Workspace::reopen_closed`]).
+/// Its process ended when it was closed: reopening starts it again, the
+/// way a session restored from the last run is resumed.
+pub const REOPEN_WINDOW: Duration = Duration::from_secs(60);
+
+/// How many closed sessions are kept to be reopened, the most recent ones.
+pub const MAX_CLOSED: usize = 10;
+
+/// Longest [`Workspace::reopen_closed`] waits for the process of a session
+/// that is still being closed to be gone (see
+/// [`Workspace::closed_terminal_ended`]). Closing waits for a process that
+/// ignores the request to end until it is killed by force, which is much
+/// shorter than this.
+pub const REOPEN_WAIT: Duration = Duration::from_secs(10);
+
 /// How many project keys are remembered for their order.
 const MAX_PROJECT_ORDER: usize = 200;
 
@@ -133,6 +148,10 @@ pub struct WorkspaceConfig {
     pub agent_check_interval: Duration,
     /// See [`RESUME_FAILURE_WINDOW`].
     pub resume_failure_window: Duration,
+    /// See [`REOPEN_WINDOW`].
+    pub reopen_window: Duration,
+    /// See [`REOPEN_WAIT`].
+    pub reopen_wait: Duration,
     /// The configuration directory of Claude Code as the sessions see it,
     /// to tell that a conversation is gone before resuming it: see
     /// [`resume::conversation_on_disk`]. `None` not to look, unless
@@ -184,6 +203,8 @@ impl WorkspaceConfig {
             working_silence_limit: WORKING_SILENCE_LIMIT,
             agent_check_interval: AGENT_CHECK_INTERVAL,
             resume_failure_window: RESUME_FAILURE_WINDOW,
+            reopen_window: REOPEN_WINDOW,
+            reopen_wait: REOPEN_WAIT,
             claude_dir: None,
             claude_dir_from_shell: false,
             elevated: resume::process_is_elevated,
@@ -280,6 +301,10 @@ pub enum WorkspaceError {
     /// to a session that is not Claude Code.
     #[error("the launch flags are not valid: {0}")]
     InvalidArguments(#[from] InvalidArguments),
+    /// The process of a closed session is still being ended: it cannot be
+    /// reopened yet.
+    #[error("the session {0} is still being closed; try again in a moment")]
+    SessionClosing(SessionKey),
     /// The session is not started again, for the reason given; it is also
     /// in [`Session::resume_block`]. Nothing was started.
     #[error("{}", .0.message())]
@@ -464,6 +489,64 @@ impl Entry {
     }
 }
 
+/// A session closed in this run, kept for a while to be reopened. See
+/// [`Workspace::reopen_closed`]. Never saved: it is gone when termx quits.
+struct Closed {
+    entry: Entry,
+    /// When it was closed.
+    at: Instant,
+    /// Where it was in the order of the sessions: the session after it,
+    /// the one before it, and its index, tried in that order.
+    next: Option<SessionKey>,
+    previous: Option<SessionKey>,
+    index: usize,
+    /// The pane that showed it.
+    pane: Option<PaneId>,
+    /// Its terminal is being closed: its process may still run, and its
+    /// exit may still be reported. See [`Workspace::closed_terminal_ended`].
+    closing: bool,
+}
+
+impl Entry {
+    /// The entry of a closed session, ready to be put back: dormant, and
+    /// deaf to its old terminal. The launch flags of its first start are
+    /// dropped (only those [`filter_resume_args`] kept are used again), and
+    /// whatever made it elevated stays.
+    fn revive(mut self) -> Self {
+        // Whatever the terminal it had still reports is not news.
+        self.generation += 1;
+        self.launch = None;
+        self.launch_args = None;
+        self.force_resume = false;
+        self.activity = Arc::default();
+        self.reset_agent();
+        self.session.state = SessionState::Dormant;
+        self.session.terminal_id = None;
+        self.session.live_cwd = None;
+        self.session.warning = None;
+        self
+    }
+}
+
+/// Forgets the closed sessions older than `window`, and all but the
+/// [`MAX_CLOSED`] most recent.
+fn prune_closed(closed: &mut Vec<Closed>, now: Instant, window: Duration) {
+    closed.retain(|entry| now.saturating_duration_since(entry.at) < window);
+    let excess = closed.len().saturating_sub(MAX_CLOSED);
+    closed.drain(..excess);
+}
+
+/// What an exit says of a resume. See [`Workspace::resume_verdict`].
+enum Verdict {
+    /// It failed: it is not tried again.
+    Failed(ResumeBlock),
+    /// It exited with this code without a word: the file of its
+    /// conversation decides.
+    Silent(u32),
+    /// Nothing.
+    None,
+}
+
 /// What is known of the start of a session whose script prints markers.
 struct Tracked {
     /// When it was started.
@@ -606,6 +689,8 @@ struct State {
     revision: u64,
     /// Starts as the mode of the store, and follows whether saving fails.
     persistence: PersistenceMode,
+    /// The sessions closed lately, the most recent last.
+    closed: Vec<Closed>,
 }
 
 impl State {
@@ -742,6 +827,9 @@ struct Shared {
     /// The configuration directory of Claude Code, once asked: see
     /// [`WorkspaceConfig::claude_dir_from_shell`].
     claude_dir: OnceLock<Option<PathBuf>>,
+    /// Woken when the terminal of a closed session has been closed: see
+    /// [`Workspace::reopen_closed`].
+    closed_ended: Condvar,
 }
 
 /// Where the hooks of Claude Code report: the address and the ticket of
@@ -1166,6 +1254,9 @@ fn run_ticker(shared: &Arc<Shared>) {
             shared.save_logged();
         }
 
+        // Closed sessions past the window are let go of.
+        prune_closed(&mut lock(&shared.state).closed, now, config.reopen_window);
+
         let unconfirmed = shared.flag_unconfirmed(now);
 
         // Cheap when no agent needs watching: one pass under the lock.
@@ -1296,6 +1387,7 @@ impl Workspace {
             window: persisted.window,
             revision: 0,
             persistence: store.mode().clone(),
+            closed: Vec::new(),
         };
         state.rank_new_projects();
         info!(
@@ -1318,6 +1410,7 @@ impl Workspace {
             channel: Mutex::default(),
             hooks_installed: AtomicBool::new(false),
             claude_dir: OnceLock::new(),
+            closed_ended: Condvar::new(),
         });
 
         let ticker = thread::Builder::new()
@@ -1949,11 +2042,13 @@ impl Workspace {
         key: &SessionKey,
         allowed: impl FnOnce(&Session) -> bool,
     ) -> Result<Option<u64>, WorkspaceError> {
+        let window = self.shared.config.reopen_window;
         let terminal = self.shared.mutate(|state, mutation| {
             let position = state.position(key)?;
             if !allowed(&state.entries[position].session) {
                 return Err(WorkspaceError::SessionRunning(key.clone()));
             }
+            let pane = state.layout.pane_of(key);
             let entry = state.entries.remove(position);
             if state.layout.remove_session(key) {
                 mutation.changes.layout = true;
@@ -1961,10 +2056,161 @@ impl Workspace {
             mutation.changes.removed.insert(key.clone());
             mutation.changes.session_order = true;
             mutation.persist_now = true;
-            Ok::<_, WorkspaceError>(entry.session.terminal_id)
+            let mut entry = entry;
+            let terminal = entry.session.terminal_id;
+            // The flags of a first start are never used again, and what its
+            // agent did ended with it. Its launch is kept: an exit reported
+            // while its terminal is being closed still judges a resume.
+            entry.launch_args = None;
+            entry.reset_agent();
+            let now = Instant::now();
+            state.closed.push(Closed {
+                closing: terminal.is_some(),
+                next: state
+                    .entries
+                    .get(position)
+                    .map(|next| next.session.id.clone()),
+                previous: position
+                    .checked_sub(1)
+                    .and_then(|index| state.entries.get(index))
+                    .map(|previous| previous.session.id.clone()),
+                index: position,
+                pane,
+                at: now,
+                entry,
+            });
+            prune_closed(&mut state.closed, now, window);
+            Ok::<_, WorkspaceError>(terminal)
         })?;
         info!(session = %key, "session removed");
         Ok(terminal)
+    }
+
+    /// Puts back a session closed less than [`REOPEN_WINDOW`] ago: `key`,
+    /// or the one closed last when `None`. It comes back where it was in
+    /// the order of the sessions, with its name, folder, kind and
+    /// conversation, shown in the pane that showed it if that pane is still
+    /// there and empty, else in the focused pane, which gets the focus.
+    ///
+    /// Its process ended when it was closed: it comes back
+    /// [`Dormant`](SessionState::Dormant), to be started with
+    /// [`begin_launch`](Self::begin_launch) in [`LaunchMode::Resume`],
+    /// under the same rules as a session restored from the last run (see
+    /// [`resume`]): the launch flags given for its first start are not
+    /// replayed, and an elevated command is never started again.
+    ///
+    /// A session whose terminal is still being closed is waited for, at
+    /// most [`REOPEN_WAIT`]: its process must be gone before the session
+    /// starts again, so that two of its Claude Code never write the same
+    /// conversation.
+    ///
+    /// Returns the session, or `None` when there is none to reopen.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::SessionClosing`] when the process of the session
+    /// is still not gone after [`REOPEN_WAIT`]. It stays closed, and can be
+    /// reopened later.
+    pub fn reopen_closed(
+        &self,
+        key: Option<&SessionKey>,
+    ) -> Result<Option<Session>, WorkspaceError> {
+        let window = self.shared.config.reopen_window;
+        // The one to reopen, once its process is gone.
+        let target = {
+            let mut state = lock(&self.shared.state);
+            prune_closed(&mut state.closed, Instant::now(), window);
+            let Some(target) = (match key {
+                Some(key) => state
+                    .closed
+                    .iter()
+                    .rev()
+                    .find(|closed| closed.entry.session.id == *key),
+                None => state.closed.last(),
+            })
+            .map(|closed| closed.entry.session.id.clone()) else {
+                return Ok(None);
+            };
+            let closing = |state: &mut State| {
+                state
+                    .closed
+                    .iter()
+                    .any(|closed| closed.entry.session.id == target && closed.closing)
+            };
+            let (state, _) = self
+                .shared
+                .closed_ended
+                .wait_timeout_while(state, self.shared.config.reopen_wait, closing)
+                .unwrap_or_else(PoisonError::into_inner);
+            let still = state
+                .closed
+                .iter()
+                .any(|closed| closed.entry.session.id == target && closed.closing);
+            drop(state);
+            if still {
+                warn!(session = %target, "a closed session is not reopened: its process is still being ended");
+                return Err(WorkspaceError::SessionClosing(target));
+            }
+            target
+        };
+        let reopened = self.shared.mutate(|state, mutation| {
+            let index = state
+                .closed
+                .iter()
+                .rposition(|closed| closed.entry.session.id == target)?;
+            let closed = state.closed.remove(index);
+            let id = closed.entry.session.id.clone();
+            // Keys are never reused; a session with this one is not it.
+            if state.position(&id).is_ok() {
+                return None;
+            }
+            let at = |key: &SessionKey| {
+                state
+                    .entries
+                    .iter()
+                    .position(|entry| entry.session.id == *key)
+            };
+            let position = closed
+                .next
+                .as_ref()
+                .and_then(at)
+                .or_else(|| closed.previous.as_ref().and_then(at).map(|index| index + 1))
+                .unwrap_or_else(|| closed.index.min(state.entries.len()));
+            let entry = closed.entry.revive();
+            let session = entry.session.clone();
+            state.entries.insert(position, entry);
+            let pane = closed
+                .pane
+                .filter(|pane| matches!(state.layout.session_of(*pane), Ok(None)))
+                .unwrap_or_else(|| state.layout.focused());
+            // The pane exists: it is the focused one, or was just looked at.
+            let _ = state.layout.show(pane, Some(id.clone()));
+            let _ = state.layout.focus(pane);
+            mutation.changes.layout = true;
+            mutation.changes.session(&id);
+            mutation.changes.session_order = true;
+            mutation.persist_now = true;
+            Some(session)
+        });
+        if let Some(session) = &reopened {
+            info!(session = %session.id, kind = ?session.kind, "closed session reopened");
+            self.see_focused();
+        }
+        Ok(reopened)
+    }
+
+    /// Records that the terminal of the closed session `key` was closed
+    /// (its process is gone, and with it any report of its exit): from now
+    /// on it can be reopened at once. See [`reopen_closed`](Self::reopen_closed).
+    pub fn closed_terminal_ended(&self, key: &SessionKey) {
+        let mut state = lock(&self.shared.state);
+        for closed in &mut state.closed {
+            if closed.entry.session.id == *key {
+                closed.closing = false;
+            }
+        }
+        drop(state);
+        self.shared.closed_ended.notify_all();
     }
 
     /// Prepares the start of a session and returns what to run. The
@@ -2254,6 +2500,25 @@ impl Workspace {
         let mut silent_resume = None;
         let moved = self.shared.mutate(|state, mutation| {
             let Ok(entry) = state.entry(key) else {
+                // Closed while it exited: a resume that failed is still
+                // judged, so that reopening it does not try it again.
+                if let Some(closed) = state.closed.iter_mut().rev().find(|closed| {
+                    closed.entry.session.id == *key && closed.entry.generation == generation
+                }) && let Some(launch) = closed.entry.launch.take()
+                {
+                    match self.resume_verdict(&launch, status) {
+                        Verdict::Failed(block) => {
+                            info!(session = %key, "resuming the conversation of a closed session failed; it will not be tried again");
+                            closed.entry.session.resume_block = Some(block);
+                        }
+                        Verdict::Silent(code) => {
+                            silent_resume = closed.entry.session.claude_session_id.clone().map(
+                                |id| (id, closed.entry.session.cwd.clone(), launch.started_at, code),
+                            );
+                        }
+                        Verdict::None => {}
+                    }
+                }
                 return false;
             };
             if entry.generation != generation || !entry.session.state.is_active() {
@@ -2268,32 +2533,23 @@ impl Workspace {
                 Some(launch) if !launch.confirmed => Some(LaunchFailure::launch_unconfirmed()),
                 _ => None,
             };
-            // Claude Code was asked to resume, ran, and exited with an
-            // error right away, without reporting anything.
-            if let Some(launch) = &launch
-                && launch.resume
-                && launch.confirmed
-                && !launch.heard
-                && launch.started.elapsed() <= self.shared.config.resume_failure_window
-                && let Some(code) = status.code().filter(|&code| code != 0)
-            {
-                if launch.signal_expected {
-                    // It would have reported in had it resumed: the
-                    // conversation could not be resumed, and is not tried
-                    // again.
-                    entry.session.resume_block = Some(ResumeBlock::resume_failed(format!(
-                        "Claude Code exited with code {code}"
-                    )));
-                    mutation.persist_now = true;
-                    info!(session = %key, code, "resuming the conversation failed; it will not be tried again");
-                } else {
-                    // Its silence says nothing: the file of the
-                    // conversation decides, outside the lock.
-                    silent_resume = entry
-                        .session
-                        .claude_session_id
-                        .clone()
-                        .map(|id| (id, entry.session.cwd.clone(), launch.started_at, code));
+            if let Some(launch) = &launch {
+                match self.resume_verdict(launch, status) {
+                    Verdict::Failed(block) => {
+                        entry.session.resume_block = Some(block);
+                        mutation.persist_now = true;
+                        info!(session = %key, "resuming the conversation failed; it will not be tried again");
+                    }
+                    Verdict::Silent(code) => {
+                        // Its silence says nothing: the file of the
+                        // conversation decides, outside the lock.
+                        silent_resume = entry
+                            .session
+                            .claude_session_id
+                            .clone()
+                            .map(|id| (id, entry.session.cwd.clone(), launch.started_at, code));
+                    }
+                    Verdict::None => {}
                 }
             }
             entry.session.warning = None;
@@ -2317,6 +2573,31 @@ impl Workspace {
         if moved {
             // Back in the folder it was created in: show that project.
             self.refresh_git();
+        }
+    }
+
+    /// What the exit of `launch` with `status` says of a resume: Claude
+    /// Code was asked to resume, ran, and exited with an error right away,
+    /// without reporting anything.
+    fn resume_verdict(&self, launch: &Tracked, status: &ExitStatus) -> Verdict {
+        let Some(code) = status.code().filter(|&code| code != 0) else {
+            return Verdict::None;
+        };
+        if !(launch.resume
+            && launch.confirmed
+            && !launch.heard
+            && launch.started.elapsed() <= self.shared.config.resume_failure_window)
+        {
+            return Verdict::None;
+        }
+        if launch.signal_expected {
+            // It would have reported in had it resumed: the conversation
+            // could not be resumed, and is not tried again.
+            Verdict::Failed(ResumeBlock::resume_failed(format!(
+                "Claude Code exited with code {code}"
+            )))
+        } else {
+            Verdict::Silent(code)
         }
     }
 
@@ -2359,7 +2640,16 @@ impl Workspace {
             resume::Conversation::Unknown => return,
         };
         self.shared.mutate(|state, mutation| {
-            let Ok(entry) = state.entry(key) else { return };
+            let Ok(entry) = state.entry(key) else {
+                // Closed meanwhile: it is judged all the same.
+                if let Some(closed) = state.closed.iter_mut().rev().find(|closed| {
+                    closed.entry.session.id == *key && closed.entry.generation == generation
+                }) {
+                    info!(session = %key, code, "resuming the conversation of a closed session failed: {}", block_kind(&block));
+                    closed.entry.session.resume_block = Some(block);
+                }
+                return;
+            };
             if entry.generation != generation || entry.session.state.is_active() {
                 return;
             }

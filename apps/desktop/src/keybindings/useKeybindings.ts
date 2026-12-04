@@ -9,6 +9,8 @@ const REPEATABLE = new Set<CommandId>([
   "focusPaneDown",
   "nextSession",
   "previousSession",
+  "focusBack",
+  "focusForward",
 ]);
 
 /** Whether the key event happens in a terminal (its hidden text area). */

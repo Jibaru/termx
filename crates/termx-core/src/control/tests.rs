@@ -459,7 +459,7 @@ fn keybindings_are_checked_as_the_file_checks_them() {
         .answer(
             Op::KeybindingSet {
                 action: "toggle_sidebar".to_owned(),
-                key: Some("Ctrl+Shift+K".to_owned()),
+                key: Some("Ctrl+Shift+J".to_owned()),
             },
             None,
         )
@@ -470,7 +470,7 @@ fn keybindings_are_checked_as_the_file_checks_them() {
         .iter()
         .find(|e| e.key == "keybindings.toggle_sidebar")
         .unwrap();
-    assert_eq!(entry.after, Some(json!("ctrl+shift+k")));
+    assert_eq!(entry.after, Some(json!("ctrl+shift+j")));
 }
 
 #[test]
@@ -540,7 +540,7 @@ fn every_change_from_the_socket_is_asked_as_a_tool() {
         Op::ThemePreviewEnd { keep: true },
         Op::KeybindingSet {
             action: "toggle_sidebar".to_owned(),
-            key: Some("ctrl+shift+k".to_owned()),
+            key: Some("ctrl+shift+j".to_owned()),
         },
         Op::KeybindingSet {
             action: "toggle_sidebar".to_owned(),

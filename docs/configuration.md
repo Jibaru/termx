@@ -110,6 +110,39 @@ chord for every platform that names `cmd` is a warning: outside macOS it is
 the Windows key; write `mod`, or a chord per platform. The settings write
 the chords they capture with `mod`.
 
+A chord written in the file wins over a default: an action whose default
+chord the file gives to another action has no key (a warning says which), so
+that a file stays valid when a new version of termx takes one of its chords
+for a new default. Two actions the file gives the same chord are an error. A
+change made by termx (the settings, the command palette, `termx keys set`,
+Claude) is stricter: it is refused when the chord is another action's on any
+platform, by default or not.
+
+The command palette (`open_command_palette`, Shift+Cmd+P or Ctrl+Shift+P)
+changes a binding too: select a command, press Cmd+Enter (Ctrl+Enter), then
+the new chord. When the file has one chord for the action on every platform,
+or none, it writes the new one with `mod`, like the settings; when that is
+refused because the chord is a key of the terminal, or another action's, on
+another platform (`mod+e` is Ctrl+E there), it writes it for this platform
+alone (`{ macos = "cmd+e" }`). When the file has a chord per platform, only
+this platform's changes. If another action has the chord on this platform,
+it offers to swap the two on this platform (the other action takes the old
+chord, or none) or to cancel. The change applies at once.
+
+Some defaults avoid keys a program in a terminal uses. Going back and forward
+through the sessions focused is Cmd+[ and Cmd+] on macOS, but Alt+Shift+Left
+and Alt+Shift+Right on Windows and Linux: Alt+Left and Alt+Right move by words
+in readline, zsh and fish, and Ctrl+- is Ctrl+\_, the undo of readline and
+Claude Code. Reopening the session closed last is Option+Cmd+T and
+Ctrl+Shift+Z: Shift+Cmd+T and Ctrl+Shift+T open a new session, and Cmd+Z is the
+undo of text fields on macOS. The command palette is Shift+Cmd+P and
+Ctrl+Shift+P, as in Visual Studio Code and Windows Terminal; clearing the
+screen and the scrollback is Cmd+K, as in Terminal.app and iTerm2, and
+Ctrl+Shift+K, as in Konsole. The preview moved to Option+Cmd+P, and to
+Ctrl+Shift+Y on Windows and Linux: no termx shortcut or input method uses it,
+and a program in the terminal still gets Ctrl+Y. Not Ctrl+Shift+Alt+P, which
+AltGr+Shift+P types on some layouts of Windows.
+
 ## Themes
 
 `theme` names a built-in theme, `termx-dark` (the default) or `termx-light`, a
@@ -261,6 +294,7 @@ option applies at once.
 | `new_session` | New session | `cmd+shift+t` | `ctrl+shift+t` |
 | `new_sibling_session` | New Claude session in the same project | `cmd+shift+n` | `ctrl+shift+n` |
 | `close_session` | Close session | `cmd+shift+w` | `ctrl+shift+w` |
+| `reopen_closed_session` | Reopen the session closed last (within a minute) | `alt+cmd+t` | `ctrl+shift+z` |
 | `split_right` | Split right | `cmd+d` | `ctrl+shift+d` |
 | `split_down` | Split down | `cmd+shift+d` | `ctrl+shift+e` |
 | `close_pane` | Close pane | `cmd+w` | `ctrl+shift+alt+w` |
@@ -270,6 +304,8 @@ option applies at once.
 | `focus_pane_down` | Focus the pane below | `alt+cmd+down` | `ctrl+shift+down` |
 | `next_session` | Next session | `cmd+shift+]` | `ctrl+shift+]` |
 | `previous_session` | Previous session | `cmd+shift+[` | `ctrl+shift+[` |
+| `focus_back` | Back to the session focused before | `cmd+[` | `alt+shift+left` |
+| `focus_forward` | Forward to the session focused next | `cmd+]` | `alt+shift+right` |
 | `jump_to_session_1` | Go to session 1 | `cmd+1` | `ctrl+shift+1` |
 | `jump_to_session_2` | Go to session 2 | `cmd+2` | `ctrl+shift+2` |
 | `jump_to_session_3` | Go to session 3 | `cmd+3` | `ctrl+shift+3` |
@@ -287,10 +323,12 @@ option applies at once.
 | `cycle_activity_filter` | Filter the sidebar: all, waiting, working, done or failed | `cmd+period` | `ctrl+shift+period` |
 | `open_activity` | Open the activity inbox | `cmd+shift+i` | `ctrl+shift+l` |
 | `open_settings` | Open the settings | `cmd+comma` | `ctrl+comma` |
-| `toggle_preview` | Show or hide the preview | `cmd+shift+p` | `ctrl+shift+p` |
+| `toggle_preview` | Show or hide the preview | `alt+cmd+p` | `ctrl+shift+y` |
 | `open_changes` | Show the changes of the repository | `cmd+shift+g` | `ctrl+shift+g` |
 | `preview_last_path` | Preview the last file path printed | `cmd+shift+o` | `ctrl+shift+o` |
 | `find_in_preview` | Find in the preview (while it has the focus) (in the preview) | `cmd+f` | `ctrl+f` |
+| `open_command_palette` | Command palette: run a command, go to a session, change a shortcut | `cmd+shift+p` | `ctrl+shift+p` |
+| `clear_scrollback` | Clear the screen and the scrollback of the terminal | `cmd+k` | `ctrl+shift+k` |
 
 ### Log: `[log]`
 

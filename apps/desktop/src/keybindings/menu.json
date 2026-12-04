@@ -48,6 +48,18 @@
     "section": 3
   },
   {
+    "command": "reopenClosedSession",
+    "label": "Reopen Closed Session",
+    "menu": "File",
+    "section": 3
+  },
+  {
+    "command": "openCommandPalette",
+    "label": "Command Palette…",
+    "menu": "View",
+    "section": 0
+  },
+  {
     "command": "toggleSidebar",
     "label": "Show or Hide the Sidebar",
     "menu": "View",
@@ -68,6 +80,18 @@
   {
     "command": "previousSession",
     "label": "Previous Session",
+    "menu": "View",
+    "section": 2
+  },
+  {
+    "command": "focusBack",
+    "label": "Back",
+    "menu": "View",
+    "section": 2
+  },
+  {
+    "command": "focusForward",
+    "label": "Forward",
     "menu": "View",
     "section": 2
   },
@@ -112,5 +136,11 @@
     "label": "Preview the Last File Path",
     "menu": "View",
     "section": 4
+  },
+  {
+    "command": "clearScrollback",
+    "label": "Clear Scrollback",
+    "menu": "View",
+    "section": 5
   }
 ]

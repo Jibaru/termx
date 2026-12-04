@@ -280,35 +280,64 @@ again, and a command run through `sudo` or the like is never started again.
 The pane says why a session is not resumed, and offers to start fresh in its
 folder instead.
 
+### Undo a close, go back, and a command palette
+
+Closing a session ends its process. For a minute, a toast at the bottom of the
+window offers **Undo**, and <kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>T</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>) reopens the sessions closed
+last, up to ten, one at a time. Undo does not bring the process back: the
+session returns to its place in the sidebar with its name, folder and kind.
+Claude Code starts again at once and carries on with its conversation, and a
+shell starts in the same folder, under the rules of a restored session. A
+background command comes back waiting for <kbd>Enter</kbd>, as after a restart,
+and an elevated one is never run again.
+
+<kbd>Cmd</kbd>+<kbd>[</kbd> and <kbd>Cmd</kbd>+<kbd>]</kbd>
+(<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Left</kbd> and
+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Right</kbd>) go back and forward through
+the sessions you focused, as in a browser, skipping those closed since.
+Alt+Left and Alt+Right stay with the terminal: shells move by words with them.
+
+<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>P</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) opens the command palette: type a few letters to find any command, with its
+shortcut, or any session to go to it. <kbd>Cmd</kbd>+<kbd>Enter</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) on a command records a new shortcut for it:
+press the keys, and if another command has them, choose **Swap** or
+**Cancel**. The change is written to `config.toml` and applies at once.
+
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 
 <br>
 
-| Action                                 | macOS             | Windows and Linux  |
-| -------------------------------------- | ----------------- | ------------------ |
-| New session                            | Shift+Cmd+T       | Ctrl+Shift+T       |
-| New Claude session in the same project | Shift+Cmd+N       | Ctrl+Shift+N       |
-| Close session (asks if it runs)        | Shift+Cmd+W       | Ctrl+Shift+W       |
-| Split right                            | Cmd+D             | Ctrl+Shift+D       |
-| Split down                             | Shift+Cmd+D       | Ctrl+Shift+E       |
-| Close pane (the session keeps running) | Cmd+W             | Ctrl+Shift+Alt+W   |
-| Focus the pane in a direction          | Option+Cmd+arrow  | Ctrl+Shift+arrow   |
-| Next and previous session              | Shift+Cmd+] and [ | Ctrl+Shift+] and [ |
-| Go to session 1 to 9                   | Cmd+1 to 9        | Ctrl+Shift+1 to 9  |
-| Show or hide the sidebar               | Cmd+B             | Ctrl+Shift+B       |
-| Settings                               | Cmd+,             | Ctrl+,             |
-| Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0       |
-| Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A       |
-| Filter the sidebar by activity         | Cmd+.             | Ctrl+Shift+.       |
-| Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L       |
-| Show or hide the preview               | Shift+Cmd+P       | Ctrl+Shift+P       |
-| Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G       |
-| Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O       |
-| Rename the session (in the sidebar)    | F2                | F2                 |
-| Copy the selection                     | Cmd+C             | Ctrl+Shift+C       |
-| Paste                                  | Cmd+V             | Ctrl+Shift+V       |
-| New line in Claude Code                | Shift+Enter       | Shift+Enter        |
+| Action                                 | macOS             | Windows and Linux        |
+| -------------------------------------- | ----------------- | ------------------------ |
+| New session                            | Shift+Cmd+T       | Ctrl+Shift+T             |
+| New Claude session in the same project | Shift+Cmd+N       | Ctrl+Shift+N             |
+| Close session (asks if it runs)        | Shift+Cmd+W       | Ctrl+Shift+W             |
+| Reopen the session closed last         | Option+Cmd+T      | Ctrl+Shift+Z             |
+| Split right                            | Cmd+D             | Ctrl+Shift+D             |
+| Split down                             | Shift+Cmd+D       | Ctrl+Shift+E             |
+| Close pane (the session keeps running) | Cmd+W             | Ctrl+Shift+Alt+W         |
+| Focus the pane in a direction          | Option+Cmd+arrow  | Ctrl+Shift+arrow         |
+| Next and previous session              | Shift+Cmd+] and [ | Ctrl+Shift+] and [       |
+| Back and forward (sessions focused)    | Cmd+[ and ]       | Alt+Shift+Left and Right |
+| Go to session 1 to 9                   | Cmd+1 to 9        | Ctrl+Shift+1 to 9        |
+| Show or hide the sidebar               | Cmd+B             | Ctrl+Shift+B             |
+| Command palette                        | Shift+Cmd+P       | Ctrl+Shift+P             |
+| Clear the screen and the scrollback    | Cmd+K             | Ctrl+Shift+K             |
+| Settings                               | Cmd+,             | Ctrl+,                   |
+| Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0             |
+| Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A             |
+| Filter the sidebar by activity         | Cmd+.             | Ctrl+Shift+.             |
+| Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L             |
+| Show or hide the preview               | Option+Cmd+P      | Ctrl+Shift+Y             |
+| Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G             |
+| Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O             |
+| Rename the session (in the sidebar)    | F2                | F2                       |
+| Copy the selection                     | Cmd+C             | Ctrl+Shift+C             |
+| Paste                                  | Cmd+V             | Ctrl+Shift+V             |
+| New line in Claude Code                | Shift+Enter       | Shift+Enter              |
 
 On macOS the same actions are in the menu bar. None of them takes a key a
 program in the terminal needs: Ctrl and Alt shortcuts, Escape, Shift+Tab and
@@ -354,7 +383,7 @@ lists every option.
 
 With the Claude Code integration installed, any Claude Code session in termx can
 change termx when you ask: "make the font bigger", "use a light theme", "bind
-Cmd+Shift+K to clear the terminal". The plugin gives Claude a
+Cmd+Shift+X to clear the terminal". The plugin gives Claude a
 **`termx-config` skill**, a **`termx` MCP server** and the **`termx`
 command**; **Configure**, next to "Claude Code" at the bottom of the sidebar,
 opens a session for it. Every change is checked against the schema before it is

@@ -519,7 +519,7 @@ pub fn tools() -> Vec<Value> {
             "Binds a key chord to a termx action, or gives the action its default back (key null); \"none\" removes its key. Chords are modifiers and a key joined by + (\"cmd+shift+t\" on macOS, \"ctrl+shift+t\" on Windows and Linux, \"alt+cmd+left\", \"f2\"). Keys that programs in the terminal need (Ctrl+C, Ctrl+R, Alt+B, Escape, plain letters) are refused with the reason. Use the action names of list_keybindings; if no action does what the user wants, say so. Example: action=\"new_session\", key=\"cmd+t\".",
             json!({
                 "action": { "type": "string", "description": "The action, as list_keybindings names it." },
-                "key": { "type": ["string", "null"], "description": "The key, e.g. \"Cmd+Shift+K\"; null for the default." }
+                "key": { "type": ["string", "null"], "description": "The key, e.g. \"Cmd+Shift+X\"; null for the default." }
             }),
             &["action", "key"],
             Hints {

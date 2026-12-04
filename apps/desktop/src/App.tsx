@@ -28,6 +28,7 @@ import {
   ConfirmRestartDialog,
 } from "./components/ConfirmCloseDialog";
 import { ActivityInbox } from "./components/ActivityInbox";
+import { CommandPalette } from "./components/CommandPalette";
 import { EdgeResizer } from "./components/EdgeResizer";
 import { HoverCard } from "./filePreview/HoverCard";
 import { PreviewPane } from "./filePreview/PreviewPane";
@@ -40,6 +41,7 @@ import { Sidebar } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
+import { UndoToast } from "./components/UndoToast";
 import {
   type Binding,
   COMMAND_LABELS,
@@ -207,6 +209,9 @@ function Window() {
         case "closeSession":
           void workbench.requestClose();
           return;
+        case "reopenClosedSession":
+          void workbench.reopenClosed();
+          return;
         case "splitRight":
           void workbench.split("row");
           return;
@@ -233,6 +238,18 @@ function Window() {
           return;
         case "previousSession":
           void workbench.cycle(-1);
+          return;
+        case "focusBack":
+          void workbench.goBack();
+          return;
+        case "focusForward":
+          void workbench.goForward();
+          return;
+        case "openCommandPalette":
+          workbench.openPalette();
+          return;
+        case "clearScrollback":
+          workbench.clearScrollback();
           return;
         case "toggleSidebar":
           showSidebar(!sidebarVisible);
@@ -291,6 +308,13 @@ function Window() {
       }
     },
     [workbench, showSidebar, sidebarVisible, focusSidebar, focusPreview],
+  );
+
+  const runFromPalette = useCallback(
+    (command: CommandId) => {
+      run(command, null);
+    },
+    [run],
   );
 
   // A menu command that repeats a key just handled is the same press seen
@@ -419,6 +443,7 @@ function Window() {
           )}
         </div>
         <Notices />
+        <UndoToast />
         <SendRequests />
         <Hint />
       </main>
@@ -450,6 +475,7 @@ function Window() {
       {ui.dialog.kind === "claudeRemove" && <ClaudeRemoveDialog />}
       {ui.dialog.kind === "settings" && <SettingsDialog />}
       {ui.dialog.kind === "activity" && <ActivityInbox />}
+      {ui.dialog.kind === "palette" && <CommandPalette run={runFromPalette} />}
       {ui.dialog.kind === "confirmQuit" && (
         // A repeated close or quit shows it afresh, with the focus on Quit.
         <ConfirmQuitDialog key={ui.dialog.asked} running={ui.dialog.running} />

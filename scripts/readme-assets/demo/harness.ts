@@ -93,6 +93,8 @@ function redraw(session: string): void {
 
 function attach(args: Args): unknown {
   const id = args.id as string;
+  // A terminal started again replaces the one the session had.
+  for (const [number, t] of terminals) if (t.session === id) terminals.delete(number);
   const session = snapshot.sessions.find((s) => s.id === id);
   const terminal = session?.terminalId ?? 99;
   terminals.set(terminal, { session: id, channel: args.onEvent as ChannelLike });
@@ -178,14 +180,101 @@ function withTheme(id: string): ConfigView {
   };
 }
 
+/** A chord of `config.toml` (`shift+mod+y`) as the window matches it, on a Mac. */
+function chordOf(text: string): Record<string, unknown> | null {
+  const parts = text.toLowerCase().split("+");
+  const key = parts.pop() ?? "";
+  const code = /^[a-z]$/.test(key)
+    ? `Key${key.toUpperCase()}`
+    : /^[0-9]$/.test(key)
+      ? `Digit${key}`
+      : ({ left: "ArrowLeft", right: "ArrowRight", "[": "BracketLeft", "]": "BracketRight" }[key] ??
+        null);
+  if (code === null) return null;
+  const chord: Record<string, unknown> = { code };
+  for (const part of parts) {
+    if (part === "mod" || part === "cmd") chord.meta = true;
+    else chord[part] = true;
+  }
+  return chord;
+}
+
 function setConfig(args: Args): unknown {
   const changes = args.changes as { key: string; value?: unknown }[];
   for (const change of changes) {
     if (change.key === "theme" && typeof change.value === "string")
       config = withTheme(change.value);
+    if (change.key.startsWith("keybindings.")) {
+      const command = change.key
+        .slice("keybindings.".length)
+        .replace(/_([a-z0-9])/g, (_, next: string) => next.toUpperCase());
+      const value =
+        typeof change.value === "string"
+          ? change.value
+          : (change.value as Record<string, string> | undefined)?.macos;
+      const keybindings = { ...config.effective.keybindings };
+      keybindings[command] = value ? (chordOf(value) as never) : null;
+      config = {
+        ...config,
+        generation: config.generation + 1,
+        effective: { ...config.effective, keybindings },
+        setKeys: [...config.setKeys, change.key],
+      };
+    }
   }
   emit("config-changed", config);
   return { applied: true, problems: [], config };
+}
+
+// --- Closing and reopening -------------------------------------------------
+
+const closed: { session: Session; index: number }[] = [];
+
+function sendOrder(removed: string[], changed: Session[]): void {
+  snapshot = { ...snapshot, revision: snapshot.revision + 1 };
+  workspaceChannel?.onmessage({
+    revision: snapshot.revision,
+    sessions: changed,
+    removed,
+    sessionOrder: snapshot.sessions.map((s) => s.id),
+    projects: null,
+    layout: snapshot.layout,
+    recentFolders: null,
+    persistence: null,
+  });
+}
+
+function closeSession(id: string): void {
+  const index = snapshot.sessions.findIndex((s) => s.id === id);
+  const session = snapshot.sessions[index];
+  if (!session) return;
+  closed.push({ session, index });
+  const root = mapPanes(snapshot.layout.root, (p) =>
+    p.session === id ? { ...p, session: null } : p,
+  );
+  snapshot = {
+    ...snapshot,
+    sessions: snapshot.sessions.filter((s) => s.id !== id),
+    layout: { ...snapshot.layout, root },
+  };
+  sendOrder([id], []);
+}
+
+function reopenClosed(id: string | null): Session | null {
+  const at = id === null ? closed.length - 1 : closed.findIndex((c) => c.session.id === id);
+  const entry = closed[at];
+  if (!entry) return null;
+  closed.splice(at, 1);
+  const session: Session = { ...entry.session, state: { status: "dormant" }, terminalId: null };
+  const sessions = [...snapshot.sessions];
+  sessions.splice(Math.min(entry.index, sessions.length), 0, session);
+  const focused = snapshot.layout.focused;
+  const root = mapPanes(snapshot.layout.root, (p) =>
+    p.id === focused ? { ...p, session: session.id } : p,
+  );
+  snapshot = { ...snapshot, sessions, layout: { ...snapshot.layout, root } };
+  sendOrder([], [session]);
+  return session;
 }
 
 // --- Preview ---------------------------------------------------------------
@@ -316,8 +405,21 @@ function handle(command: string, args: Args): unknown {
     case "workspace_snapshot":
       return snapshot;
     case "session_attach":
-    case "session_start":
       return attach(args);
+    case "session_start": {
+      // As the Rust side does: the session runs, in its terminal.
+      const started = attach(args) as { terminal: number };
+      const id = args.id as string;
+      const current = snapshot.sessions.find((s) => s.id === id);
+      if (current && current.state.status !== "running") {
+        (window as unknown as { __starts?: string[] }).__starts = [
+          ...((window as unknown as { __starts?: string[] }).__starts ?? []),
+          id,
+        ];
+        updateSession(id, { state: { status: "running" }, terminalId: started.terminal });
+      }
+      return started;
+    }
     case "session_resize":
       resized(args);
       return null;
@@ -337,6 +439,11 @@ function handle(command: string, args: Args): unknown {
       sendDelta([], true);
       return null;
     }
+    case "session_close":
+      closeSession(args.id as string);
+      return null;
+    case "session_reopen_closed":
+      return reopenClosed((args.id as string | null | undefined) ?? null);
     case "config_get":
       return config;
     case "config_set":
