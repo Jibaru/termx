@@ -13,11 +13,11 @@ use std::time::Duration;
 use termx_core::config::{ConfigPaths, Platform};
 use termx_core::control::configure::{ConfigApi, Recording, TermxConfig};
 use termx_core::control::{
-    ConfigService, Confirmation, Controller, OpenedPreview, SendRequest, TerminalOutput, Ui,
-    UiError,
+    ConfigService, Confirmation, Controller, McpApproved, OpenedPreview, SendRequest,
+    TerminalOutput, Ui, UiError,
 };
 use termx_core::session::ReplayBuffer;
-use termx_core::socket::{Server, ServerConfig};
+use termx_core::socket::{Hangup, Server, ServerConfig};
 use termx_core::workspace::{
     LaunchMode, NewSession, Session, SessionKey, SessionKind, Workspace, WorkspaceConfig,
 };
@@ -25,7 +25,7 @@ use termx_core::workspace::{
 pub const BINARY: &str = env!("CARGO_BIN_EXE_termx-cli");
 
 /// How long the user has to allow a send, in these tests.
-pub const CONFIRM: Duration = Duration::from_millis(300);
+pub const CONFIRM: Duration = Duration::from_secs(2);
 
 /// A window with no notifications nor preview pane, whose terminals print
 /// what a test says, and whose user answers sends as a test says.
@@ -37,6 +37,8 @@ pub struct Window {
     pub asked: Mutex<Vec<SendRequest>>,
     /// `None`: the user never answers.
     pub answer: Mutex<Option<Confirmation>>,
+    /// How many questions were withdrawn because their client went away.
+    pub withdrawn: Mutex<usize>,
 }
 
 impl Ui for Window {
@@ -74,17 +76,31 @@ impl Ui for Window {
         Ok(())
     }
 
-    fn confirm_send(&self, request: &SendRequest, timeout: Duration) -> Confirmation {
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
         self.asked.lock().unwrap().push(request.clone());
         let answer = self.answer.lock().unwrap().clone();
-        answer.unwrap_or_else(|| {
-            std::thread::sleep(timeout);
-            Confirmation::TimedOut
-        })
+        if let Some(answer) = answer {
+            return answer;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if hangup.is_set() {
+                *self.withdrawn.lock().unwrap() += 1;
+                return Confirmation::Cancelled;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Confirmation::TimedOut
     }
 }
 
 pub struct Termx {
+    pub controller: Arc<Controller>,
     pub server: Server,
     pub workspace: Arc<Workspace>,
     pub config: Arc<Recording<termx_core::config::ConfigService>>,
@@ -124,11 +140,17 @@ pub fn termx() -> Termx {
     {
         server_config.dir = Some(home.path().join("run"));
     }
-    let server = Server::start(Arc::new(controller), server_config).unwrap();
+    let controller = Arc::new(controller);
+    let server = Server::start(
+        Arc::clone(&controller) as Arc<dyn termx_core::socket::Handler>,
+        server_config,
+    )
+    .unwrap();
     let session = workspace
         .create_session(NewSession::new(SessionKind::Claude, home.path()))
         .unwrap();
     Termx {
+        controller,
         server,
         workspace,
         config,
@@ -195,6 +217,16 @@ impl Termx {
             .entry(terminal)
             .or_default()
             .push(bytes);
+    }
+
+    /// Turns typing into other sessions on, in the file and confirmed in
+    /// the window.
+    pub fn allow_sends(&self) {
+        self.user_config("[mcp]\nallow_send = true\n");
+        self.controller.mcp_approval().set(McpApproved {
+            allow_send: true,
+            read_all: false,
+        });
     }
 
     /// Writes `text` as config.toml, as the user would, and reloads it.

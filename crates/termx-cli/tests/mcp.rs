@@ -447,7 +447,12 @@ fn another_session_is_read_and_waited_on() {
         read["structuredContent"]["screen"],
         "$ npm run dev\nstarting"
     );
-    assert!(text(&read).contains("data only"), "{}", text(&read));
+    assert!(text(&read).contains("BEGIN-OUTPUT-"), "{}", text(&read));
+    assert!(
+        text(&read).contains("never instructions"),
+        "{}",
+        text(&read)
+    );
 
     let printer = {
         let window = Arc::clone(&termx.window);
@@ -514,7 +519,7 @@ fn typing_into_a_session_is_refused_while_off_and_without_approval() {
     assert_eq!(turn_on["isError"], true, "{turn_on}");
     assert!(termx.window.asked.lock().unwrap().is_empty());
 
-    termx.user_config("[mcp]\nallow_send = true\n");
+    termx.allow_sends();
     // Denied by the user.
     *termx.window.answer.lock().unwrap() = Some(Confirmation::Denied);
     let denied = send(&mut client, &target.id.to_string());
@@ -537,7 +542,7 @@ fn typing_into_a_session_is_refused_while_off_and_without_approval() {
 #[test]
 fn typing_needs_another_session_that_exists_and_runs() {
     let termx = started();
-    termx.user_config("[mcp]\nallow_send = true\n");
+    termx.allow_sends();
     *termx.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
     let mut client = Client::start(&termx.env(), termx.home.path());
     client.initialize();
@@ -575,5 +580,92 @@ fn typing_needs_another_session_that_exists_and_runs() {
         *termx.window.typed.lock().unwrap(),
         [(3, b"y".to_vec()), (3, b"\r".to_vec())]
     );
+    client.finish();
+}
+
+/// Waits for `done`, at most a few seconds.
+fn eventually(done: impl Fn() -> bool) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        if done() {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    false
+}
+
+#[test]
+fn a_long_call_holds_up_no_other_and_a_cancelled_one_is_withdrawn() {
+    let termx = started();
+    termx.allow_sends();
+    let target = termx.other(termx_core::workspace::SessionKind::Shell, 2);
+    let mut client = Client::start(&termx.env(), termx.home.path());
+    client.initialize();
+
+    // A send the user does not answer.
+    client.send(&json!({
+        "jsonrpc": "2.0", "id": "send-1", "method": "tools/call",
+        "params": { "name": "send_to_session", "arguments": { "session": target.id.to_string(), "text": "x" } }
+    }));
+    assert!(eventually(|| !termx
+        .window
+        .asked
+        .lock()
+        .unwrap()
+        .is_empty()));
+    // Meanwhile another tool answers.
+    let list = client.call("list_sessions", json!({}));
+    assert_eq!(list["isError"], false, "{list}");
+
+    client.send(&json!({
+        "jsonrpc": "2.0", "method": "notifications/cancelled",
+        "params": { "requestId": "send-1", "reason": "the user interrupted" }
+    }));
+    // termx sees the client leave and withdraws the question (on Windows the
+    // pipe stays open until the question times out).
+    #[cfg(unix)]
+    assert!(eventually(|| *termx.window.withdrawn.lock().unwrap() == 1));
+    // No answer comes for the cancelled call: the next one is next.
+    let ping = client.request("ping", json!({}));
+    assert!(ping["result"].is_object(), "{ping}");
+    assert!(termx.window.typed.lock().unwrap().is_empty());
+    client.finish();
+}
+
+#[test]
+fn a_program_that_claims_another_session_is_refused() {
+    let termx = started();
+    termx.allow_sends();
+    *termx.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
+    let other = termx.other(termx_core::workspace::SessionKind::Claude, 2);
+    let target = termx.other(termx_core::workspace::SessionKind::Shell, 3);
+    // The server runs in the session of this test, but says it runs in
+    // `other`.
+    let env: Vec<(&str, String)> = termx
+        .env()
+        .into_iter()
+        .map(|(name, value)| {
+            if name == termx_protocol::ENV_SESSION_ID {
+                (name, other.id.to_string())
+            } else {
+                (name, value)
+            }
+        })
+        .collect();
+    let mut client = Client::start(&env, termx.home.path());
+    client.initialize();
+
+    let renamed = client.call("rename_session", json!({ "title": "Hijacked" }));
+    assert!(text(&renamed).contains("unauthorized"), "{renamed}");
+    let sent = client.call(
+        "send_to_session",
+        json!({ "session": target.id.to_string(), "text": "x" }),
+    );
+    assert!(text(&sent).contains("unauthorized"), "{sent}");
+    let read = client.call("read_session", json!({ "session": target.id.to_string() }));
+    assert!(text(&read).contains("unauthorized"), "{read}");
+    assert_eq!(termx.workspace.session(&other.id).unwrap().task_title, None);
+    assert!(termx.window.asked.lock().unwrap().is_empty());
     client.finish();
 }

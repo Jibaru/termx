@@ -91,7 +91,13 @@ pub fn run(cli: Cli, io: &mut Io<'_>) -> Outcome {
         }
         Command::Mcp => {
             let stdin = std::io::stdin().lock();
-            let status = match crate::mcp::serve(stdin, &mut *io.out, io.env) {
+            // Only the variables of termx, read once, shared by the calls.
+            let vars: std::collections::HashMap<&str, String> = termx_protocol::ENV_VARIABLES
+                .iter()
+                .filter_map(|name| (io.env)(name).map(|value| (*name, value)))
+                .collect();
+            let env = move |name: &str| vars.get(name).cloned();
+            let status = match crate::mcp::serve(stdin, std::io::stdout(), &env) {
                 Ok(()) => 0,
                 Err(_) => EXIT_FAILED,
             };
