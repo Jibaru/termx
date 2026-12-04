@@ -5,7 +5,7 @@ import { defaultBindings, PTY_RESERVED } from "./keybindings/keybindings";
 import type { Layout, Project, Session } from "./lib/ipc";
 import { flush, renderApp } from "./test/fakeWorkspace";
 import { openFooterMenu } from "./test/footer";
-import { session, singlePane, workspace } from "./test/workspaceFixtures";
+import { agentState, session, singlePane, workspace } from "./test/workspaceFixtures";
 
 const app: Project = { key: "/work/app", name: "app", root: "/work/app", kind: "git" };
 const api: Project = { key: "/work/api", name: "api", root: "/work/api", kind: "git" };
@@ -194,12 +194,12 @@ describe("the sidebar", () => {
 
     view.update(
       running("s-1", {
-        agent: {
+        agent: agentState({
           status: "waitingForPermission",
           waitingSince: Date.now(),
           since: Date.now(),
           stale: false,
-        },
+        }),
       }),
       running("s-2", { agent: { status: "brandNewStatus", waitingSince: null } as never }),
     );

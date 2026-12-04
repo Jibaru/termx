@@ -130,17 +130,20 @@ roles! {
         accent,
         /// Behind white text: the primary button.
         accent_strong,
-        /// Something is on its way: starting, working.
+        /// Something is on its way: starting, working, the progress a
+        /// program reports.
         info,
         /// It went well: running, exited cleanly, done.
         success,
-        /// It went wrong: an error code, a failure.
+        /// It went wrong: an error code, a failure, a program that reported
+        /// an error.
         danger,
         /// Behind white text: the destructive button.
         danger_strong,
         /// It runs, but something is off.
         warning,
-        /// It cannot go on without the user: the loudest colour.
+        /// It cannot go on without the user (a permission, a sign-in, an
+        /// answer): the loudest colour.
         attention,
         /// Text on `attention`.
         attention_text,

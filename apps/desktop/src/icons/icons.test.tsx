@@ -57,9 +57,32 @@ describe("the status icons", () => {
     expect(small?.getAttribute("data-tone")).toBe("danger");
   });
 
-  it("make the two states that wait for the user the loudest, and the only ones in that colour", () => {
+  it("make the states that wait for the user the loudest, and the only ones in that colour", () => {
     const loud = STATUSES.filter((status) => STATUS_TEXT[status].tone === "attention");
-    expect(loud.sort()).toEqual(["waitingForInput", "waitingForPermission"]);
+    expect(loud.sort()).toEqual(["waitingForAuth", "waitingForInput", "waitingForPermission"]);
+    // A program that failed is red, like a failed session, but not loud.
+    expect(STATUS_TEXT.error.tone).toBe("danger");
+  });
+
+  it("turn work with a progress into a ring that fills", () => {
+    const { container } = render(
+      <div>
+        <StatusIcon status="working" progress={40} />
+        <StatusIcon status="working" progress={0} />
+        <StatusIcon status="working" progress={250} />
+        <StatusIcon status="working" progress={null} />
+        <StatusIcon status="waitingForPermission" progress={40} />
+      </div>,
+    );
+    const [forty, zero, over, none, blocked] = [...container.querySelectorAll("svg")];
+    expect(forty && shapeOf(forty)).toBe("status-working-progress");
+    expect(forty?.querySelector(".icon-progress")?.getAttribute("stroke-dasharray")).toBe("40 100");
+    // Nothing done yet: the faint ring alone.
+    expect(zero?.querySelector(".icon-progress")).toBeNull();
+    expect(over?.querySelector(".icon-progress")?.getAttribute("stroke-dasharray")).toBe("100 100");
+    expect(none && shapeOf(none)).toBe("status-working");
+    // A wait keeps its shape: it must stay recognisable.
+    expect(blocked && shapeOf(blocked)).toBe("status-waitingForPermission");
   });
 
   it("can say something more specific, or step aside for the words next to them", () => {

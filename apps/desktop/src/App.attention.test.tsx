@@ -191,6 +191,38 @@ describe("agent states in the sidebar", () => {
     expect(screen.queryByTestId("attention-queue")).toBeNull();
     expect(within(screen.getByTestId("pane")).getByTestId("pane-agent")).toBeEmptyDOMElement();
   });
+
+  it("shows what a program reports itself, plugin or not, in the row and the header", async () => {
+    const reported = {
+      ...agent("waitingForAuth", 1),
+      source: "programStatus",
+      progress: null,
+      message: "Password required to install updates",
+      app: "brew",
+      seen: false,
+    } as AgentState;
+    const shell = session("s-1", {
+      title: "brew upgrade",
+      state: { status: "running" },
+      agent: reported,
+    });
+    await renderApp(workspace([shell]), {
+      claude: fakeClaude({ ...INSTALLED, plugin: "notInstalled", consent: "declined" }),
+    });
+
+    const slot = within(row("s-1")).getByTestId("agent-slot");
+    expect(slot).toHaveAttribute("data-status", "waitingForAuth");
+    expect(row("s-1")).toHaveAttribute("data-attention", "true");
+    expect(within(row("s-1")).getByTestId("agent-message")).toHaveTextContent(
+      "brew: Password required to install updates",
+    );
+    const pane = screen.getByTestId("pane");
+    expect(within(pane).getByTestId("pane-agent")).toHaveAttribute("data-status", "waitingForAuth");
+    expect(within(pane).getByTestId("pane-agent-message")).toHaveTextContent(
+      "Password required to install updates",
+    );
+    expect(screen.getByTestId("attention-queue")).toBeInTheDocument();
+  });
 });
 
 describe("the attention queue", () => {

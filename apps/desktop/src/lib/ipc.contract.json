@@ -508,10 +508,7 @@
     "generation": 3,
     "path": "~/.config/termx/config.toml",
     "previewing": false,
-    "setKeys": [
-      "version",
-      "font.size"
-    ],
+    "setKeys": ["version", "font.size"],
     "warnings": [
       {
         "column": null,
@@ -887,10 +884,7 @@
       "generation": 3,
       "path": "~/.config/termx/config.toml",
       "previewing": false,
-      "setKeys": [
-        "version",
-        "font.size"
-      ],
+      "setKeys": ["version", "font.size"],
       "warnings": [
         {
           "column": null,
@@ -961,21 +955,19 @@
           "root": "/work/app"
         }
       ],
-      "recentFolders": [
-        "/work/app"
-      ],
-      "removed": [
-        "s-killed"
-      ],
+      "recentFolders": ["/work/app"],
+      "removed": ["s-killed"],
       "revision": 43,
-      "sessionOrder": [
-        "s-claude",
-        "s-shell"
-      ],
+      "sessionOrder": ["s-claude", "s-shell"],
       "sessions": [
         {
           "agent": {
+            "app": null,
+            "message": null,
+            "progress": null,
+            "seen": false,
             "since": 1795716005000,
+            "source": "hooks",
             "stale": false,
             "status": "waitingForPermission",
             "waitingSince": 1795716005000
@@ -1022,25 +1014,19 @@
     }
   ],
   "enums": {
+    "agentSource": ["hooks", "programStatus"],
     "agentStatus": [
       "working",
       "waitingForPermission",
+      "waitingForAuth",
       "waitingForInput",
       "done",
+      "error",
+      "idle",
       "unknown"
     ],
-    "changeStatus": [
-      "modified",
-      "added",
-      "deleted",
-      "renamed",
-      "untracked"
-    ],
-    "consent": [
-      "unasked",
-      "accepted",
-      "declined"
-    ],
+    "changeStatus": ["modified", "added", "deleted", "renamed", "untracked"],
+    "consent": ["unasked", "accepted", "declined"],
     "diagnosticKind": [
       "io",
       "syntax",
@@ -1053,32 +1039,11 @@
       "requiresUser",
       "more"
     ],
-    "diffLineKind": [
-      "context",
-      "add",
-      "del"
-    ],
-    "direction": [
-      "row",
-      "column"
-    ],
-    "edge": [
-      "left",
-      "right",
-      "top",
-      "bottom",
-      "center"
-    ],
-    "entryKind": [
-      "file",
-      "directory",
-      "symlink",
-      "other"
-    ],
-    "foundKind": [
-      "file",
-      "directory"
-    ],
+    "diffLineKind": ["context", "add", "del"],
+    "direction": ["row", "column"],
+    "edge": ["left", "right", "top", "bottom", "center"],
+    "entryKind": ["file", "directory", "symlink", "other"],
+    "foundKind": ["file", "directory"],
     "gitUnavailable": [
       "gitMissing",
       "notARepository",
@@ -1097,60 +1062,16 @@
       "notFound",
       "io"
     ],
-    "launchMode": [
-      "fresh",
-      "resume"
-    ],
-    "opened": [
-      "editor",
-      "vscode",
-      "default",
-      "revealed"
-    ],
-    "placement": [
-      "before",
-      "after"
-    ],
-    "pluginStatus": [
-      "notInstalled",
-      "installed",
-      "outdated",
-      "conflict",
-      "blocked",
-      "error"
-    ],
-    "previewKind": [
-      "markdown",
-      "code",
-      "image",
-      "text",
-      "binary",
-      "directory"
-    ],
-    "projectKind": [
-      "git",
-      "folder"
-    ],
-    "sessionKind": [
-      "claude",
-      "shell",
-      "background"
-    ],
-    "sessionStatus": [
-      "dormant",
-      "starting",
-      "running",
-      "exited"
-    ],
-    "severity": [
-      "error",
-      "warning"
-    ],
-    "textEncoding": [
-      "utf8",
-      "utf16le",
-      "utf16be"
-    ]
+    "launchMode": ["fresh", "resume"],
+    "opened": ["editor", "vscode", "default", "revealed"],
+    "placement": ["before", "after"],
+    "pluginStatus": ["notInstalled", "installed", "outdated", "conflict", "blocked", "error"],
+    "previewKind": ["markdown", "code", "image", "text", "binary", "directory"],
+    "projectKind": ["git", "folder"],
+    "sessionKind": ["claude", "shell", "background"],
+    "sessionStatus": ["dormant", "starting", "running", "exited"],
+    "severity": ["error", "warning"],
+    "textEncoding": ["utf8", "utf16le", "utf16be"]
   },
   "exitEvents": [
     {
@@ -1232,12 +1153,7 @@
   "notificationClicked": {
     "sessionId": "s-claude"
   },
-  "notificationPermission": [
-    "granted",
-    "denied",
-    "prompt",
-    "unbundled"
-  ],
+  "notificationPermission": ["granted", "denied", "prompt", "unbundled"],
   "openedExternal": [
     {
       "opened": "editor"
@@ -1527,15 +1443,17 @@
         "root": "/work/notes"
       }
     ],
-    "recentFolders": [
-      "/work/app",
-      "/work/notes"
-    ],
+    "recentFolders": ["/work/app", "/work/notes"],
     "revision": 42,
     "sessions": [
       {
         "agent": {
+          "app": null,
+          "message": null,
+          "progress": null,
+          "seen": false,
           "since": 1795716005000,
+          "source": "hooks",
           "stale": false,
           "status": "waitingForPermission",
           "waitingSince": 1795716005000
@@ -1685,6 +1603,42 @@
           "status": "exited"
         },
         "terminalId": null,
+        "title": "Shell",
+        "warning": null
+      },
+      {
+        "agent": {
+          "app": "brew",
+          "message": "Installing updates",
+          "progress": 40,
+          "seen": false,
+          "since": 1795700090000,
+          "source": "programStatus",
+          "stale": false,
+          "status": "working",
+          "waitingSince": null
+        },
+        "autoTitle": null,
+        "claudeSessionId": null,
+        "command": null,
+        "createdAt": 1795700000000,
+        "cwd": "/work/notes",
+        "git": null,
+        "id": "s-brew",
+        "kind": "shell",
+        "lastActivityAt": 1795700100000,
+        "liveCwd": null,
+        "name": null,
+        "project": {
+          "key": "/work/notes",
+          "kind": "folder",
+          "name": "notes",
+          "root": "/work/notes"
+        },
+        "state": {
+          "status": "running"
+        },
+        "terminalId": 9,
         "title": "Shell",
         "warning": null
       }

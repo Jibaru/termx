@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AgentState } from "../lib/ipc";
-import { session } from "../test/workspaceFixtures";
+import { agentState, session } from "../test/workspaceFixtures";
 import {
   describeAgent,
   describeCommandError,
@@ -106,7 +106,9 @@ describe("the status icon of a session", () => {
 
   it("shows an agent state it does not know as unknown", () => {
     expect(
-      agentStatusOf({ status: "waitingForInput", waitingSince: 1, since: 1, stale: false }),
+      agentStatusOf(
+        agentState({ status: "waitingForInput", waitingSince: 1, since: 1, stale: false }),
+      ),
     ).toBe("waitingForInput");
     expect(agentStatusOf({ status: "compacting", waitingSince: null } as never)).toBe("unknown");
   });

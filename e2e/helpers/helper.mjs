@@ -114,6 +114,49 @@ const commands = {
   },
 
   /**
+   * Speaks the Program Status Protocol (`OSC 7501`) as a program would:
+   * asks the terminal whether it speaks it, says `STATUS-ANSWERED-<id>`
+   * once the answer came (`STATUS-UNANSWERED-<id>` after ten seconds
+   * without one), then writes each line the test types as the body of a
+   * report, and says `STATUS-<id>:<n>` once it wrote the n-th. `exit` ends
+   * it.
+   */
+  async "program-status"() {
+    requireTerminal();
+    const { createInterface } = await import("node:readline");
+    process.stdin.setRawMode(true);
+    const answered = await new Promise((resolve) => {
+      let received = "";
+      const done = (value) => {
+        clearTimeout(timer);
+        process.stdin.off("data", onData);
+        resolve(value);
+      };
+      const onData = (chunk) => {
+        received += chunk.toString("latin1");
+        if (received.includes("\x1b]7501;?:states=")) done(true);
+      };
+      const timer = setTimeout(() => {
+        done(false);
+      }, 10_000);
+      process.stdin.on("data", onData);
+      write("\x1b]7501;?\x1b\\");
+    });
+    process.stdin.setRawMode(false);
+    line(`STATUS-${answered ? "ANSWERED" : "UNANSWERED"}-${id}`);
+    let count = 0;
+    const input = createInterface({ input: process.stdin });
+    for await (const typed of input) {
+      const body = typed.trim();
+      if (body === "exit") process.exit(0);
+      if (body === "") continue;
+      count += 1;
+      await writeAll(`\x1b]7501;${body}\x07`);
+      line(`STATUS-${id}:${String(count)}`);
+    }
+  },
+
+  /**
    * Prints every byte it receives, in hexadecimal, as one growing line per
    * read: `RAW-<id>:1b0d:END`. With `--bracketed` it asks for bracketed
    * paste first. Ctrl+C (the byte 03) ends it.

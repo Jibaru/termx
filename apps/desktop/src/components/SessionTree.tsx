@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 
-import { isWaiting } from "../attention/agent";
+import { agentShown, isWaiting } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
 import { useAgentsReported, useShortcut, useUi, useWorkbench } from "../workspace/context";
@@ -499,7 +499,9 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
           const key = `g:${section.key}`;
           const isBackground = section.key === BACKGROUND;
           const first = section.sessions[0];
-          const waiting = agentsShown ? section.sessions.filter(isWaiting).length : 0;
+          const waiting = section.sessions.filter(
+            (each) => isWaiting(each) && agentShown(each.agent, agentsShown),
+          ).length;
           const sessionCount = `${String(section.sessions.length)} session${
             section.sessions.length === 1 ? "" : "s"
           }`;

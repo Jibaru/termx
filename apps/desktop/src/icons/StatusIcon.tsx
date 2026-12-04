@@ -5,6 +5,11 @@ import { type IconStatus, STATUS_TEXT } from "./statusText";
 
 interface StatusIconProps {
   status: IconStatus;
+  /**
+   * How far along the work is, 0 to 100. A `working` icon becomes a ring
+   * that fills; other states keep their shape.
+   */
+  progress?: number | null;
   size?: IconSize;
   /** A tooltip more specific than the default, such as the failure message. */
   title?: string;
@@ -26,26 +31,64 @@ interface StatusIconProps {
  * | failed | an octagon with an exclamation mark |
  * | warning | a triangle with an exclamation mark |
  * | working | three dots, pulsing in turn |
+ * | working, with a progress | a ring that fills clockwise from the top |
  * | waiting for permission | a padlock on a filled square: the loudest |
+ * | waiting for a sign-in | a key on a filled square: as loud |
  * | waiting for input | a filled speech bubble with dots: as loud |
  * | done | a flag |
+ * | error | an exclamation mark on a filled diamond |
+ * | idle | a ring with a dot at rest in its centre |
  * | unknown | a dashed ring with a question mark |
  *
  * Motion is slow and stops with `prefers-reduced-motion`.
  */
-export function StatusIcon({ status, size = 16, title, decorative = false }: StatusIconProps) {
+export function StatusIcon({
+  status,
+  progress,
+  size = 16,
+  title,
+  decorative = false,
+}: StatusIconProps) {
   const text = STATUS_TEXT[status];
+  const percent = status === "working" ? clampProgress(progress) : null;
   return (
     <Glyph
-      shape={`status-${status}`}
+      shape={percent === null ? `status-${status}` : "status-working-progress"}
       className="status-icon"
       tone={text.tone}
       size={size}
       label={decorative ? undefined : text.label}
       title={title ?? text.description}
     >
-      {SHAPES[status]}
+      {percent === null ? SHAPES[status] : <ProgressRing percent={percent} />}
     </Glyph>
+  );
+}
+
+/** `progress` as a whole percentage, or `null` when it is not one. */
+function clampProgress(progress: number | null | undefined): number | null {
+  if (typeof progress !== "number" || !Number.isFinite(progress)) return null;
+  return Math.round(Math.min(100, Math.max(0, progress)));
+}
+
+/** A faint ring, filled clockwise from the top as far as `percent`. */
+function ProgressRing({ percent }: { percent: number }) {
+  return (
+    <>
+      <circle cx="8" cy="8" r="6" opacity="0.35" />
+      {percent > 0 && (
+        <circle
+          className="icon-progress"
+          cx="8"
+          cy="8"
+          r="6"
+          pathLength={100}
+          strokeDasharray={`${String(percent)} 100`}
+          transform="rotate(-90 8 8)"
+          strokeLinecap={percent >= 100 ? "round" : "butt"}
+        />
+      )}
+    </>
   );
 }
 
@@ -109,6 +152,15 @@ const SHAPES: Record<IconStatus, ReactNode> = {
       </g>
     </g>
   ),
+  waitingForAuth: (
+    <g className="icon-breathe">
+      <rect x="1" y="1" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
+      <g stroke="var(--color-attention-text, #0a0a0a)" strokeWidth="1.5">
+        <circle cx="6" cy="6.5" r="2" />
+        <path d="m7.4 7.9 4.1 4.1M9.75 10.25l1.25-1.25M11 11.5l1-1" />
+      </g>
+    </g>
+  ),
   waitingForInput: (
     <g className="icon-breathe">
       <path
@@ -127,6 +179,21 @@ const SHAPES: Record<IconStatus, ReactNode> = {
     <>
       <path d="M4 14.25V2" />
       <path d="M4 2.5h8.25L10.5 5.25l1.75 2.75H4" fill="currentColor" />
+    </>
+  ),
+  error: (
+    <>
+      <path d="M8 1.25 14.75 8 8 14.75 1.25 8Z" fill="currentColor" strokeWidth="1" />
+      <g stroke="var(--color-bg, #0a0a0a)">
+        <path d="M8 4.75v3.75" />
+        <path d="M8 11h.01" strokeWidth="2" />
+      </g>
+    </>
+  ),
+  idle: (
+    <>
+      {RING}
+      <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
     </>
   ),
   unknown: (

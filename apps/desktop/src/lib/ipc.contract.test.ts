@@ -4,6 +4,7 @@ import { isLocalImageUrl } from "../filePreview/urls";
 import { MAX_BATCH } from "../links/pathResolver";
 import contract from "./ipc.contract.json";
 import {
+  AGENT_SOURCES,
   AGENT_STATUSES,
   type AgentState,
   CLAUDE_CONSENTS,
@@ -21,6 +22,7 @@ import {
   type RestartAnswer,
   UPDATE_STATES,
   type UpdateStatus,
+  type AgentSource,
   type AgentStatus,
   applyWorkspaceDelta,
   COMMAND_ERROR_KINDS,
@@ -216,6 +218,11 @@ const AGENT_KEYS = {
   waitingSince: true,
   since: true,
   stale: true,
+  source: true,
+  progress: true,
+  message: true,
+  app: true,
+  seen: true,
 } satisfies Record<keyof AgentState, true>;
 
 const COMMAND_ERROR_KEYS = {
@@ -355,6 +362,7 @@ export const EXHAUSTIVE: [
   Exhaustive<PersistenceMode["mode"], typeof PERSISTENCE_MODES>,
   Exhaustive<CommandErrorKind, typeof COMMAND_ERROR_KINDS>,
   Exhaustive<AgentStatus, typeof AGENT_STATUSES>,
+  Exhaustive<AgentSource, typeof AGENT_SOURCES>,
   Exhaustive<ClaudePluginStatus, typeof CLAUDE_PLUGIN_STATUSES>,
   Exhaustive<ClaudeConsent, typeof CLAUDE_CONSENTS>,
   Exhaustive<ClaudeIntegrationErrorKind, typeof CLAUDE_INTEGRATION_ERROR_KINDS>,
@@ -370,6 +378,7 @@ export const EXHAUSTIVE: [
   Exhaustive<DiagnosticSeverity, typeof DIAGNOSTIC_SEVERITIES>,
   Exhaustive<DiagnosticKind, typeof DIAGNOSTIC_KINDS>,
 ] = [
+  true,
   true,
   true,
   true,
@@ -506,6 +515,7 @@ function expectSession(value: unknown): void {
   if (session.agent !== null) {
     expectKeys(session.agent, AGENT_KEYS);
     expect(AGENT_STATUSES).toContain((session.agent as Json).status);
+    expect(AGENT_SOURCES).toContain((session.agent as Json).source);
   }
 }
 
@@ -602,6 +612,7 @@ describe("the contract with the Rust side", () => {
       placement: PLACEMENTS,
       edge: EDGES,
       agentStatus: AGENT_STATUSES,
+      agentSource: AGENT_SOURCES,
       pluginStatus: CLAUDE_PLUGIN_STATUSES,
       consent: CLAUDE_CONSENTS,
       integrationErrorKind: CLAUDE_INTEGRATION_ERROR_KINDS,

@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use super::agent::{self, AGENT_CHECK_INTERVAL, Tracker, WORKING_SILENCE_LIMIT};
+use super::agent::{self, AGENT_CHECK_INTERVAL, Agent, WORKING_SILENCE_LIMIT};
 use super::launch::{
     LaunchFailure, LaunchMarker, LaunchMode, LaunchRequest, LaunchToken, Launcher, MarkerFilter,
 };
@@ -26,6 +26,7 @@ use super::store::{
     MAX_RECENT_FOLDERS, PersistedState, PersistenceMode, Store, StoredSession, WindowGeometry,
 };
 use crate::diagnostics::tracing::{debug, info, warn};
+use crate::program_status::{Event, Scanner, Sequence, query_reply};
 use crate::pty::{ExitStatus, PtyCommand, lock};
 use termx_protocol::HookEvent;
 
@@ -372,9 +373,9 @@ struct Entry {
     /// What the script of the current start has said, while it has a
     /// process.
     launch: Option<Tracked>,
-    /// What the agent of Claude Code in the session does. Mirrored in
+    /// What the agent of the session does. Mirrored in
     /// [`Session::agent`].
-    agent: Tracker,
+    agent: Agent,
 }
 
 impl Entry {
@@ -384,7 +385,7 @@ impl Entry {
             activity: Arc::default(),
             generation: 0,
             launch: None,
-            agent: Tracker::default(),
+            agent: Agent::default(),
         }
     }
 
@@ -405,32 +406,115 @@ struct Tracked {
     claude_missing: bool,
 }
 
-/// Passes the markers of one start of a session to the workspace. See
-/// [`Workspace::output_filter`].
-struct LaunchWatch {
-    filter: MarkerFilter,
+/// Watches the output of one start of a session (see
+/// [`Workspace::output_filter`]): takes the markers of its script out, and
+/// passes them and what programs report about their status (`OSC 7501`,
+/// with the shell prompts and full resets that end records) to the
+/// workspace. Answers the feature query of the protocol.
+struct OutputWatch {
+    markers: Option<MarkerFilter>,
+    scanner: Scanner,
     shared: std::sync::Weak<Shared>,
     key: SessionKey,
     generation: u64,
+    /// The answer to a feature query, until the pump takes it.
+    reply: Option<Vec<u8>>,
+    /// When the last answer was given: at most one per
+    /// [`QUERY_REPLY_INTERVAL`].
+    replied_at: Option<Instant>,
+    /// A refused report was logged already for this start.
+    rejection_logged: bool,
 }
 
-impl crate::session::OutputFilter for LaunchWatch {
-    fn filter(&mut self, bytes: Vec<u8>) -> Vec<u8> {
-        let (bytes, markers) = self.filter.filter(bytes);
+/// Shortest time between two answers to the feature query of `OSC 7501`
+/// in one terminal. A program asks once; one that asks in a loop is not
+/// answered faster than this.
+const QUERY_REPLY_INTERVAL: Duration = Duration::from_millis(100);
+
+impl OutputWatch {
+    /// Looks at `bytes`, which are passed on unchanged.
+    fn watch(&mut self, bytes: &[u8]) {
+        let mut events = Vec::new();
+        self.scanner.feed(bytes, &mut events);
+        if events.is_empty() {
+            return;
+        }
+        events.retain(|event| match event {
+            Event::Status(Ok(Sequence::Query), terminator) => {
+                let now = Instant::now();
+                if self
+                    .replied_at
+                    .is_none_or(|at| now.saturating_duration_since(at) >= QUERY_REPLY_INTERVAL)
+                {
+                    self.replied_at = Some(now);
+                    self.reply = Some(query_reply(*terminator));
+                }
+                false
+            }
+            Event::Status(Err(rejection), _) => {
+                if !self.rejection_logged {
+                    self.rejection_logged = true;
+                    // Never what the program printed: only why it was refused.
+                    debug!(reason = %rejection, "refused a program status report");
+                }
+                false
+            }
+            _ => true,
+        });
+        if events.is_empty() {
+            return;
+        }
+        if let Some(shared) = self.shared.upgrade() {
+            shared.program_status(&self.key, self.generation, &events);
+        }
+    }
+
+    fn markers(&mut self, markers: Vec<LaunchMarker>) {
+        if markers.is_empty() {
+            return;
+        }
         if let Some(shared) = self.shared.upgrade() {
             for marker in markers {
                 shared.launch_marker(&self.key, self.generation, marker);
             }
         }
+    }
+}
+
+impl crate::session::OutputFilter for OutputWatch {
+    fn filter(&mut self, bytes: Vec<u8>) -> Vec<u8> {
+        let bytes = match &mut self.markers {
+            Some(filter) => {
+                let (bytes, markers) = filter.filter(bytes);
+                self.markers(markers);
+                bytes
+            }
+            None => bytes,
+        };
+        self.watch(&bytes);
         bytes
     }
 
     fn finish(&mut self) -> Vec<u8> {
-        self.filter.finish()
+        let held = self
+            .markers
+            .as_mut()
+            .map(MarkerFilter::finish)
+            .unwrap_or_default();
+        self.watch(&held);
+        held
     }
 
     fn release_at(&self) -> Option<Instant> {
-        self.filter.release_at()
+        self.markers.as_ref().and_then(MarkerFilter::release_at)
+    }
+
+    fn release(&mut self) -> Vec<u8> {
+        self.finish()
+    }
+
+    fn take_reply(&mut self) -> Option<Vec<u8>> {
+        self.reply.take()
     }
 }
 
@@ -717,6 +801,26 @@ impl Shared {
                 }
             }
         });
+    }
+
+    /// Applies what the programs of a start of the session reported about
+    /// their status: see [`agent`](super::agent). News of a start that is
+    /// not the current one is ignored.
+    fn program_status(&self, key: &SessionKey, generation: u64, events: &[Event]) {
+        self.mutate(|state, mutation| {
+            let Ok(entry) = state.entry(key) else {
+                return;
+            };
+            if entry.generation != generation || !entry.session.state.is_active() {
+                return;
+            }
+            if entry.agent.apply_status(events, now_ms()) {
+                entry.session.agent = entry.agent.state().cloned();
+                mutation.changes.session(key);
+            }
+        });
+        // The thread of the workspace watches the agents that need it.
+        self.signals.wake();
     }
 
     /// Records what the script of a start said. A marker only ever
@@ -1443,7 +1547,7 @@ impl Workspace {
             if !entry.session.state.is_active() {
                 return Ok::<_, WorkspaceError>(HookOutcome::Ignored);
             }
-            let applied = entry.agent.apply(event, now);
+            let applied = entry.agent.apply_hook(event, now);
             let mut outcome = HookOutcome::Ignored;
             if applied.changed {
                 entry.session.agent = entry.agent.state().cloned();
@@ -1470,17 +1574,19 @@ impl Workspace {
     /// Records what the user typed in the terminal of the session `key`,
     /// as far as the agent state goes: an answer to a permission prompt
     /// ([`agent::is_answer`]) ends the wait at once, rather than when the
-    /// approved tool has run, which can be minutes later. Cheap: call it
-    /// for every write. Unknown sessions are ignored.
+    /// approved tool has run, which can be minutes later, and a key the
+    /// user pressed ([`agent::is_user_presence`]) means they have seen a
+    /// `done` or an `error`. Cheap: call it for every write. Unknown
+    /// sessions are ignored.
     pub fn report_input(&self, key: &SessionKey, input: &[u8]) {
-        if !agent::is_answer(input) {
+        if !agent::is_answer(input) && !agent::is_user_presence(input) {
             return;
         }
         self.shared.mutate(|state, mutation| {
             let Ok(entry) = state.entry(key) else {
                 return;
             };
-            if entry.agent.user_answered(now_ms()) {
+            if entry.agent.user_input(input, now_ms()) {
                 entry.session.agent = entry.agent.state().cloned();
                 mutation.changes.session(key);
             }
@@ -1777,7 +1883,10 @@ impl Workspace {
                 _ => None,
             };
             entry.session.warning = None;
-            entry.reset_agent();
+            // What finished stays until the user has seen it; nothing
+            // works or waits any more.
+            entry.agent.process_exited(now_ms());
+            entry.session.agent = entry.agent.state().cloned();
             entry.session.state = SessionState::Exited {
                 code: status.code(),
                 signal: status.signal().map(str::to_owned),
@@ -1848,19 +1957,26 @@ impl Workspace {
     /// The filter to pass the output of the terminal of `launch` through:
     /// it takes the markers of its script out (see
     /// [`launch`](super::launch)) and records what they say in the state
-    /// of the session. `None` when the launch has no markers.
+    /// of the session, and it reads what programs report about their
+    /// status (`OSC 7501`, see [`agent`](super::agent)), which it leaves in
+    /// the output. It answers the feature query of that protocol through
+    /// [`OutputFilter::take_reply`](crate::session::OutputFilter::take_reply).
+    /// Always `Some`; an `Option` for the callers that pass it on as one.
     #[must_use]
     pub fn output_filter(
         &self,
         key: &SessionKey,
         launch: &Launch,
     ) -> Option<Box<dyn crate::session::OutputFilter>> {
-        let token = launch.token.as_ref()?;
-        Some(Box::new(LaunchWatch {
-            filter: MarkerFilter::new(token),
+        Some(Box::new(OutputWatch {
+            markers: launch.token.as_ref().map(MarkerFilter::new),
+            scanner: Scanner::default(),
             shared: Arc::downgrade(&self.shared),
             key: key.clone(),
             generation: launch.generation,
+            reply: None,
+            replied_at: None,
+            rejection_logged: false,
         }))
     }
 
@@ -1940,17 +2056,21 @@ impl Workspace {
         self.change_layout(None, true, |layout| layout.resize(split, ratio))
     }
 
-    /// Gives the focus to a pane. See [`Layout::focus`].
+    /// Gives the focus to a pane. See [`Layout::focus`]. The session in it
+    /// is seen (see [`agent`](super::agent#lifetime)).
     ///
     /// # Errors
     ///
     /// The errors of [`Layout::focus`].
     pub fn focus_pane(&self, pane: PaneId) -> Result<(), WorkspaceError> {
-        self.change_layout(None, true, |layout| layout.focus(pane))
+        self.change_layout(None, true, |layout| layout.focus(pane))?;
+        self.see_focused();
+        Ok(())
     }
 
     /// Shows a session in a pane, or empties the pane. See
-    /// [`Layout::show`].
+    /// [`Layout::show`]. A session shown in the focused pane is seen (see
+    /// [`agent`](super::agent#lifetime)).
     ///
     /// # Errors
     ///
@@ -1963,7 +2083,9 @@ impl Workspace {
     ) -> Result<(), WorkspaceError> {
         self.change_layout(session.as_ref(), false, |layout| {
             layout.show(pane, session.clone())
-        })
+        })?;
+        self.see_focused();
+        Ok(())
     }
 
     /// Changes the layout. `frequent` is for the changes that come in
@@ -1988,6 +2110,30 @@ impl Workspace {
             }
             Ok(result)
         })
+    }
+
+    /// The user focused a pane or picked a session for it: the session in
+    /// the focused pane is seen, running or not, and a `done` or an
+    /// `error` in it is dimmed. Other changes of the layout (a divider
+    /// dragged, a pane split, closed or moved) say nothing of where the
+    /// user looks.
+    fn see_focused(&self) {
+        self.shared.mutate(|state, mutation| {
+            let focused = state.layout.focused();
+            let Ok(Some(key)) = state
+                .layout
+                .session_of(focused)
+                .map(Option::<&SessionKey>::cloned)
+            else {
+                return;
+            };
+            if let Ok(entry) = state.entry(&key)
+                && entry.agent.seen(now_ms())
+            {
+                entry.session.agent = entry.agent.state().cloned();
+                mutation.changes.session(&key);
+            }
+        });
     }
 
     /// The folders sessions were created in, most recent first.

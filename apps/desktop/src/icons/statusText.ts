@@ -7,9 +7,16 @@
 export type ProcessStatus =
   "starting" | "running" | "dormant" | "exitedOk" | "exitedError" | "failed" | "warning";
 
-/** What the agent of a session is doing (filled in by milestone 3). */
+/** What the agent of a session, or the program in it, is doing. */
 export type AgentIconStatus =
-  "working" | "waitingForPermission" | "waitingForInput" | "done" | "unknown";
+  | "working"
+  | "waitingForPermission"
+  | "waitingForAuth"
+  | "waitingForInput"
+  | "done"
+  | "error"
+  | "idle"
+  | "unknown";
 
 export type IconStatus = ProcessStatus | AgentIconStatus;
 
@@ -54,12 +61,23 @@ export const STATUS_TEXT: Record<IconStatus, StatusText> = {
     description: "The agent cannot go on until you allow what it asks.",
     tone: "attention",
   },
+  waitingForAuth: {
+    label: "Needs sign-in",
+    description: "The program cannot go on until you sign in or type a password.",
+    tone: "attention",
+  },
   waitingForInput: {
     label: "Waiting for input",
     description: "The agent waits for your answer.",
     tone: "attention",
   },
   done: { label: "Done", description: "The agent finished.", tone: "success" },
+  error: { label: "Error", description: "The program reported that it failed.", tone: "danger" },
+  idle: {
+    label: "Idle",
+    description: "The program runs and is doing nothing in particular.",
+    tone: "muted",
+  },
   unknown: {
     label: "Unknown",
     description: "The agent reported a state this version of termx does not know.",

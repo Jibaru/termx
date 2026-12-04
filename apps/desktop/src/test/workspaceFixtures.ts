@@ -1,4 +1,4 @@
-import type { Layout, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
+import type { AgentState, Layout, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 
 /**
  * Sessions and workspaces for tests, shaped as the Rust side sends them.
@@ -25,6 +25,26 @@ export function session(id: SessionId, overrides: Partial<Session> = {}): Sessio
     agent: null,
     claudeSessionId: null,
     warning: null,
+    ...overrides,
+  };
+}
+
+/**
+ * An agent state as the hooks report it, with whatever differs: a program
+ * that reports itself has `source: "programStatus"`.
+ */
+export function agentState(
+  overrides: Partial<AgentState> & Pick<AgentState, "status">,
+): AgentState {
+  return {
+    waitingSince: null,
+    since: 1_000,
+    stale: false,
+    source: "hooks",
+    progress: null,
+    message: null,
+    app: null,
+    seen: false,
     ...overrides,
   };
 }

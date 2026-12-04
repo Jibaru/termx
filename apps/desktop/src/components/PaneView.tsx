@@ -1,6 +1,6 @@
 import { type DragEvent, useEffect, useState } from "react";
 
-import { isWaiting } from "../attention/agent";
+import { isWaiting, shownAgent } from "../attention/agent";
 import type { PaneEdge, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import {
   useAgentsReported,
@@ -23,7 +23,7 @@ import {
 } from "../icons/glyphs";
 import { KindIcon } from "../icons/KindIcon";
 import { StatusIcon } from "../icons/StatusIcon";
-import { AgentSlot } from "./AgentSlot";
+import { AgentMessage, AgentSlot } from "./AgentSlot";
 import { TerminalView } from "./TerminalView";
 
 interface PaneViewProps {
@@ -52,7 +52,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
   const controller = session ? workbench.terminals.controllerFor(session) : undefined;
   const terminalConfig = useTerminalConfig();
   const agentsShown = useAgentsReported();
-  const agent = agentsShown ? (session?.agent ?? null) : null;
+  const agent = shownAgent(session?.agent, agentsShown);
   const attention = agent !== null && session !== undefined && isWaiting(session);
 
   // The focused pane gives the keyboard to its terminal when it becomes so.
@@ -93,6 +93,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
               {describeState(session).label}
             </span>
             <AgentSlot agent={agent} testId="pane-agent" />
+            <AgentMessage agent={agent} testId="pane-agent-message" />
           </>
         ) : (
           <span className="pane-title pane-title-empty">Empty pane</span>

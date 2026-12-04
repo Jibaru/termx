@@ -545,13 +545,14 @@ export class Workbench {
   // --- Attention ---------------------------------------------------------------
 
   /**
-   * The sessions that need the user, the one waiting longest first. Empty
-   * while the plugin of Claude Code does not report.
+   * The sessions that need the user, the one waiting longest first. While
+   * the plugin of Claude Code does not report, only the waits the programs
+   * reported themselves (`OSC 7501`).
    */
   waitingSessions(): Session[] {
     const workspace = this.current;
-    if (!workspace || !this.claude.reporting) return [];
-    return attentionQueue(workspace);
+    if (!workspace) return [];
+    return attentionQueue(workspace, this.claude.reporting);
   }
 
   /**

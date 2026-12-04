@@ -40,17 +40,20 @@ export interface Palette {
   accent: string;
   /** Behind white text: the primary button. */
   accentStrong: string;
-  /** Something is on its way: starting, working. */
+  /** Something is on its way: starting, working, the progress a program reports. */
   info: string;
   /** It went well: running, exited cleanly, done. */
   success: string;
-  /** It went wrong: an error code, a failure. */
+  /** It went wrong: an error code, a failure, a program that reported an error. */
   danger: string;
   /** Behind white text: the destructive button. */
   dangerStrong: string;
   /** It runs, but something is off. */
   warning: string;
-  /** It cannot go on without the user: the loudest colour. */
+  /**
+   * It cannot go on without the user (a permission, a sign-in, an answer):
+   * the loudest colour.
+   */
   attention: string;
   /** Text on `attention`. */
   attentionText: string;
