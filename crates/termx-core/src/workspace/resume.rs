@@ -589,8 +589,9 @@ fn elevation_within(line: &str, depth: usize) -> Option<String> {
 }
 
 /// Whether termx itself runs with elevated privileges: as root (an
-/// effective user id of 0) on Unix, as an elevated administrator on
-/// Windows. Everything it starts is then elevated too.
+/// effective user id of 0) on Unix, started with "Run as administrator"
+/// on Windows (see `windows_token_is_elevated`). Everything it starts is
+/// then elevated too.
 #[must_use]
 pub fn process_is_elevated() -> bool {
     #[cfg(unix)]
@@ -607,12 +608,18 @@ pub fn process_is_elevated() -> bool {
     }
 }
 
+/// Whether this process was elevated on purpose ("Run as administrator"):
+/// its token is the full one of a split (UAC) token. With UAC turned off
+/// every process of an administrator holds a full token without anyone
+/// asking for it, as on CI machines: that is not counted, or nothing would
+/// ever be resumed there.
 #[cfg(windows)]
 #[allow(unsafe_code)]
 fn windows_token_is_elevated() -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::Security::{
-        GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation,
+        GetTokenInformation, TOKEN_ELEVATION_TYPE, TOKEN_QUERY, TokenElevationType,
+        TokenElevationTypeFull,
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
@@ -621,21 +628,21 @@ fn windows_token_is_elevated() -> bool {
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {
         return false;
     }
-    let mut elevation = TOKEN_ELEVATION { TokenIsElevated: 0 };
+    let mut kind: TOKEN_ELEVATION_TYPE = 0;
     let mut size = 0u32;
-    // SAFETY: the buffer is a TOKEN_ELEVATION of the size given.
+    // SAFETY: the buffer is a TOKEN_ELEVATION_TYPE of the size given.
     let read = unsafe {
         GetTokenInformation(
             token,
-            TokenElevation,
-            (&raw mut elevation).cast(),
-            u32::try_from(std::mem::size_of::<TOKEN_ELEVATION>()).unwrap_or(0),
+            TokenElevationType,
+            (&raw mut kind).cast(),
+            u32::try_from(std::mem::size_of::<TOKEN_ELEVATION_TYPE>()).unwrap_or(0),
             &raw mut size,
         )
     };
     // SAFETY: opened above.
     unsafe { CloseHandle(token) };
-    read != 0 && elevation.TokenIsElevated != 0
+    read != 0 && kind == TokenElevationTypeFull
 }
 
 /// Most folders of `projects` looked at by [`conversation_on_disk`].
