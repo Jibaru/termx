@@ -7,7 +7,7 @@ import { agentState, session, workspace } from "./test/workspaceFixtures";
 
 /**
  * The filter of the sidebar (Ctrl+Shift+. on Linux) and the activity inbox
- * (Ctrl+Shift+I), with the workspace replaced.
+ * (Ctrl+Shift+L), with the workspace replaced.
  */
 
 const app: Project = { key: "/work/app", name: "app", root: "/work/app", kind: "git" };
@@ -42,7 +42,7 @@ const cycleFilter = () => {
   press({ code: "Period", key: ">", ctrlKey: true, shiftKey: true });
 };
 const openInbox = () => {
-  press({ code: "KeyI", key: "I", ctrlKey: true, shiftKey: true });
+  press({ code: "KeyL", key: "L", ctrlKey: true, shiftKey: true });
 };
 
 const rowIds = () =>
@@ -191,9 +191,58 @@ describe("the activity inbox", () => {
     expect(screen.queryByTestId("activity-inbox")).toBeNull();
   });
 
-  it("says when there is nothing to show", async () => {
+  it("keeps the keyboard when empty, and closes with Escape or its shortcut", async () => {
     await renderApp(workspace([claude("s-1", { status: "idle" })]));
     openInbox();
-    expect(screen.getByTestId("activity-empty")).toBeInTheDocument();
+    const list = screen.getByTestId("activity-list");
+    expect(screen.getByTestId("activity-empty")).toBeVisible();
+    // A hidden element cannot have the focus in a browser: the list stays shown.
+    expect(list).not.toHaveAttribute("hidden");
+    expect(list).toBeVisible();
+    expect(document.activeElement).toBe(list);
+    press({ key: "Escape" }, list);
+    expect(screen.queryByTestId("activity-inbox")).toBeNull();
+
+    // Pressed again, the shortcut closes it.
+    openInbox();
+    press(
+      { code: "KeyL", key: "L", ctrlKey: true, shiftKey: true },
+      screen.getByTestId("activity-list"),
+    );
+    expect(screen.queryByTestId("activity-inbox")).toBeNull();
+  });
+
+  it("keeps the keyboard when its last entry goes", async () => {
+    const view = await renderApp(
+      workspace([claude("s-1", { status: "waitingForInput", waitingSince: ago(5) })]),
+    );
+    openInbox();
+    view.update(claude("s-1", { status: "working" }));
+    const list = screen.getByTestId("activity-list");
+    expect(screen.getByTestId("activity-empty")).toBeVisible();
+    expect(list).toBeVisible();
+    expect(document.activeElement).toBe(list);
+    press({ key: "Escape" }, list);
+    expect(screen.queryByTestId("activity-inbox")).toBeNull();
+  });
+
+  it("moves the selection to the row that took the place of one that left", async () => {
+    const wait = (id: string, seconds: number) =>
+      claude(id, { status: "waitingForInput", waitingSince: ago(seconds) });
+    const view = await renderApp(workspace([wait("a", 30), wait("b", 20), wait("c", 10)]));
+    openInbox();
+    const list = screen.getByTestId("activity-list");
+    const selected = () =>
+      screen
+        .getAllByTestId("activity-item")
+        .find((item) => item.getAttribute("aria-selected") === "true")?.dataset.sessionId;
+    press({ key: "ArrowDown" }, list);
+    expect(selected()).toBe("b");
+
+    view.update(claude("b", { status: "working" }));
+    expect(selected()).toBe("c");
+    // b waits again: the selection stays where it went.
+    view.update(wait("b", 1));
+    expect(selected()).toBe("c");
   });
 });

@@ -1,4 +1,4 @@
-import { type KeyboardEvent, useEffect, useMemo, useState } from "react";
+import { type KeyboardEvent, useEffect, useMemo, useRef, useState } from "react";
 
 import {
   type InboxEntry,
@@ -9,9 +9,15 @@ import {
 } from "../attention/activity";
 import { viewAgent } from "../attention/agent";
 import { StatusIcon } from "../icons/StatusIcon";
+import { chordMatches } from "../keybindings/keybindings";
 import type { SessionId } from "../lib/ipc";
 import { useNow } from "../workspace/clock";
-import { useAgentsReported, useWorkbench, useWorkspace } from "../workspace/context";
+import {
+  useAgentsReported,
+  useWorkbench,
+  useWorkbenchContext,
+  useWorkspace,
+} from "../workspace/context";
 import { relativeTime, relativeTimeLong } from "../workspace/describe";
 import { Modal } from "./Modal";
 
@@ -35,7 +41,9 @@ function optionId(id: SessionId): string {
  */
 export function ActivityInbox() {
   const workbench = useWorkbench();
+  const { bindings } = useWorkbenchContext();
   const workspace = useWorkspace();
+  const list = useRef<HTMLUListElement>(null);
   const reported = useAgentsReported();
   const now = useNow();
   const entries = useMemo(
@@ -50,9 +58,21 @@ export function ActivityInbox() {
     list: readonly SessionId[];
   }>(() => ({ id: ids[0] ?? null, list: ids }));
   const current = keepSelection(ids, selection.id, selection.list);
+  // The list changed: the selection is now the row that took its place,
+  // so that it does not jump back if its session comes back later.
+  if (selection.list !== ids) setSelection({ id: current, list: ids });
   const setSelected = (id: SessionId | null) => {
     setSelection({ id, list: ids });
   };
+  const empty = entries.length === 0;
+
+  // The list always has the keyboard, empty or not: Escape and the
+  // shortcut must close the inbox, and nothing may reach the terminal
+  // behind it.
+  useEffect(() => {
+    const element = list.current;
+    if (element && !element.contains(document.activeElement)) element.focus();
+  }, [empty]);
 
   useEffect(() => {
     if (current === null) return;
@@ -64,6 +84,14 @@ export function ActivityInbox() {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    // The shortcut that opened the inbox closes it.
+    const own = bindings.find((binding) => binding.command === "openActivity");
+    if (own && chordMatches(own.chord, event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      workbench.closeDialog();
+      return;
+    }
     if (event.altKey || event.ctrlKey || event.metaKey) return;
     let step: 1 | -1 | null = null;
     if (event.key === "ArrowDown" || (event.key === "Tab" && !event.shiftKey)) step = 1;
@@ -96,23 +124,29 @@ export function ActivityInbox() {
       <p className="modal-text activity-help" id="activity-help">
         ↑ ↓ to move, Enter to open, Esc to close.
       </p>
-      {entries.length === 0 ? (
-        <p className="activity-empty" data-testid="activity-empty">
-          Nothing needs you, nothing failed or finished unseen, and nothing reports progress.
-        </p>
-      ) : null}
       <ul
+        ref={list}
         role="listbox"
         aria-label="Sessions by activity"
-        aria-describedby="activity-help"
+        aria-describedby={empty ? "activity-help activity-empty" : "activity-help"}
         aria-activedescendant={current === null ? undefined : optionId(current)}
         tabIndex={0}
         data-autofocus
         className="activity-list"
         data-testid="activity-list"
+        data-empty={empty || undefined}
         onKeyDown={onKeyDown}
-        hidden={entries.length === 0}
       >
+        {empty && (
+          <li
+            role="presentation"
+            id="activity-empty"
+            className="activity-empty"
+            data-testid="activity-empty"
+          >
+            Nothing needs you, nothing failed or finished unseen, and nothing reports progress.
+          </li>
+        )}
         {entries.map((entry) => (
           <InboxRow
             key={entry.session.id}

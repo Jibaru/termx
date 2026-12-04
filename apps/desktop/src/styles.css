@@ -814,7 +814,7 @@ body {
 }
 
 .activity-empty {
-  margin: 8px 0;
+  padding: 10px;
   color: var(--color-text-muted);
   font-size: 13px;
 }
