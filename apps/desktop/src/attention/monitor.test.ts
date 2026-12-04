@@ -7,7 +7,13 @@ import { fakeWorkspace } from "../test/fakeWorkspace";
 import { session, singlePane, workspace } from "../test/workspaceFixtures";
 import { manualFocusSource } from "../lib/windowFocus";
 import { WorkspaceStore } from "../workspace/workspaceStore";
-import { AttentionMonitor, COOLDOWN_MS, SETTLE_MS } from "./monitor";
+import {
+  announcement,
+  AttentionMonitor,
+  COOLDOWN_MS,
+  describeNotification,
+  SETTLE_MS,
+} from "./monitor";
 import { NotificationPrefs } from "./notificationPrefs";
 
 const NOW = Date.parse("2026-11-27T12:00:00Z");
@@ -417,7 +423,7 @@ describe("what programs report themselves", () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
     expect(view.notifications()).toEqual([
-      { title: "Task s-2", body: "Waiting for you to sign in · app", sessionId: "s-2" },
+      { title: "Waiting for you to sign in · app", body: "Session 2", sessionId: "s-2" },
     ]);
     expect(view.badges().at(-1)).toBe(1);
     // A hook state is still not trusted without the plugin.
@@ -452,9 +458,46 @@ describe("what programs report themselves", () => {
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
 
     expect(view.notifications()).toEqual([
-      { title: "Task s-3", body: "Error · app", sessionId: "s-3" },
+      { title: "Error · app", body: "Session 3", sessionId: "s-3" },
     ]);
-    expect(view.announced).toEqual(["Task s-3 reported an error."]);
+    expect(view.announced).toEqual(["Session 3 reported an error."]);
+  });
+
+  it("never name a session by a title its program set", async () => {
+    const view = await setup({ focused: false, claude: fakeClaude(NO_PLUGIN) });
+
+    // The program set its terminal title (OSC 2), then asks for a sign-in.
+    const phishing = {
+      title: "Apple ID",
+      autoTitle: "Apple ID",
+      agent: reported("waitingForAuth", Date.now()),
+    };
+    view.update(claudeSession("s-2", phishing));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    view.update(claudeSession("s-3", { ...phishing, name: "deploy" }));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+
+    expect(view.notifications()).toEqual([
+      { title: "Waiting for you to sign in · app", body: "Session 2", sessionId: "s-2" },
+      { title: "Waiting for you to sign in · app", body: "deploy", sessionId: "s-3" },
+    ]);
+    expect(JSON.stringify(view.notifications())).not.toContain("Apple ID");
+    expect(view.announced.join(" ")).not.toContain("Apple ID");
+  });
+
+  it("say what finished, not that everything is done", () => {
+    const done = claudeSession("s-1", { agent: reported("done", NOW) });
+    const failed = claudeSession("s-2", { agent: reported("error", NOW) });
+    expect(describeNotification([], [done, failed])?.title).toBe("2 sessions are done or failed");
+    expect(describeNotification([], [failed, { ...failed, id: "s-3" }])?.title).toBe(
+      "2 sessions failed",
+    );
+    expect(describeNotification([waitingFor("s-3")], [done, failed])?.body).toBe(
+      "Waiting for permission · app · 2 sessions done or failed",
+    );
+    expect(announcement([], [done, failed])).toBe(
+      "2 sessions are done or failed: Task s-1 and Task s-2.",
+    );
   });
 });
 

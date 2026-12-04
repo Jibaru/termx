@@ -52,7 +52,8 @@ export function AgentSlot({
  * the name of the program when it gave one. It is untrusted output: React
  * renders it as text, never as markup, and the Rust side already removed
  * control characters and characters that reorder text, and cut it short.
- * Nothing when there is no message.
+ * Nothing when there is no message. Hidden from screen readers: the agent
+ * slot next to it already says it in its label.
  */
 export function AgentMessage({
   agent,
@@ -71,6 +72,7 @@ export function AgentMessage({
       data-seen={view.seen || undefined}
       dir="auto"
       title={text}
+      aria-hidden="true"
     >
       {text}
     </span>

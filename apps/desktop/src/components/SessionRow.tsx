@@ -211,7 +211,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
           {relativeTime(now, session.lastActivityAt)}
         </time>
       </div>
-      {agent?.message != null && (
+      {agent?.message != null && !agent.stale && (
         <div className="row-line row-agent">
           <AgentMessage agent={agentState} />
         </div>
