@@ -18,6 +18,7 @@ import {
   type ClaudeIntegrationErrorKind,
   type ClaudePluginStatus,
   type NotificationClicked,
+  type McpApproved,
   type SessionSendEnded,
   type SessionSendRequested,
   type NotificationPermission,
@@ -338,6 +339,8 @@ const SEND_REQUESTED_KEYS = {
   id: true,
   sessionId: true,
   sessionTitle: true,
+  sessionProject: true,
+  sessionKind: true,
   callerId: true,
   callerTitle: true,
   text: true,
@@ -348,6 +351,11 @@ const SEND_REQUESTED_KEYS = {
 const SEND_ENDED_KEYS = {
   id: true,
 } satisfies Record<keyof SessionSendEnded, true>;
+
+const MCP_APPROVED_KEYS = {
+  allowSend: true,
+  readAll: true,
+} satisfies Record<keyof McpApproved, true>;
 
 const NOTIFICATION_PERMISSIONS = [
   "granted",
@@ -693,6 +701,7 @@ describe("the contract with the Rust side", () => {
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
     expectKeys(contract.sendRequested, SEND_REQUESTED_KEYS);
     expectKeys(contract.sendEnded, SEND_ENDED_KEYS);
+    expectKeys(contract.mcpApproved, MCP_APPROVED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
   });
 

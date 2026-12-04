@@ -184,6 +184,20 @@ pub fn session_send_answer(state: State<'_, ClaudeState>, id: u64, allow: bool) 
     state.answer_send(id, allow)
 }
 
+/// What the user confirmed of `mcp.*` in the window: a value `config.toml`
+/// has that is not confirmed does not count, and the window asks.
+#[tauri::command]
+pub fn mcp_approval(state: State<'_, ClaudeState>) -> termx_core::control::McpApproved {
+    state.mcp_approved()
+}
+
+/// The user confirmed the values of `mcp.*` that `config.toml` has now.
+/// Resolves with what is confirmed.
+#[tauri::command]
+pub fn mcp_confirm(state: State<'_, ClaudeState>) -> termx_core::control::McpApproved {
+    state.confirm_mcp()
+}
+
 /// Whether the system shows the notifications of termx. Never asks.
 #[tauri::command]
 pub async fn notification_permission() -> CommandResult<NotificationPermission> {

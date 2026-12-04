@@ -56,18 +56,32 @@ fn unavailable() -> Failure {
 ///
 /// Without a configuration folder, or when the file cannot be written.
 #[tauri::command(async)]
-pub fn config_set(
+pub fn config_set<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     state: State<'_, ConfigState>,
     changes: Vec<PatchOp>,
 ) -> CommandResult<ConfigChange> {
     logged("config_set", || {
         let service = state.service().ok_or_else(unavailable)?;
         match service.apply(&changes, Caller::User) {
-            Ok((_, snapshot)) => Ok(ConfigChange {
-                applied: true,
-                problems: Vec::new(),
-                config: view_of(service, snapshot),
-            }),
+            Ok((_, snapshot)) => {
+                // What the user sets in the settings counts at once: only a
+                // change made to the file elsewhere waits for a confirmation.
+                if let Some(claude) = tauri::Manager::try_state::<crate::claude::ClaudeState>(&app)
+                {
+                    for change in &changes {
+                        match change {
+                            PatchOp::Set { key, value } => claude.mcp_user_set(key, Some(value)),
+                            PatchOp::Unset { key } => claude.mcp_user_set(key, None),
+                        }
+                    }
+                }
+                Ok(ConfigChange {
+                    applied: true,
+                    problems: Vec::new(),
+                    config: view_of(service, snapshot),
+                })
+            }
             Err(PatchError::Invalid(problems)) => Ok(ConfigChange {
                 applied: false,
                 problems,

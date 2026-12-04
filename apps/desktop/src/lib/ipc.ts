@@ -1054,7 +1054,13 @@ export interface SessionSendRequested {
   /** The session typed into. */
   sessionId: SessionId;
   sessionTitle: string;
-  /** The session that asks, when it said. */
+  /** The name of its project. */
+  sessionProject: string;
+  sessionKind: "claude" | "shell" | "background";
+  /**
+   * The session the program that asks runs in, as termx found it from its
+   * process; `null` for a program termx could not place: show it as unverified.
+   */
   callerId: SessionId | null;
   callerTitle: string | null;
   /** Exactly what would be typed. Show it as text, never as markup. */
@@ -1062,6 +1068,26 @@ export interface SessionSendRequested {
   /** Keys pressed after it, by name: `enter`, `ctrl+c`... */
   keys: string[];
   timeoutMs: number;
+}
+
+/**
+ * What the user confirmed of `mcp.*`. A value `config.toml` has that is not
+ * confirmed (written outside the settings) does not count until the user
+ * confirms it: `mcpConfirm`.
+ */
+export interface McpApproved {
+  allowSend: boolean;
+  readAll: boolean;
+}
+
+/** What the user confirmed of `mcp.*`. */
+export function mcpApproval(): Promise<McpApproved> {
+  return call("mcp_approval");
+}
+
+/** The user confirms the values of `mcp.*` that `config.toml` has now. */
+export function mcpConfirm(): Promise<McpApproved> {
+  return call("mcp_confirm");
 }
 
 /** The payload of `session-send-ended`: a send no longer waits for an answer. */
@@ -1331,7 +1357,7 @@ export interface Config {
   sessions: { kill_grace_ms: number };
   updates: { check: boolean };
   claude: { auto_title: boolean };
-  mcp: { allow_send: boolean };
+  mcp: { allow_send: boolean; read_scope: "project" | "all" };
 }
 
 /** `[alerts]` of `config.toml`: what each status of a session sets off. */

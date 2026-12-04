@@ -61,6 +61,7 @@ export function fakeClaude(
   let changed: (() => void) | null = null;
   let sendRequested: ((request: SessionSendRequested) => void) | null = null;
   let sendEnded: ((id: number) => void) | null = null;
+  let approved = { allowSend: false, readAll: false };
 
   const answer = (command: keyof ClaudeBackend, args: unknown[], fallback: () => unknown) => {
     calls.push({ command, args });
@@ -127,6 +128,12 @@ export function fakeClaude(
       });
     },
     answerSessionSend: (id, allow) => answer("answerSessionSend", [id, allow], () => true),
+    mcpApproval: () => answer("mcpApproval", [], () => ({ ...approved })),
+    mcpConfirm: () =>
+      answer("mcpConfirm", [], () => {
+        approved = { allowSend: true, readAll: true };
+        return { ...approved };
+      }),
   };
 
   const callsOf = (command: keyof ClaudeBackend) =>

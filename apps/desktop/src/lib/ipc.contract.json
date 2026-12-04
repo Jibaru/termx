@@ -179,7 +179,8 @@
           "level": "info"
         },
         "mcp": {
-          "allow_send": false
+          "allow_send": false,
+          "read_scope": "project"
         },
         "preview": {
           "hover": true,
@@ -585,7 +586,8 @@
             "level": "info"
           },
           "mcp": {
-            "allow_send": false
+            "allow_send": false,
+            "read_scope": "project"
           },
           "preview": {
             "hover": true,
@@ -1298,6 +1300,10 @@
       "message": "Your shell profile did not run the command: a file your shell reads when it starts (such as ~/.zshrc or ~/.bashrc) may start another shell, stop with an error or wait for an answer."
     }
   ],
+  "mcpApproved": {
+    "allowSend": true,
+    "readAll": false
+  },
   "notificationClicked": {
     "sessionId": "s-claude"
   },
@@ -1574,6 +1580,8 @@
       "enter"
     ],
     "sessionId": "s-shell",
+    "sessionKind": "shell",
+    "sessionProject": "app",
     "sessionTitle": "Dev server",
     "text": "npm test",
     "timeoutMs": 60000
@@ -1830,8 +1838,9 @@
         "state": {
           "status": "running"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": 9,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       }
     ]

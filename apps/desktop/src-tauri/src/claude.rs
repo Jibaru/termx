@@ -26,11 +26,12 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::claude::{Integration, IntegrationStatus, Paths};
 use termx_core::control::configure::TermxConfig;
 use termx_core::control::{
-    Confirmation, Controller, OpenedPreview, SendRequest, TerminalOutput, Ui, UiError,
+    Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, TerminalOutput, Ui, UiError,
 };
 use termx_core::diagnostics::tracing::{info, warn};
 use termx_core::preview::Previews;
 use termx_core::session::SessionId;
+use termx_core::socket::Hangup;
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{AgentChannel, SessionKey, Workspace};
 
@@ -126,6 +127,37 @@ impl ClaudeState {
     /// ([`SEND_REQUESTED_EVENT`]). Returns whether it was still waiting.
     pub fn answer_send(&self, id: u64, allow: bool) -> bool {
         self.ui.answer_send(id, allow)
+    }
+
+    /// What the user confirmed of `mcp.*`.
+    #[must_use]
+    pub fn mcp_approved(&self) -> McpApproved {
+        self.controller.mcp_approval().get()
+    }
+
+    /// Records that the user set `key` to `value` (`None`: the default) in
+    /// the settings of the window.
+    pub fn mcp_user_set(&self, key: &str, value: Option<&serde_json::Value>) {
+        self.controller.mcp_approval().user_set(key, value);
+    }
+
+    /// The user confirmed the values of `mcp.*` that `config.toml` has now.
+    pub fn confirm_mcp(&self) -> McpApproved {
+        let read = |key: &str| {
+            self.controller
+                .config()
+                .and_then(|config| config.get(Some(key)).ok())
+                .map(|(value, _)| value)
+        };
+        let approved = McpApproved {
+            allow_send: read("mcp.allow_send") == Some(serde_json::Value::Bool(true)),
+            read_all: read("mcp.read_scope")
+                .as_ref()
+                .and_then(serde_json::Value::as_str)
+                == Some("all"),
+        };
+        self.controller.mcp_approval().set(approved);
+        approved
     }
 
     /// What answers the socket, and opens the session that configures
@@ -260,7 +292,13 @@ pub struct SendRequested {
     pub session_id: String,
     /// Its title.
     pub session_title: String,
-    /// The session that asks, when it said.
+    /// The name of its project.
+    pub session_project: String,
+    /// What it runs: `claude`, `shell` or `background`.
+    pub session_kind: String,
+    /// The session the program that asks runs in, as termx found it from
+    /// its process; `None` for a program termx could not place, which the
+    /// window shows as unverified.
     pub caller_id: Option<String>,
     /// Its title.
     pub caller_title: Option<String>,
@@ -501,7 +539,12 @@ impl Ui for WindowUi {
             .map_err(UiError::Failed)
     }
 
-    fn confirm_send(&self, request: &SendRequest, timeout: Duration) -> Confirmation {
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
         let Some(emit) = self.emit_send.get() else {
             return Confirmation::Unavailable("the window of termx is not open".to_owned());
         };
@@ -515,6 +558,8 @@ impl Ui for WindowUi {
             id,
             session_id: request.session.to_string(),
             session_title: request.session_title.clone(),
+            session_project: request.session_project.clone(),
+            session_kind: request.session_kind.clone(),
             caller_id: request.caller.as_ref().map(ToString::to_string),
             caller_title: request.caller_title.clone(),
             text: request.text.clone(),
@@ -528,7 +573,29 @@ impl Ui for WindowUi {
                 .remove(&id);
             return Confirmation::Unavailable("the window of termx is not open".to_owned());
         }
-        let answer = answers.recv_timeout(timeout).ok();
+        // In slices, to withdraw the question as soon as the program that
+        // asked goes away.
+        let deadline = std::time::Instant::now() + timeout;
+        let mut answer = None;
+        let mut cancelled = false;
+        loop {
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                break;
+            }
+            match answers.recv_timeout(left.min(Duration::from_millis(100))) {
+                Ok(allow) => {
+                    answer = Some(allow);
+                    break;
+                }
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+            }
+            if hangup.is_set() {
+                cancelled = true;
+                break;
+            }
+        }
         // From here an answer finds nothing to answer; one given just
         // before is in the channel.
         let waited = self
@@ -537,15 +604,16 @@ impl Ui for WindowUi {
             .unwrap_or_else(PoisonError::into_inner)
             .remove(&id)
             .is_some();
-        match answer.or_else(|| answers.try_recv().ok()) {
+        let answer = answer.or_else(|| answers.try_recv().ok());
+        if answer.is_none() && waited {
+            emit(&SendEvent::Ended(SendEnded { id }));
+        }
+        match answer {
+            // The program is gone: whatever the user said, nothing is typed.
+            _ if cancelled || hangup.is_set() => Confirmation::Cancelled,
             Some(true) => Confirmation::Allowed,
             Some(false) => Confirmation::Denied,
-            None => {
-                if waited {
-                    emit(&SendEvent::Ended(SendEnded { id }));
-                }
-                Confirmation::TimedOut
-            }
+            None => Confirmation::TimedOut,
         }
     }
 }
@@ -672,6 +740,8 @@ mod tests {
         SendRequest {
             session: session.id,
             session_title: "Dev server".to_owned(),
+            session_project: "app".to_owned(),
+            session_kind: "shell".to_owned(),
             caller: None,
             caller_title: None,
             text: "npm test".to_owned(),
@@ -720,7 +790,7 @@ mod tests {
                 }
             })
         };
-        let answer = ui.confirm_send(&request, Duration::from_secs(10));
+        let answer = ui.confirm_send(&request, Duration::from_secs(10), &Hangup::new());
         answering.join().unwrap();
         assert_eq!(answer, Confirmation::Allowed);
         let SendEvent::Requested(payload) = events.lock().unwrap()[0].clone() else {
@@ -735,7 +805,7 @@ mod tests {
 
         // Not answered: a denial, and the window is told to stop asking.
         events.lock().unwrap().clear();
-        let answer = ui.confirm_send(&request, Duration::from_millis(30));
+        let answer = ui.confirm_send(&request, Duration::from_millis(30), &Hangup::new());
         assert_eq!(answer, Confirmation::TimedOut);
         let events = events.lock().unwrap().clone();
         let [SendEvent::Requested(asked), SendEvent::Ended(ended)] = events.as_slice() else {
@@ -747,12 +817,50 @@ mod tests {
     }
 
     #[test]
+    fn a_send_whose_program_went_away_is_withdrawn_and_an_allow_types_nothing() {
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let ui = Arc::new(WindowUi::new(&workspace, None));
+        let events = Arc::new(Mutex::new(Vec::<SendEvent>::new()));
+        let record = Arc::clone(&events);
+        ui.send_to(
+            Box::new(move |event| {
+                record.lock().unwrap().push(event.clone());
+                true
+            }),
+            Box::new(FakeTerminals {
+                typed: Arc::new(Mutex::new(Vec::new())),
+            }),
+        );
+        let request = send_request(&workspace);
+        let hangup = Hangup::new();
+        let leaving = {
+            let hangup = hangup.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(50));
+                hangup.set();
+            })
+        };
+
+        let answer = ui.confirm_send(&request, Duration::from_secs(10), &hangup);
+        leaving.join().unwrap();
+
+        assert_eq!(answer, Confirmation::Cancelled);
+        let events = events.lock().unwrap().clone();
+        let [SendEvent::Requested(asked), SendEvent::Ended(ended)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(asked.id, ended.id);
+        // Allow clicked after: nothing waits for it.
+        assert!(!ui.answer_send(asked.id, true));
+    }
+
+    #[test]
     fn without_a_window_a_send_is_not_asked_and_nothing_is_typed() {
         let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
         let ui = WindowUi::new(&workspace, None);
         let request = send_request(&workspace);
         assert!(matches!(
-            ui.confirm_send(&request, Duration::from_millis(10)),
+            ui.confirm_send(&request, Duration::from_millis(10), &Hangup::new()),
             Confirmation::Unavailable(_)
         ));
         assert!(ui.type_into(1, b"x").is_err());

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import { describeDiagnostic } from "../config/describe";
+import type { ConfigChangeOp, McpApproved } from "../lib/ipc";
 import { useConfigView, useUi, useWorkbench, useWorkspace } from "../workspace/context";
 import { persistenceMessage } from "../workspace/describe";
 import { CloseIcon, InfoIcon, WarningIcon } from "../icons/glyphs";
@@ -125,6 +126,80 @@ export function RestoreBanner() {
         onClick={workbench.dismissRestore}
       >
         <CloseIcon />
+      </button>
+    </div>
+  );
+}
+
+/**
+ * `config.toml` turns on something of `mcp.*` (typing into other sessions,
+ * reading every session) that the user did not set in Settings: written by
+ * hand, by a program, or by Claude editing the file. It does not count
+ * until the user confirms it here; Keep off sets it back.
+ */
+export function McpConfirmBanner() {
+  const workbench = useWorkbench();
+  const view = useConfigView();
+  const backend = workbench.claude.backend;
+  const [approved, setApproved] = useState<McpApproved | null>(null);
+  const generation = view?.generation;
+  useEffect(() => {
+    let current = true;
+    backend
+      .mcpApproval()
+      .then((answer) => {
+        if (current) setApproved(answer);
+      })
+      .catch(() => {
+        // No integration: nothing to confirm.
+      });
+    return () => {
+      current = false;
+    };
+  }, [backend, generation]);
+  const mcp = view?.effective.config.mcp;
+  if (!mcp || !approved) return null;
+  const sends = mcp.allow_send && !approved.allowSend;
+  const everything = mcp.read_scope === "all" && !approved.readAll;
+  if (!sends && !everything) return null;
+  const what = [
+    sends ? "type into other sessions (asking you each time)" : null,
+    everything ? "read every session, not only those of its project" : null,
+  ]
+    .filter((part) => part !== null)
+    .join(", and ");
+  const keepOff = () => {
+    const changes: ConfigChangeOp[] = [];
+    if (sends) changes.push({ op: "unset", key: "mcp.allow_send" });
+    if (everything) changes.push({ op: "unset", key: "mcp.read_scope" });
+    void workbench.config.set(changes).catch(() => undefined);
+  };
+  return (
+    <div className="banner" data-tone="warn" data-testid="mcp-confirm-banner" role="alert">
+      <WarningIcon className="banner-icon" />
+      <span className="banner-text">
+        config.toml lets Claude {what}. It was not set in Settings: it stays off until you allow it.
+      </span>
+      <button
+        type="button"
+        className="button button-small"
+        data-testid="mcp-confirm-allow"
+        onClick={() => {
+          void backend
+            .mcpConfirm()
+            .then(setApproved)
+            .catch(() => undefined);
+        }}
+      >
+        Allow
+      </button>
+      <button
+        type="button"
+        className="button button-primary button-small"
+        data-testid="mcp-confirm-keep-off"
+        onClick={keepOff}
+      >
+        Keep off
       </button>
     </div>
   );

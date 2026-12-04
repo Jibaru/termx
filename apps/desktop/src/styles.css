@@ -1284,16 +1284,31 @@ body {
   margin: 0 0 6px;
 }
 
-.send-request-text {
-  max-height: 120px;
+.send-request-target,
+.send-request-count {
   margin: 0 0 6px;
+  color: var(--color-text-muted);
+  font-size: 12px;
+}
+
+.send-request-unverified {
+  color: var(--color-warning);
+}
+
+.send-requests {
+  max-height: calc(100% - 24px);
+  overflow-y: auto;
+}
+
+.send-request-text {
+  margin: 0 0 4px;
   padding: 6px 8px;
-  overflow: auto;
   border-radius: 4px;
   background-color: var(--color-bg);
   font-family: var(--font-mono);
   font-size: 12px;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .send-request-actions {

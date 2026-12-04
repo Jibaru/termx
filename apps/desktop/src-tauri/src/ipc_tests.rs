@@ -895,6 +895,25 @@ fn the_configuration_is_read_changed_and_refused_through_ipc() {
             .contains("size = 16")
     );
 
+    // What the user turns on in the settings counts at once.
+    assert_eq!(
+        harness.ok("mcp_approval", json!({})),
+        json!({ "allowSend": false, "readAll": false })
+    );
+    harness.ok(
+        "config_set",
+        json!({ "changes": [{ "op": "set", "key": "mcp.allow_send", "value": true }] }),
+    );
+    assert_eq!(
+        harness.ok("mcp_approval", json!({})),
+        json!({ "allowSend": true, "readAll": false })
+    );
+    harness.ok(
+        "config_set",
+        json!({ "changes": [{ "op": "unset", "key": "mcp.allow_send" }] }),
+    );
+    assert_eq!(harness.ok("mcp_approval", json!({}))["allowSend"], false);
+
     let refused = harness.ok(
         "config_set",
         json!({ "changes": [{ "op": "set", "key": "keybindings.new_session", "value": "ctrl+c" }] }),

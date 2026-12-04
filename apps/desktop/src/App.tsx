@@ -10,6 +10,7 @@ import {
 
 import {
   ConfigBanner,
+  McpConfirmBanner,
   Hint,
   LiveRegion,
   Notices,
@@ -405,6 +406,7 @@ function Window() {
       <main className="main-area" aria-label="Terminals">
         <UpdateBanner />
         <ConfigBanner />
+        <McpConfirmBanner />
         <PersistenceBanner />
         <ClaudeConsentBanner />
         <RestoreBanner />

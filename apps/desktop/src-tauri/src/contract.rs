@@ -52,6 +52,7 @@ use crate::notify::permission::NotificationPermission;
 use crate::preview::PreviewChanged;
 use crate::terminal::SessionEvent;
 use crate::updates::{RestartAnswer, Status as UpdateStatus};
+use termx_core::control::McpApproved;
 
 /// Where the contract is kept, next to the types it guards.
 const CONTRACT_FILE: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/ipc.contract.json");
@@ -661,6 +662,8 @@ fn contract() -> Value {
             id: 3,
             session_id: "s-shell".to_owned(),
             session_title: "Dev server".to_owned(),
+            session_project: "app".to_owned(),
+            session_kind: "shell".to_owned(),
             caller_id: Some("s-claude".to_owned()),
             caller_title: Some("Login work".to_owned()),
             text: "npm test".to_owned(),
@@ -668,6 +671,7 @@ fn contract() -> Value {
             timeout_ms: 60_000,
         },
         "sendEnded": SendEnded { id: 3 },
+        "mcpApproved": McpApproved { allow_send: true, read_all: false },
         "notificationPermission": [
             NotificationPermission::Granted,
             NotificationPermission::Denied,
