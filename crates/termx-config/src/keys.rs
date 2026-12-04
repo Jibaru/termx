@@ -890,36 +890,126 @@ pub fn resolve(
         resolved.push((action, chord));
     }
 
-    // Two actions on the same chord: the one the user set is the problem.
-    for (index, (action, chord)) in resolved.iter().enumerate() {
-        let Some(chord) = chord else { continue };
-        for (other, other_chord) in &resolved[..index] {
-            if other_chord.as_ref() != Some(chord) {
+    // Two actions on the same chord. A chord the user gave wins over a
+    // default, which is then left without a key (a warning: a file written
+    // before that default existed stays valid). Two chords the user gave
+    // are an error, on the one set later in the order of the actions.
+    for index in 0..resolved.len() {
+        for other in 0..index {
+            let (Some(chord), Some(other_chord)) = (&resolved[index].1, &resolved[other].1) else {
+                continue;
+            };
+            if chord != other_chord {
                 continue;
             }
-            let (culprit, kept) = if overrides.contains_key(action.key) {
-                (action, other)
-            } else {
-                (other, action)
+            let chord = chord.clone();
+            let (action, kept) = (resolved[index].0, resolved[other].0);
+            let set = |a: &Action| {
+                overrides
+                    .get(a.key)
+                    .is_some_and(|binding| binding.for_platform(platform).is_some())
             };
-            let hint = if overrides.contains_key(kept.key) {
-                String::new()
-            } else {
-                format!(" (by default; set {} = \"none\" to free it)", kept.key)
-            };
-            problems.push(BindingProblem {
-                action: culprit.key.to_owned(),
-                platform: None,
-                message: format!(
-                    "\"{}\" is already bound to {}{hint}",
-                    chord.to_config_string(platform),
-                    kept.key
-                ),
-                warning: false,
-            });
+            match (set(action), set(kept)) {
+                (true, true) | (false, false) => {
+                    let (culprit, holder) = if overrides.contains_key(action.key) {
+                        (action, kept)
+                    } else {
+                        (kept, action)
+                    };
+                    problems.push(BindingProblem {
+                        action: culprit.key.to_owned(),
+                        platform: None,
+                        message: format!(
+                            "\"{}\" is already bound to {}",
+                            chord.to_config_string(platform),
+                            holder.key
+                        ),
+                        warning: false,
+                    });
+                }
+                (user, _) => {
+                    let (winner, loser, at) = if user {
+                        (action, kept, other)
+                    } else {
+                        (kept, action, index)
+                    };
+                    resolved[at].1 = None;
+                    problems.push(BindingProblem {
+                        action: loser.key.to_owned(),
+                        platform: None,
+                        message: format!(
+                            "{} has no key: its default \"{}\" is bound to {} in [keybindings] (give {} another chord to use it)",
+                            loser.key,
+                            chord.to_config_string(platform),
+                            winner.key,
+                            loser.key
+                        ),
+                        warning: true,
+                    });
+                }
+            }
         }
     }
     (resolved, problems)
+}
+
+/// The chords of the actions in `written` that another action has, with
+/// `overrides` and the defaults, on any platform: a change of
+/// `[keybindings]` must take no key another action uses, on this platform
+/// or another one (`mod+e` is Cmd+E on macOS and Ctrl+E elsewhere). Reading
+/// a file is more lenient: a chord of the file then wins over a default,
+/// with a warning (see [`resolve`]).
+#[must_use]
+pub fn write_conflicts(
+    overrides: &BTreeMap<String, KeyBinding>,
+    written: &[&str],
+) -> Vec<BindingProblem> {
+    let mut problems = Vec::new();
+    for platform in Platform::ALL {
+        let chords: Vec<(&Action, Option<KeyChord>)> = ACTIONS
+            .iter()
+            .map(|action| {
+                let chord = match overrides
+                    .get(action.key)
+                    .and_then(|b| b.for_platform(platform))
+                {
+                    Some(Some(text)) => parse_chord_on(text, platform).ok(),
+                    Some(None) => None,
+                    None => action
+                        .default_on(platform)
+                        .and_then(|text| parse_chord_on(text, platform).ok()),
+                };
+                (action, chord)
+            })
+            .collect();
+        for (action, chord) in &chords {
+            let Some(chord) = chord else { continue };
+            if !written.contains(&action.key) {
+                continue;
+            }
+            for (other, other_chord) in &chords {
+                if other.key == action.key || other_chord.as_ref() != Some(chord) {
+                    continue;
+                }
+                let name = match platform {
+                    Platform::Macos => "macOS",
+                    Platform::Windows => "Windows",
+                    Platform::Linux => "Linux",
+                };
+                problems.push(BindingProblem {
+                    action: action.key.to_owned(),
+                    platform: None,
+                    message: format!(
+                        "\"{}\" is already bound to {} on {name}",
+                        chord.to_config_string(platform),
+                        other.key
+                    ),
+                    warning: false,
+                });
+            }
+        }
+    }
+    problems
 }
 
 #[cfg(test)]
@@ -1085,23 +1175,40 @@ mod tests {
     }
 
     #[test]
-    fn a_chord_taken_twice_names_both_actions() {
+    fn a_chord_of_the_file_wins_over_a_default_and_two_of_the_file_are_an_error() {
+        // Over a default: that action is left without a key, with a warning.
         let overrides = BTreeMap::from([("new_session".to_owned(), mac_only("cmd+d"))]);
+        let (resolved, problems) = resolve(&overrides, Platform::Macos);
+        assert_eq!(problems.len(), 1, "{problems:?}");
+        assert_eq!(problems[0].action, "split_right");
+        assert!(problems[0].warning);
+        assert!(
+            problems[0].message.contains("new_session"),
+            "{}",
+            problems[0].message
+        );
+        let chord_of = |key: &str| {
+            resolved
+                .iter()
+                .find(|(action, _)| action.key == key)
+                .and_then(|(_, chord)| chord.clone())
+        };
+        assert_eq!(chord_of("new_session"), Some(chord("cmd+d")));
+        assert_eq!(chord_of("split_right"), None);
+        // Not on the platforms the chord is not given for.
+        assert!(resolve(&overrides, Platform::Linux).1.is_empty());
+
+        // Two chords of the file: an error.
+        let overrides = BTreeMap::from([
+            ("new_session".to_owned(), mac_only("cmd+y")),
+            ("split_right".to_owned(), mac_only("cmd+y")),
+        ]);
         let (_, problems) = resolve(&overrides, Platform::Macos);
         assert_eq!(problems.len(), 1, "{problems:?}");
-        assert_eq!(problems[0].action, "new_session");
-        assert!(
-            problems[0].message.contains("split_right"),
-            "{}",
-            problems[0].message
-        );
-        assert!(
-            problems[0].message.contains("\"none\""),
-            "{}",
-            problems[0].message
-        );
+        assert!(!problems[0].warning);
+        assert!(problems[0].message.contains("already bound"));
 
-        // Freeing it first is fine.
+        // Freeing it first leaves nothing to say.
         let overrides = BTreeMap::from([
             ("new_session".to_owned(), mac_only("cmd+d")),
             (
@@ -1199,6 +1306,38 @@ mod tests {
             KeyBinding::Chord("f3".to_owned()),
         )]);
         assert!(resolve(&overrides, Platform::Linux).1.is_empty());
+    }
+
+    #[test]
+    fn a_write_takes_no_key_another_action_has_on_any_platform() {
+        let written = |text: &str| {
+            let overrides =
+                BTreeMap::from([("split_right".to_owned(), KeyBinding::Chord(text.to_owned()))]);
+            write_conflicts(&overrides, &["split_right"])
+        };
+        // Free everywhere.
+        assert!(written("mod+alt+shift+y").is_empty());
+        // Ctrl+Shift+E is split_down on Windows and Linux only.
+        let problems = written("mod+shift+e");
+        assert_eq!(problems.len(), 2, "{problems:?}");
+        assert!(problems.iter().all(|p| p.message.contains("split_down")));
+        assert!(problems.iter().any(|p| p.message.ends_with("on Linux")));
+        // For macOS alone, nothing else is touched.
+        let overrides = BTreeMap::from([(
+            "split_right".to_owned(),
+            KeyBinding::PerPlatform {
+                macos: Some("cmd+e".to_owned()),
+                windows: None,
+                linux: None,
+            },
+        )]);
+        assert!(write_conflicts(&overrides, &["split_right"]).is_empty());
+        // A conflict of an action not written is not this write's.
+        let overrides = BTreeMap::from([(
+            "new_session".to_owned(),
+            KeyBinding::Chord("mod+d".to_owned()),
+        )]);
+        assert!(write_conflicts(&overrides, &["toggle_sidebar"]).is_empty());
     }
 
     #[test]

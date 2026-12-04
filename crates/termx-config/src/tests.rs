@@ -321,14 +321,21 @@ fn keybindings_are_checked_in_the_file() {
         2,
         "kept for the program in the terminal",
     );
-    has("keybindings.split_down", 3, "already bound to split_right");
     has("keybindings.close_pane", 4, "not a modifier");
     has(
         "keybindings.toggle_sidebar.windows",
         5,
         "kept for the program in the terminal",
     );
-    assert_eq!(errors.len(), 4);
+    assert_eq!(errors.len(), 3);
+    // A chord of the file wins over a default, which is left without a key.
+    assert!(
+        parsed.diagnostics.iter().any(|d| !d.is_error()
+            && d.key.as_deref() == Some("keybindings.split_right")
+            && d.message.contains("bound to split_down")),
+        "{:#?}",
+        parsed.diagnostics
+    );
 }
 
 #[test]
@@ -1395,7 +1402,7 @@ fn a_tool_cannot_set_what_runs_programs_or_belongs_to_termx() {
             },
             PatchOp::Set {
                 key: "keybindings.split_right".into(),
-                value: json!("mod+shift+right"),
+                value: json!("mod+alt+shift+right"),
             },
         ],
         MAC,
