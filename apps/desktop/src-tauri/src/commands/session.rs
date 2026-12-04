@@ -322,6 +322,27 @@ pub fn session_close(
     })
 }
 
+/// Reopens a session closed less than a minute ago: `id`, or the one
+/// closed last when `null`. It comes back where it was in the sidebar, with
+/// its name, folder and kind, dormant: its process ended when it was
+/// closed. Start it with [`session_start`] in `resume` mode, which applies
+/// the rules of a session restored from the last run (see
+/// [`termx_core::workspace::resume`]). Resolves with the session, or `null`
+/// when there is none to reopen.
+///
+/// # Errors
+///
+/// Only fails if reopening the session panicked.
+#[tauri::command]
+pub fn session_reopen_closed(
+    state: State<'_, WorkspaceState>,
+    id: Option<SessionKey>,
+) -> CommandResult<Option<Session>> {
+    logged("session_reopen_closed", || {
+        Ok::<_, Failure>(state.workspace().reopen_closed(id.as_ref()))
+    })
+}
+
 /// Stops a session without removing it: its process is killed and it
 /// becomes `dormant`, keeping its place, its name and its conversation.
 /// Start it again with [`session_start`]. Stopping a session that is not

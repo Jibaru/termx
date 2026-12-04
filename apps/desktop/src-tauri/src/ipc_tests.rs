@@ -294,6 +294,16 @@ fn sessions_are_created_named_ordered_and_closed_by_their_id() {
     let left = app.ok("workspace_snapshot", json!({}));
     assert_eq!(left["sessions"].as_array().unwrap().len(), 2);
     assert_eq!(left["recentFolders"], json!([text(home.path())]));
+
+    // Undo: the session closed last comes back, dormant, once.
+    let reopened = app.ok("session_reopen_closed", json!({ "id": tunnel_id }));
+    assert_eq!(reopened["id"], tunnel_id);
+    assert_eq!(reopened["state"]["status"], "dormant");
+    assert_eq!(
+        app.ok("session_reopen_closed", json!({ "id": null })),
+        Value::Null
+    );
+    assert_eq!(app.ok("session_reopen_closed", json!({})), Value::Null);
 }
 
 #[test]

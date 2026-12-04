@@ -77,6 +77,7 @@ macro_rules! command_handlers {
             crate::commands::session::session_start,
             crate::commands::session::session_attach,
             crate::commands::session::session_close,
+            crate::commands::session::session_reopen_closed,
             crate::commands::session::session_stop,
             crate::commands::session::session_remove,
             crate::commands::session::session_report_title,
