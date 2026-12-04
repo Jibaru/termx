@@ -99,6 +99,30 @@ describe("the card shown on hover, in time", () => {
     expect(store.getState().status).toBe("hidden");
   });
 
+  it("keeps the delay within the bounds of the schema", () => {
+    const { store } = setup();
+    store.configure({ enabled: true, delayMs: 0 });
+    expect(store.getSettings().delayMs).toBe(100);
+    store.configure({ enabled: true, delayMs: 60_000 });
+    expect(store.getSettings().delayMs).toBe(3000);
+  });
+
+  it("is closed by its own terminal only: another one scrolling leaves it", async () => {
+    const { store } = setup({ contents: { [NOTES.token]: content("notes.md") } });
+    store.enter("s-1", NOTES, POINT);
+    await vi.advanceTimersByTimeAsync(350);
+    store.dismiss("s-2");
+    expect(store.getState().status).toBe("shown");
+    store.dismiss("s-1");
+    expect(store.getState().status).toBe("hidden");
+
+    // While it waits, too.
+    store.enter("s-1", NOTES, POINT);
+    store.dismiss("s-2");
+    await vi.advanceTimersByTimeAsync(350);
+    expect(store.getState().status).toBe("shown");
+  });
+
   it("leaving the link before the delay cancels it: nothing is read", async () => {
     const { store, peeks } = setup({ contents: { [NOTES.token]: content("notes.md") } });
     store.enter("s-1", NOTES, POINT);

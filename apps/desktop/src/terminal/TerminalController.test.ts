@@ -1067,6 +1067,8 @@ describe("links", () => {
     expect(hover.dismiss).toHaveBeenCalledTimes(1);
     terminal.type("l");
     expect(hover.dismiss).toHaveBeenCalledTimes(2);
+    // Only the card of this terminal's session.
+    expect(hover.dismiss).toHaveBeenLastCalledWith(SESSION);
   });
 
   it("look for file paths only when there is somewhere to open them", async () => {

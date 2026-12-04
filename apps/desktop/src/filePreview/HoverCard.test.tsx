@@ -23,7 +23,7 @@ async function hover(
 ) {
   const preview = fakePreview({ contents });
   const app = await renderApp(workspace([running]), { preview, platform });
-  app.workbench.hover.configure({ enabled: true, delayMs: 0 });
+  app.workbench.hover.configure({ enabled: true, delayMs: 100 });
   act(() => {
     app.workbench.links.hover?.enter("s-1", target, { x: 40, y: 50 });
   });
@@ -34,7 +34,7 @@ async function hover(
 /** Lets the wait of the card (no delay here) and the reads in flight end. */
 async function rest(): Promise<void> {
   await act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, 5));
+    await new Promise((resolve) => setTimeout(resolve, 130));
   });
   await flush();
 }
@@ -151,6 +151,27 @@ describe("the card shown on hover", () => {
     act(() => {
       document.body.dispatchEvent(new WheelEvent("wheel", { bubbles: true }));
     });
+    expect(screen.queryByTestId("hover-card")).toBeNull();
+  });
+
+  it("closes when the pointer is rows away from the link, should the link not say it left", async () => {
+    const target = resolved("a.txt");
+    await hover(target, { [target.token]: content("a.txt") });
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("mousemove", { bubbles: true, clientX: 40, clientY: 60 }),
+      );
+    });
+    await rest();
+    // Still on the row of the link.
+    expect(screen.getByTestId("hover-card")).toBeInTheDocument();
+    act(() => {
+      document.body.dispatchEvent(
+        new MouseEvent("mousemove", { bubbles: true, clientX: 40, clientY: 200 }),
+      );
+    });
+    await rest();
+    await rest();
     expect(screen.queryByTestId("hover-card")).toBeNull();
   });
 

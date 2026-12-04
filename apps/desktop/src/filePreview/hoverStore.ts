@@ -55,6 +55,10 @@ export function placeCard(
   };
 }
 
+/** The bounds of `preview.hover_delay_ms`, as the schema has them. */
+export const MIN_DELAY_MS = 100;
+export const MAX_DELAY_MS = 3000;
+
 /** `preview.hover` and `preview.hover_delay_ms` of `config.toml`. */
 export interface HoverSettings {
   enabled: boolean;
@@ -126,8 +130,12 @@ export interface LinkHover {
   enter(sessionId: SessionId, target: ResolvedPath, point: Point, onShow?: () => void): void;
   /** The pointer left the link. */
   leave(): void;
-  /** Close it now: the terminal scrolled, the user typed or clicked. */
-  dismiss(): void;
+  /**
+   * Close it now: the terminal scrolled, the user typed or clicked. With
+   * `sessionId`, only a card (shown or waiting) of that session: another
+   * terminal's output never closes it.
+   */
+  dismiss(sessionId?: SessionId): void;
 }
 
 export class HoverStore implements LinkHover {
@@ -172,7 +180,8 @@ export class HoverStore implements LinkHover {
   configure(settings: HoverSettings): void {
     this.settings = {
       enabled: settings.enabled,
-      delayMs: Math.min(3000, Math.max(0, settings.delayMs)),
+      // The bounds of `preview.hover_delay_ms` in the schema.
+      delayMs: Math.min(MAX_DELAY_MS, Math.max(MIN_DELAY_MS, settings.delayMs)),
     };
     if (!settings.enabled) this.dismiss();
   }
@@ -215,7 +224,12 @@ export class HoverStore implements LinkHover {
     if (this.state.status === "shown") this.closeSoon();
   };
 
-  dismiss = (): void => {
+  dismiss = (sessionId?: SessionId): void => {
+    if (sessionId !== undefined) {
+      const owner =
+        this.state.status === "shown" ? this.state.sessionId : (this.pending?.sessionId ?? null);
+      if (owner !== sessionId) return;
+    }
     this.clearShow();
     this.clearClose();
     this.pending = null;

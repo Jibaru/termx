@@ -159,7 +159,7 @@ describe("file links in the terminal", () => {
     link?.leave?.(click({}), "src/a.ts:7");
     expect(hover.leave).toHaveBeenCalledOnce();
     provider.dispose();
-    expect(hover.dismiss).toHaveBeenCalledOnce();
+    expect(hover.dismiss).toHaveBeenCalledExactlyOnceWith("s1");
   });
 
   it("check the rows on screen ahead, in one batch, once output is quiet", async () => {

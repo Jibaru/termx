@@ -245,7 +245,7 @@ export class FileLinkProvider implements ILinkProvider {
 
   dispose(): void {
     this.disposed = true;
-    this.host.hover?.dismiss();
+    this.host.hover?.dismiss(this.sessionId);
     if (this.scanTimer !== null) clearTimeout(this.scanTimer);
     this.scanTimer = null;
     this.hideTooltip();

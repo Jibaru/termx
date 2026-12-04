@@ -54,6 +54,9 @@ export function HoverCard() {
   );
 }
 
+/** How far above or below the link the pointer may go before it has left it. */
+const ROW_SLACK_PX = 28;
+
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "OS", "Hyper"]);
 
 function Card({
@@ -115,19 +118,28 @@ function Card({
     const onBlur = () => {
       store.dismiss();
     };
+    // xterm.js tells the link when the pointer leaves it; this is in case it
+    // does not (an event it missed): a pointer rows away from the link, and
+    // not on the card, has left it.
+    const onMove = (event: MouseEvent) => {
+      if (inside(event)) return;
+      if (Math.abs(event.clientY - point.y) > ROW_SLACK_PX) store.leave();
+    };
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("mousemove", onMove, { capture: true, passive: true });
     window.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
     window.addEventListener("blur", onBlur);
     window.addEventListener("resize", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("mousemove", onMove, { capture: true });
       window.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("wheel", onWheel, { capture: true });
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onBlur);
     };
-  }, [store]);
+  }, [store, point]);
 
   const keys = linkModifier(platform);
   return (

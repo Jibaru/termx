@@ -19,7 +19,7 @@ export const HOVER_MARKDOWN_LINES = 24;
  * Largest PDF the card draws the first page of. A larger one shows its
  * size: the preview pane draws it (up to 64 MiB).
  */
-export const HOVER_PDF_MAX_BYTES = 16 * 1024 * 1024;
+export const HOVER_PDF_MAX_BYTES = 4 * 1024 * 1024;
 
 /** The first page of a PDF, as the card shows it. */
 export interface PdfPeek {

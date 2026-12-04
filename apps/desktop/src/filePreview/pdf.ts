@@ -49,7 +49,7 @@ function pdfjs(): Promise<PdfJs> {
 /** Why a PDF cannot be drawn, in words for the user. */
 export class PdfError extends Error {
   constructor(
-    readonly reason: "password" | "invalid" | "failed",
+    readonly reason: "password" | "invalid" | "failed" | "timeout",
     message: string,
   ) {
     super(message);
@@ -82,10 +82,16 @@ export interface PdfDocument {
   pageSize(number: number): Promise<PageSize>;
   /**
    * Draws page `number` (from 1) into `canvas` at `scale` (1: its size in
-   * CSS pixels). A draw still under way in the same canvas is cancelled.
-   * Resolves with the size drawn, in CSS pixels.
+   * CSS pixels). A draw still under way in the same canvas is cancelled,
+   * and so is this one when `signal` aborts. Resolves with the size drawn,
+   * in CSS pixels.
    */
-  render(number: number, canvas: HTMLCanvasElement, scale: number): Promise<PageSize>;
+  render(
+    number: number,
+    canvas: HTMLCanvasElement,
+    scale: number,
+    signal?: AbortSignal,
+  ): Promise<PageSize>;
   /** Releases the document and its worker. */
   destroy(): void;
 }
@@ -109,15 +115,20 @@ export async function openPdf(bytes: ArrayBuffer, signal?: AbortSignal): Promise
     maxImageSize: MAX_PDF_IMAGE_PIXELS,
     canvasMaxAreaInBytes: MAX_CANVAS_PIXELS * 4,
   });
-  const cancel = () => {
-    void task.destroy();
-  };
+  let cancel: () => void = () => undefined;
+  // Destroying the task stops the work in the worker; the wait ends at once.
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => {
+      void task.destroy();
+      reject(new PdfError("failed", "Cancelled."));
+    };
+  });
   signal?.addEventListener("abort", cancel, { once: true });
   let document: PDFDocumentProxy;
   try {
-    document = await task.promise;
+    document = await Promise.race([task.promise, cancelled]);
   } catch (error) {
-    throw pdfError(error);
+    throw error instanceof PdfError ? error : pdfError(error);
   } finally {
     signal?.removeEventListener("abort", cancel);
   }
@@ -149,9 +160,15 @@ class Document implements PdfDocument {
     return { width: viewport.width, height: viewport.height };
   }
 
-  async render(number: number, canvas: HTMLCanvasElement, scale: number): Promise<PageSize> {
+  async render(
+    number: number,
+    canvas: HTMLCanvasElement,
+    scale: number,
+    signal?: AbortSignal,
+  ): Promise<PageSize> {
     this.drawing.get(canvas)?.cancel();
     const page = await this.page(number);
+    if (signal?.aborted) throw new PdfError("failed", "Cancelled.");
     const viewport = page.getViewport({ scale });
     const ratio = outputRatio(viewport.width, viewport.height);
     canvas.width = Math.max(1, Math.floor(viewport.width * ratio));
@@ -165,12 +182,17 @@ class Document implements PdfDocument {
       annotationMode: this.module.AnnotationMode.DISABLE,
     });
     this.drawing.set(canvas, task);
+    const cancel = () => {
+      task.cancel();
+    };
+    signal?.addEventListener("abort", cancel, { once: true });
     try {
       await task.promise;
     } catch (error) {
       if (error instanceof Error && error.name === "RenderingCancelledException") throw error;
       throw pdfError(error);
     } finally {
+      signal?.removeEventListener("abort", cancel);
       if (this.drawing.get(canvas) === task) this.drawing.delete(canvas);
     }
     return { width: viewport.width, height: viewport.height };
@@ -207,9 +229,14 @@ export interface PdfThumbnail {
   height: number;
 }
 
+/** How long the card shown on hover gives a PDF to open and draw its first page. */
+export const THUMBNAIL_TIMEOUT_MS = 3000;
+
 /**
  * Draws the first page of the PDF in `bytes` to fit `maxWidth` by
- * `maxHeight` CSS pixels, for the card shown on hover. Rejects with a
+ * `maxHeight` CSS pixels, for the card shown on hover. Gives up after
+ * `timeoutMs` (a document that is slow to parse, or a page that is slow to
+ * draw), destroying the document and its work in the worker. Rejects with a
  * `PdfError`.
  */
 export async function pdfThumbnail(
@@ -217,21 +244,44 @@ export async function pdfThumbnail(
   maxWidth: number,
   maxHeight: number,
   signal?: AbortSignal,
+  timeoutMs = THUMBNAIL_TIMEOUT_MS,
 ): Promise<PdfThumbnail> {
-  const document = await openPdf(bytes, signal);
+  const stop = new AbortController();
+  const timer = setTimeout(() => {
+    stop.abort("timeout");
+  }, timeoutMs);
+  const follow = () => {
+    stop.abort();
+  };
+  signal?.addEventListener("abort", follow, { once: true });
+  let document: PdfDocument | null = null;
   try {
+    document = await openPdf(bytes, stop.signal);
+    if (isAborted(stop.signal)) throw new PdfError("failed", "Cancelled.");
     const size = await document.pageSize(1);
     const scale = Math.min(maxWidth / size.width, maxHeight / size.height, 2);
     const canvas = window.document.createElement("canvas");
-    const drawn = await document.render(1, canvas, scale);
-    if (signal?.aborted) throw new PdfError("failed", "Cancelled.");
+    const drawn = await document.render(1, canvas, scale, stop.signal);
+    if (isAborted(stop.signal)) throw new PdfError("failed", "Cancelled.");
     return {
       pages: document.pages,
       url: canvas.toDataURL("image/png"),
       width: Math.floor(drawn.width),
       height: Math.floor(drawn.height),
     };
+  } catch (error) {
+    if (stop.signal.reason === "timeout") {
+      throw new PdfError("timeout", "Too slow to draw for a quick look: open it in the pane.");
+    }
+    throw error;
   } finally {
-    document.destroy();
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", follow);
+    document?.destroy();
   }
+}
+
+/** Whether `signal` was aborted, read anew after an `await`. */
+function isAborted(signal: AbortSignal): boolean {
+  return signal.aborted;
 }

@@ -380,13 +380,13 @@ export class TerminalController implements WebglHolder {
       this.terminal.onScroll(() => {
         this.fileLinks?.noteOutput();
         // What the card showed has moved from under the pointer.
-        this.links?.hover?.dismiss();
+        this.links?.hover?.dismiss(this.sessionId);
       });
     }
 
     this.terminal.attachCustomKeyEventHandler((event) => this.handleKey(event));
     this.terminal.onData((data) => {
-      this.links?.hover?.dismiss();
+      this.links?.hover?.dismiss(this.sessionId);
       this.handleInput(data, false);
     });
     this.terminal.onBinary((data) => {
