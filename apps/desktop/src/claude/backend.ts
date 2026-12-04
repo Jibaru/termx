@@ -49,7 +49,7 @@ export const NO_CLAUDE: ClaudeBackend = {
   onSessionSendEnded: () => Promise.resolve(() => undefined),
   answerSessionSend: () => Promise.resolve(false),
   mcpApproval: () => Promise.resolve({ allowSend: false, readAll: false }),
-  mcpConfirm: () => Promise.resolve({ allowSend: false, readAll: false }),
+  mcpConfirm: () => Promise.resolve(false),
 };
 
 /** What `NO_CLAUDE` rejects with: there is no integration to ask. */

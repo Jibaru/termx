@@ -129,10 +129,10 @@ export function fakeClaude(
     },
     answerSessionSend: (id, allow) => answer("answerSessionSend", [id, allow], () => true),
     mcpApproval: () => answer("mcpApproval", [], () => ({ ...approved })),
-    mcpConfirm: () =>
-      answer("mcpConfirm", [], () => {
-        approved = { allowSend: true, readAll: true };
-        return { ...approved };
+    mcpConfirm: (shown) =>
+      answer("mcpConfirm", [shown], () => {
+        approved = { ...shown };
+        return true;
       }),
   };
 

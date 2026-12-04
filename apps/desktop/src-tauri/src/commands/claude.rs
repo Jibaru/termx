@@ -191,11 +191,12 @@ pub fn mcp_approval(state: State<'_, ClaudeState>) -> termx_core::control::McpAp
     state.mcp_approved()
 }
 
-/// The user confirmed the values of `mcp.*` that `config.toml` has now.
-/// Resolves with what is confirmed.
+/// The user confirmed `shown`, the values of `mcp.*` the window showed
+/// them. Recorded only if `config.toml` still has them; resolves with
+/// whether it was.
 #[tauri::command]
-pub fn mcp_confirm(state: State<'_, ClaudeState>) -> termx_core::control::McpApproved {
-    state.confirm_mcp()
+pub fn mcp_confirm(state: State<'_, ClaudeState>, shown: termx_core::control::McpApproved) -> bool {
+    state.confirm_mcp(shown)
 }
 
 /// Whether the system shows the notifications of termx. Never asks.

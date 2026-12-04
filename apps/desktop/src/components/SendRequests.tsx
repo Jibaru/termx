@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
 import type { PendingSend } from "../claude/sendRequests";
+import { ARMING_DELAY_MS, useArmed } from "../lib/useArmed";
 import { useWorkbench } from "../workspace/context";
 
 /** How keys read in the prompt. */
@@ -37,7 +38,7 @@ function useSecondsLeft(expiresAt: number): number {
 }
 
 /** How long Allow does nothing once the prompts appear or move. */
-export const ALLOW_DELAY_MS = 1000;
+export const ALLOW_DELAY_MS = ARMING_DELAY_MS;
 
 const KIND_LABELS: Record<string, string> = {
   claude: "Claude Code",
@@ -120,24 +121,6 @@ function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }
       </div>
     </section>
   );
-}
-
-/**
- * Whether Allow may be clicked: not until {@link ALLOW_DELAY_MS} after the
- * prompts appeared or changed, so that a click meant for what was there
- * before never allows a send.
- */
-function useArmed(key: string): boolean {
-  const [armedKey, setArmedKey] = useState<string | null>(null);
-  useEffect(() => {
-    const timer = setTimeout(() => {
-      setArmedKey(key);
-    }, ALLOW_DELAY_MS);
-    return () => {
-      clearTimeout(timer);
-    };
-  }, [key]);
-  return armedKey === key;
 }
 
 /**

@@ -913,6 +913,16 @@ fn the_configuration_is_read_changed_and_refused_through_ipc() {
         json!({ "changes": [{ "op": "unset", "key": "mcp.allow_send" }] }),
     );
     assert_eq!(harness.ok("mcp_approval", json!({}))["allowSend"], false);
+    // A confirmation of values the file no longer has records nothing.
+    assert_eq!(
+        harness.ok(
+            "mcp_confirm",
+            json!({ "shown": { "allowSend": true, "readAll": false } })
+        ),
+        false
+    );
+    assert_eq!(harness.ok("mcp_approval", json!({}))["allowSend"], false);
+    assert!(harness.invoke("mcp_confirm", json!({})).is_err());
 
     let refused = harness.ok(
         "config_set",

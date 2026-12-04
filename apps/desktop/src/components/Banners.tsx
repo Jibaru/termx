@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 
 import { describeDiagnostic } from "../config/describe";
 import type { ConfigChangeOp, McpApproved } from "../lib/ipc";
+import { useArmed } from "../lib/useArmed";
 import { useConfigView, useUi, useWorkbench, useWorkspace } from "../workspace/context";
 import { persistenceMessage } from "../workspace/describe";
 import { CloseIcon, InfoIcon, WarningIcon } from "../icons/glyphs";
@@ -158,9 +159,15 @@ export function McpConfirmBanner() {
     };
   }, [backend, generation]);
   const mcp = view?.effective.config.mcp;
+  // What the user is shown, and confirms: nothing else.
+  const shown: McpApproved = {
+    allowSend: mcp?.allow_send ?? false,
+    readAll: mcp?.read_scope === "all",
+  };
+  const armed = useArmed(`${JSON.stringify(shown)}:${String(generation)}`);
   if (!mcp || !approved) return null;
-  const sends = mcp.allow_send && !approved.allowSend;
-  const everything = mcp.read_scope === "all" && !approved.readAll;
+  const sends = shown.allowSend && !approved.allowSend;
+  const everything = shown.readAll && !approved.readAll;
   if (!sends && !everything) return null;
   const what = [
     sends ? "type into other sessions (asking you each time)" : null,
@@ -184,9 +191,13 @@ export function McpConfirmBanner() {
         type="button"
         className="button button-small"
         data-testid="mcp-confirm-allow"
+        disabled={!armed}
+        aria-disabled={!armed}
         onClick={() => {
+          if (!armed) return;
           void backend
-            .mcpConfirm()
+            .mcpConfirm(shown)
+            .then(() => backend.mcpApproval())
             .then(setApproved)
             .catch(() => undefined);
         }}

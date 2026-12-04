@@ -141,8 +141,10 @@ impl ClaudeState {
         self.controller.mcp_approval().user_set(key, value);
     }
 
-    /// The user confirmed the values of `mcp.*` that `config.toml` has now.
-    pub fn confirm_mcp(&self) -> McpApproved {
+    /// The user confirmed `shown`, the values of `mcp.*` the window showed
+    /// them. Recorded only when `config.toml` still has them: a change made
+    /// since is asked about again. Returns whether it was recorded.
+    pub fn confirm_mcp(&self, shown: McpApproved) -> bool {
         let read = |key: &str| {
             self.controller
                 .config()
@@ -156,8 +158,11 @@ impl ClaudeState {
                 .and_then(serde_json::Value::as_str)
                 == Some("all"),
         };
+        if approved != shown {
+            return false;
+        }
         self.controller.mcp_approval().set(approved);
-        approved
+        true
     }
 
     /// What answers the socket, and opens the session that configures
@@ -865,6 +870,47 @@ mod tests {
         ));
         assert!(ui.type_into(1, b"x").is_err());
         assert_eq!(ui.terminal_output(1), None);
+    }
+
+    #[test]
+    fn only_the_mcp_values_the_user_was_shown_are_confirmed() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_dir = dir.path().join("config");
+        std::fs::create_dir_all(&config_dir).unwrap();
+        std::fs::write(config_dir.join("config.toml"), "[mcp]\nallow_send = true\n").unwrap();
+        let service = termx_core::config::ConfigService::open(
+            termx_core::config::ConfigPaths::new(&config_dir),
+            termx_core::config::Platform::current(),
+        );
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let (previews, _) = crate::preview::PreviewState::with_workspace(&workspace);
+        let state = ClaudeState::start(
+            &workspace,
+            Some(dir.path()),
+            Some(service.clone()),
+            Arc::clone(previews.previews()),
+        );
+        let shown = McpApproved {
+            allow_send: true,
+            read_all: false,
+        };
+
+        // The file changed after the window showed it: nothing is recorded.
+        std::fs::write(
+            config_dir.join("config.toml"),
+            "[mcp]\nallow_send = true\nread_scope = \"all\"\n",
+        )
+        .unwrap();
+        service.reload();
+        assert!(!state.confirm_mcp(shown));
+        assert_eq!(state.mcp_approved(), McpApproved::default());
+
+        // As shown: recorded.
+        std::fs::write(config_dir.join("config.toml"), "[mcp]\nallow_send = true\n").unwrap();
+        service.reload();
+        assert!(state.confirm_mcp(shown));
+        assert_eq!(state.mcp_approved(), shown);
+        state.shutdown();
     }
 
     #[test]

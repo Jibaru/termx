@@ -1085,9 +1085,12 @@ export function mcpApproval(): Promise<McpApproved> {
   return call("mcp_approval");
 }
 
-/** The user confirms the values of `mcp.*` that `config.toml` has now. */
-export function mcpConfirm(): Promise<McpApproved> {
-  return call("mcp_confirm");
+/**
+ * The user confirms `shown`, the values of `mcp.*` they were shown. Recorded
+ * only if `config.toml` still has them; resolves with whether it was.
+ */
+export function mcpConfirm(shown: McpApproved): Promise<boolean> {
+  return call("mcp_confirm", { shown });
 }
 
 /** The payload of `session-send-ended`: a send no longer waits for an answer. */

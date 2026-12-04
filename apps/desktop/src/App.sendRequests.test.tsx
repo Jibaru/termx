@@ -149,10 +149,38 @@ describe("mcp settings changed outside Settings", () => {
     expect(banner.textContent).toContain("type into other sessions");
     expect(banner.textContent).toContain("read every session");
 
+    // Allow does nothing at first.
+    const allowButton = screen.getByTestId<HTMLButtonElement>("mcp-confirm-allow");
+    expect(allowButton.disabled).toBe(true);
+    fireEvent.click(allowButton);
+    await flush();
+    expect(claude.callsOf("mcpConfirm")).toHaveLength(0);
+
+    await armed();
     fireEvent.click(screen.getByTestId("mcp-confirm-allow"));
     await flush();
-    expect(claude.callsOf("mcpConfirm")).toHaveLength(1);
+    // What it showed, and nothing else.
+    expect(claude.callsOf("mcpConfirm")).toEqual([[{ allowSend: true, readAll: true }]]);
     expect(screen.queryByTestId("mcp-confirm-banner")).toBeNull();
+  });
+
+  it("asks again when the file changes while it is shown", async () => {
+    const claude = fakeClaude();
+    const view = defaultView();
+    view.effective.config.mcp = { allow_send: true, read_scope: "project" };
+    const config = fakeConfig(view);
+    const app = await renderApp(workspace(), { claude, config });
+    await flush();
+    await armed();
+    expect(screen.getByTestId<HTMLButtonElement>("mcp-confirm-allow").disabled).toBe(false);
+
+    app.editConfig((next) => {
+      next.effective.config.mcp = { allow_send: true, read_scope: "all" };
+      return next;
+    });
+    await flush();
+    expect(screen.getByTestId("mcp-confirm-banner").textContent).toContain("read every session");
+    expect(screen.getByTestId<HTMLButtonElement>("mcp-confirm-allow").disabled).toBe(true);
   });
 
   it("turns them back off on Keep off", async () => {
