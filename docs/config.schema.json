@@ -606,6 +606,31 @@
         }
       ]
     },
+    "Preview": {
+      "description": "The preview of the paths the terminal prints.",
+      "properties": {
+        "hover": {
+          "default": true,
+          "description": "Show a small preview of a file or folder when the pointer rests on its path in the terminal: an image, the first page of a PDF, the first lines of a file, the first entries of a folder. Cmd+click (Ctrl+click on Windows and Linux) still opens it in the preview pane.",
+          "title": "Preview on hover",
+          "type": "boolean"
+        },
+        "hover_delay_ms": {
+          "default": 350,
+          "description": "In milliseconds: how long the pointer rests on a path before its preview is shown.",
+          "format": "uint32",
+          "maximum": 3000,
+          "minimum": 100,
+          "title": "Hover delay",
+          "type": "integer"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "hover",
+        "hover_delay_ms"
+      ]
+    },
     "Renderer": {
       "description": "What draws the terminal.",
       "oneOf": [
@@ -811,6 +836,15 @@
       },
       "title": "Notifications"
     },
+    "preview": {
+      "$ref": "#/$defs/Preview",
+      "default": {
+        "hover": true,
+        "hover_delay_ms": 350
+      },
+      "description": "The preview of the files and folders whose paths the terminal prints.",
+      "title": "Preview"
+    },
     "sessions": {
       "$ref": "#/$defs/Sessions",
       "default": {
@@ -879,6 +913,7 @@
     "terminal",
     "shell",
     "editor",
+    "preview",
     "notifications",
     "sidebar",
     "keybindings",

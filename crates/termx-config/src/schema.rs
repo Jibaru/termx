@@ -55,6 +55,11 @@ pub struct Config {
     pub shell: Shell,
     /// Editor.
     pub editor: Editor,
+    /// Preview.
+    ///
+    /// The preview of the files and folders whose paths the terminal
+    /// prints.
+    pub preview: Preview,
     /// Notifications.
     pub notifications: Notifications,
     /// Sidebar.
@@ -87,6 +92,7 @@ impl Default for Config {
             terminal: Terminal::default(),
             shell: Shell::default(),
             editor: Editor::default(),
+            preview: Preview::default(),
             notifications: Notifications::default(),
             sidebar: Sidebar::default(),
             keybindings: Keybindings::default(),
@@ -254,6 +260,35 @@ pub struct Editor {
     /// of the system.
     #[schemars(length(max = 64), inner(length(max = 4096)))]
     pub command: Vec<String>,
+}
+
+/// The preview of the paths the terminal prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Preview {
+    /// Preview on hover.
+    ///
+    /// Show a small preview of a file or folder when the pointer rests on
+    /// its path in the terminal: an image, the first page of a PDF, the
+    /// first lines of a file, the first entries of a folder.
+    /// Cmd+click (Ctrl+click on Windows and Linux) still opens it in the
+    /// preview pane.
+    pub hover: bool,
+    /// Hover delay.
+    ///
+    /// In milliseconds: how long the pointer rests on a path before its
+    /// preview is shown.
+    #[schemars(range(min = 100, max = 3000))]
+    pub hover_delay_ms: u32,
+}
+
+impl Default for Preview {
+    fn default() -> Self {
+        Self {
+            hover: true,
+            hover_delay_ms: 350,
+        }
+    }
 }
 
 /// When termx sends a notification.
