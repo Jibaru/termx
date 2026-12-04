@@ -162,7 +162,7 @@ describe("links and the preview", () => {
 
     await terminal.submit(`echo ${name}`);
     await terminal.waitForExactLine(name);
-    await hoverLink(terminal, name);
+    const onLink = await hoverLink(terminal, name);
 
     await waitFor(
       async () => (await textOf(app.driver, '[data-testid="hover-card-code"]'))?.includes(token),
@@ -178,14 +178,33 @@ describe("links and the preview", () => {
       ),
     ).toBe(true);
 
-    // Off the link, on its own row a few cells past it: the card is drawn
-    // below or above that row, never on it.
-    const away = await terminal.pointOf(name, name.length + 3);
+    // Off the link: two rows above or below it, wherever the card is not.
+    const away = await app.driver.execute<{ x: number; y: number } | null>(
+      `const [x, y] = [arguments[0], arguments[1]];
+       const card = document.querySelector('[data-testid="hover-card"]').getBoundingClientRect();
+       const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+       const inCard = (p) => p.x >= card.left && p.x <= card.right && p.y >= card.top && p.y <= card.bottom;
+       const inScreen = (p) => p.y > screen.top && p.y < screen.bottom;
+       return [{ x, y: y - 40 }, { x, y: y + 40 }].find((p) => inScreen(p) && !inCard(p)) ?? null;`,
+      onLink.x,
+      onLink.y,
+    );
     expect(away).not.toBeNull();
     if (away) await terminal.mouse("mousemove", away);
     await waitFor(async () => (await hoverCard(app.driver)) === null, {
       what: "the card to close",
-      describe: () => hoverCard(app.driver),
+      describe: async () => ({
+        card: await hoverCard(app.driver),
+        away,
+        onLink,
+        pointerOnLink: await terminal.pointerOnLink(),
+        under: await app.driver.execute<string | null>(
+          `const e = document.elementFromPoint(arguments[0], arguments[1]);
+           return e ? e.tagName + "." + e.className : null;`,
+          away?.x ?? 0,
+          away?.y ?? 0,
+        ),
+      }),
     });
   });
 
@@ -221,6 +240,12 @@ describe("links and the preview", () => {
       },
     );
     expect(page).toMatch(/^data:image\/png;base64,/);
+    // Drawn in the worker bundled with termx (its .mjs file, served by the
+    // packaged application), not by the fallback of pdf.js on the main
+    // thread, which loads the worker's code into the page and leaves this.
+    expect(await app.driver.execute<string>(`return typeof globalThis.pdfjsWorker;`)).toBe(
+      "undefined",
+    );
     expect(await textOf(app.driver, '[data-testid="hover-card"]')).toContain("1 page");
   });
 
