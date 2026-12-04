@@ -622,9 +622,7 @@ fn a_long_call_holds_up_no_other_and_a_cancelled_one_is_withdrawn() {
         "jsonrpc": "2.0", "method": "notifications/cancelled",
         "params": { "requestId": "send-1", "reason": "the user interrupted" }
     }));
-    // termx sees the client leave and withdraws the question (on Windows the
-    // pipe stays open until the question times out).
-    #[cfg(unix)]
+    // termx sees the client leave and withdraws the question.
     assert!(eventually(|| *termx.window.withdrawn.lock().unwrap() == 1));
     // No answer comes for the cancelled call: the next one is next.
     let ping = client.request("ping", json!({}));
