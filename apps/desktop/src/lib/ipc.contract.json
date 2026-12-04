@@ -1926,6 +1926,7 @@
         "state": {
           "status": "dormant"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "Claude Code",
         "warning": null
@@ -1959,6 +1960,7 @@
         "state": {
           "status": "dormant"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "sudo tail -f /var/log/system.log",
         "warning": null
