@@ -65,7 +65,23 @@ describe("what a program reports about itself", () => {
 
     const { id } = await terminal.startHelper("program-status");
     // termx answered the feature query: the program knows it may report.
-    await terminal.waitForExactLine(`STATUS-ANSWERED-${id}`);
+    if (process.platform === "win32") {
+      // The Windows console may not pass an OSC answer on to the program's
+      // input. termx answers either way, and the reports below do not
+      // depend on it: accept both outcomes here, and only here.
+      await waitFor(
+        async () => {
+          const lines = await terminal.lines(200);
+          return lines.some(
+            (text) =>
+              text.trim() === `STATUS-ANSWERED-${id}` || text.trim() === `STATUS-UNANSWERED-${id}`,
+          );
+        },
+        { what: "the program to hear back about its query, or give up", timeoutMs: 30_000 },
+      );
+    } else {
+      await terminal.waitForExactLine(`STATUS-ANSWERED-${id}`);
+    }
 
     let reports = 0;
     const report = async (body: string) => {
