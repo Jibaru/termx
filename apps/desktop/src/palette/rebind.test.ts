@@ -123,4 +123,19 @@ describe("changing a shortcut from the palette", () => {
       "super+bracketleft",
     );
   });
+
+  it("reads a real key event, whose fields are getters", () => {
+    const event = new KeyboardEvent("keydown", {
+      code: "KeyE",
+      key: "E",
+      ctrlKey: true,
+      shiftKey: true,
+    });
+    expect(planRebind("splitRight", event, linux, "linux")).toMatchObject({
+      kind: "conflict",
+      other: "splitDown",
+    });
+    const own = new KeyboardEvent("keydown", { code: "KeyD", ctrlKey: true, shiftKey: true });
+    expect(planRebind("splitRight", own, linux, "linux")).toMatchObject({ kind: "unchanged" });
+  });
 });

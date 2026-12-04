@@ -135,7 +135,16 @@ export function planRebind(
   if (text === null) return { kind: "unknownKey" };
   const chord = chordOfEvent(event);
   const shown = formatChord(chord, platform);
-  const keyed = { ...event, isComposing: false };
+  // Read field by field: the fields of a real `KeyboardEvent` are getters
+  // of its prototype, which spreading it would lose.
+  const keyed = {
+    code: event.code,
+    ctrlKey: event.ctrlKey,
+    altKey: event.altKey,
+    shiftKey: event.shiftKey,
+    metaKey: event.metaKey,
+    isComposing: false,
+  };
   const current = bindings.find((binding) => binding.command === command);
   if (current && chordMatches(current.chord, keyed)) return { kind: "unchanged", shown };
   const key = `keybindings.${configKeyOf(command)}`;
