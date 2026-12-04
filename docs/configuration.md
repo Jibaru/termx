@@ -110,6 +110,24 @@ chord for every platform that names `cmd` is a warning: outside macOS it is
 the Windows key; write `mod`, or a chord per platform. The settings write
 the chords they capture with `mod`.
 
+The command palette (`open_command_palette`, Cmd+K or Ctrl+Shift+K) changes
+a binding too: select a command, press Cmd+Enter (Ctrl+Enter), then the new
+chord. If another action has that chord, it offers to swap the two (the other
+action takes the old chord, or none) or to cancel. It writes the chord with
+`mod` like the settings do, and when that is refused because the chord means
+a key of the terminal on another platform (`mod+e` is Ctrl+E there), it writes
+the chord for this platform alone (`{ macos = "cmd+e" }`), keeping what the
+file says for the others. The change applies at once.
+
+Some defaults avoid keys a program in a terminal uses. Going back and forward
+through the sessions focused is Cmd+[ and Cmd+] on macOS, but Alt+Shift+Left
+and Alt+Shift+Right on Windows and Linux: Alt+Left and Alt+Right move by words
+in readline, zsh and fish, and Ctrl+- is Ctrl+\_, the undo of readline and
+Claude Code. Reopening the session closed last is Option+Cmd+T and
+Ctrl+Shift+Z: Shift+Cmd+T and Ctrl+Shift+T open a new session, and Cmd+Z is the
+undo of text fields on macOS. The command palette is Cmd+K and Ctrl+Shift+K:
+Shift+Cmd+P and Ctrl+Shift+P show the preview.
+
 ## Themes
 
 `theme` names a built-in theme, `termx-dark` (the default) or `termx-light`, a
@@ -261,6 +279,7 @@ option applies at once.
 | `new_session` | New session | `cmd+shift+t` | `ctrl+shift+t` |
 | `new_sibling_session` | New Claude session in the same project | `cmd+shift+n` | `ctrl+shift+n` |
 | `close_session` | Close session | `cmd+shift+w` | `ctrl+shift+w` |
+| `reopen_closed_session` | Reopen the session closed last (within a minute) | `alt+cmd+t` | `ctrl+shift+z` |
 | `split_right` | Split right | `cmd+d` | `ctrl+shift+d` |
 | `split_down` | Split down | `cmd+shift+d` | `ctrl+shift+e` |
 | `close_pane` | Close pane | `cmd+w` | `ctrl+shift+alt+w` |
@@ -270,6 +289,8 @@ option applies at once.
 | `focus_pane_down` | Focus the pane below | `alt+cmd+down` | `ctrl+shift+down` |
 | `next_session` | Next session | `cmd+shift+]` | `ctrl+shift+]` |
 | `previous_session` | Previous session | `cmd+shift+[` | `ctrl+shift+[` |
+| `focus_back` | Back to the session focused before | `cmd+[` | `alt+shift+left` |
+| `focus_forward` | Forward to the session focused next | `cmd+]` | `alt+shift+right` |
 | `jump_to_session_1` | Go to session 1 | `cmd+1` | `ctrl+shift+1` |
 | `jump_to_session_2` | Go to session 2 | `cmd+2` | `ctrl+shift+2` |
 | `jump_to_session_3` | Go to session 3 | `cmd+3` | `ctrl+shift+3` |
@@ -291,6 +312,7 @@ option applies at once.
 | `open_changes` | Show the changes of the repository | `cmd+shift+g` | `ctrl+shift+g` |
 | `preview_last_path` | Preview the last file path printed | `cmd+shift+o` | `ctrl+shift+o` |
 | `find_in_preview` | Find in the preview (while it has the focus) (in the preview) | `cmd+f` | `ctrl+f` |
+| `open_command_palette` | Command palette: run a command, go to a session, change a shortcut | `cmd+k` | `ctrl+shift+k` |
 
 ### Log: `[log]`
 

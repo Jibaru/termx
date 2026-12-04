@@ -346,13 +346,13 @@ fn the_effective_bindings_are_by_command_for_the_platform() {
     let (_dir, paths) = folder();
     write(
         &paths.file(),
-        "[keybindings]\nsplit_right = \"none\"\nnew_session = \"cmd+alt+t\"\n",
+        "[keybindings]\nsplit_right = \"none\"\nnew_session = \"cmd+alt+y\"\n",
     );
     let effective = load(&paths, MAC).effective.unwrap();
     assert_eq!(effective.keybindings["splitRight"], None);
     assert_eq!(
         effective.keybindings["newSession"].as_ref().unwrap().code,
-        "KeyT"
+        "KeyY"
     );
     assert!(effective.keybindings["newSession"].as_ref().unwrap().alt);
     assert_eq!(effective.keybindings.len(), keys::ACTIONS.len());

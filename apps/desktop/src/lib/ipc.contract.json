@@ -235,6 +235,14 @@
           "code": "KeyF",
           "meta": true
         },
+        "focusBack": {
+          "code": "BracketLeft",
+          "meta": true
+        },
+        "focusForward": {
+          "code": "BracketRight",
+          "meta": true
+        },
         "focusPaneDown": {
           "alt": true,
           "code": "ArrowDown",
@@ -326,6 +334,10 @@
           "meta": true,
           "shift": true
         },
+        "openCommandPalette": {
+          "code": "KeyK",
+          "meta": true
+        },
         "openSettings": {
           "code": "Comma",
           "meta": true
@@ -342,6 +354,11 @@
         },
         "renameSession": {
           "code": "F2"
+        },
+        "reopenClosedSession": {
+          "alt": true,
+          "code": "KeyT",
+          "meta": true
         },
         "splitDown": {
           "code": "KeyD",
@@ -541,10 +558,7 @@
     "generation": 3,
     "path": "~/.config/termx/config.toml",
     "previewing": false,
-    "setKeys": [
-      "version",
-      "font.size"
-    ],
+    "setKeys": ["version", "font.size"],
     "warnings": [
       {
         "column": null,
@@ -642,6 +656,14 @@
             "code": "KeyF",
             "meta": true
           },
+          "focusBack": {
+            "code": "BracketLeft",
+            "meta": true
+          },
+          "focusForward": {
+            "code": "BracketRight",
+            "meta": true
+          },
           "focusPaneDown": {
             "alt": true,
             "code": "ArrowDown",
@@ -733,6 +755,10 @@
             "meta": true,
             "shift": true
           },
+          "openCommandPalette": {
+            "code": "KeyK",
+            "meta": true
+          },
           "openSettings": {
             "code": "Comma",
             "meta": true
@@ -749,6 +775,11 @@
           },
           "renameSession": {
             "code": "F2"
+          },
+          "reopenClosedSession": {
+            "alt": true,
+            "code": "KeyT",
+            "meta": true
           },
           "splitDown": {
             "code": "KeyD",
@@ -948,10 +979,7 @@
       "generation": 3,
       "path": "~/.config/termx/config.toml",
       "previewing": false,
-      "setKeys": [
-        "version",
-        "font.size"
-      ],
+      "setKeys": ["version", "font.size"],
       "warnings": [
         {
           "column": null,
@@ -1022,17 +1050,10 @@
           "root": "/work/app"
         }
       ],
-      "recentFolders": [
-        "/work/app"
-      ],
-      "removed": [
-        "s-killed"
-      ],
+      "recentFolders": ["/work/app"],
+      "removed": ["s-killed"],
       "revision": 43,
-      "sessionOrder": [
-        "s-claude",
-        "s-shell"
-      ],
+      "sessionOrder": ["s-claude", "s-shell"],
       "sessions": [
         {
           "agent": {
@@ -1051,9 +1072,7 @@
           "command": null,
           "createdAt": 1795716000000,
           "cwd": "/work/app-review",
-          "droppedFlags": [
-            "--dangerously-skip-permissions"
-          ],
+          "droppedFlags": ["--dangerously-skip-permissions"],
           "git": {
             "branch": "review",
             "commit": null,
@@ -1071,10 +1090,7 @@
             "name": "app",
             "root": "/work/app"
           },
-          "resumeArgs": [
-            "--model",
-            "opus"
-          ],
+          "resumeArgs": ["--model", "opus"],
           "resumeBlock": null,
           "state": {
             "status": "running"
@@ -1098,10 +1114,7 @@
     }
   ],
   "enums": {
-    "agentSource": [
-      "hooks",
-      "programStatus"
-    ],
+    "agentSource": ["hooks", "programStatus"],
     "agentStatus": [
       "working",
       "waitingForPermission",
@@ -1112,18 +1125,8 @@
       "idle",
       "unknown"
     ],
-    "changeStatus": [
-      "modified",
-      "added",
-      "deleted",
-      "renamed",
-      "untracked"
-    ],
-    "consent": [
-      "unasked",
-      "accepted",
-      "declined"
-    ],
+    "changeStatus": ["modified", "added", "deleted", "renamed", "untracked"],
+    "consent": ["unasked", "accepted", "declined"],
     "diagnosticKind": [
       "io",
       "syntax",
@@ -1137,32 +1140,11 @@
       "requiresUser",
       "more"
     ],
-    "diffLineKind": [
-      "context",
-      "add",
-      "del"
-    ],
-    "direction": [
-      "row",
-      "column"
-    ],
-    "edge": [
-      "left",
-      "right",
-      "top",
-      "bottom",
-      "center"
-    ],
-    "entryKind": [
-      "file",
-      "directory",
-      "symlink",
-      "other"
-    ],
-    "foundKind": [
-      "file",
-      "directory"
-    ],
+    "diffLineKind": ["context", "add", "del"],
+    "direction": ["row", "column"],
+    "edge": ["left", "right", "top", "bottom", "center"],
+    "entryKind": ["file", "directory", "symlink", "other"],
+    "foundKind": ["file", "directory"],
     "gitUnavailable": [
       "gitMissing",
       "notARepository",
@@ -1181,67 +1163,17 @@
       "notFound",
       "io"
     ],
-    "launchMode": [
-      "fresh",
-      "resume"
-    ],
-    "opened": [
-      "editor",
-      "vscode",
-      "default",
-      "revealed"
-    ],
-    "placement": [
-      "before",
-      "after"
-    ],
-    "pluginStatus": [
-      "notInstalled",
-      "installed",
-      "outdated",
-      "conflict",
-      "blocked",
-      "error"
-    ],
-    "previewKind": [
-      "markdown",
-      "code",
-      "image",
-      "text",
-      "binary",
-      "directory",
-      "pdf"
-    ],
-    "projectKind": [
-      "git",
-      "folder"
-    ],
-    "resumeBlockKind": [
-      "folderMissing",
-      "conversationNotFound",
-      "resumeFailed",
-      "elevated"
-    ],
-    "sessionKind": [
-      "claude",
-      "shell",
-      "background"
-    ],
-    "sessionStatus": [
-      "dormant",
-      "starting",
-      "running",
-      "exited"
-    ],
-    "severity": [
-      "error",
-      "warning"
-    ],
-    "textEncoding": [
-      "utf8",
-      "utf16le",
-      "utf16be"
-    ]
+    "launchMode": ["fresh", "resume"],
+    "opened": ["editor", "vscode", "default", "revealed"],
+    "placement": ["before", "after"],
+    "pluginStatus": ["notInstalled", "installed", "outdated", "conflict", "blocked", "error"],
+    "previewKind": ["markdown", "code", "image", "text", "binary", "directory", "pdf"],
+    "projectKind": ["git", "folder"],
+    "resumeBlockKind": ["folderMissing", "conversationNotFound", "resumeFailed", "elevated"],
+    "sessionKind": ["claude", "shell", "background"],
+    "sessionStatus": ["dormant", "starting", "running", "exited"],
+    "severity": ["error", "warning"],
+    "textEncoding": ["utf8", "utf16le", "utf16be"]
   },
   "exitEvents": [
     {
@@ -1327,12 +1259,7 @@
   "notificationClicked": {
     "sessionId": "s-claude"
   },
-  "notificationPermission": [
-    "granted",
-    "denied",
-    "prompt",
-    "unbundled"
-  ],
+  "notificationPermission": ["granted", "denied", "prompt", "unbundled"],
   "openedExternal": [
     {
       "opened": "editor"
@@ -1601,9 +1528,7 @@
     "callerId": "s-claude",
     "callerTitle": "Login work",
     "id": 3,
-    "keys": [
-      "enter"
-    ],
+    "keys": ["enter"],
     "sessionId": "s-shell",
     "sessionKind": "shell",
     "sessionProject": "app",
@@ -1660,10 +1585,7 @@
         "root": "/work/notes"
       }
     ],
-    "recentFolders": [
-      "/work/app",
-      "/work/notes"
-    ],
+    "recentFolders": ["/work/app", "/work/notes"],
     "revision": 42,
     "sessions": [
       {
@@ -1683,9 +1605,7 @@
         "command": null,
         "createdAt": 1795716000000,
         "cwd": "/work/app-review",
-        "droppedFlags": [
-          "--dangerously-skip-permissions"
-        ],
+        "droppedFlags": ["--dangerously-skip-permissions"],
         "git": {
           "branch": "review",
           "commit": null,
@@ -1703,10 +1623,7 @@
           "name": "app",
           "root": "/work/app"
         },
-        "resumeArgs": [
-          "--model",
-          "opus"
-        ],
+        "resumeArgs": ["--model", "opus"],
         "resumeBlock": null,
         "state": {
           "status": "running"

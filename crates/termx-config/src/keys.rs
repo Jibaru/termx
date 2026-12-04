@@ -160,6 +160,13 @@ pub const ACTIONS: &[Action] = &[
         Some("ctrl+shift+w"),
     ),
     global(
+        "reopen_closed_session",
+        "reopenClosedSession",
+        "Reopen the session closed last (within a minute)",
+        Some("alt+cmd+t"),
+        Some("ctrl+shift+z"),
+    ),
+    global(
         "split_right",
         "splitRight",
         "Split right",
@@ -221,6 +228,20 @@ pub const ACTIONS: &[Action] = &[
         "Previous session",
         Some("cmd+shift+["),
         Some("ctrl+shift+["),
+    ),
+    global(
+        "focus_back",
+        "focusBack",
+        "Back to the session focused before",
+        Some("cmd+["),
+        Some("alt+shift+left"),
+    ),
+    global(
+        "focus_forward",
+        "focusForward",
+        "Forward to the session focused next",
+        Some("cmd+]"),
+        Some("alt+shift+right"),
     ),
     jump!("1"),
     jump!("2"),
@@ -317,6 +338,13 @@ pub const ACTIONS: &[Action] = &[
         macos: Some("cmd+f"),
         other: Some("ctrl+f"),
     },
+    global(
+        "open_command_palette",
+        "openCommandPalette",
+        "Command palette: run a command, go to a session, change a shortcut",
+        Some("cmd+k"),
+        Some("ctrl+shift+k"),
+    ),
 ];
 
 /// The action whose key in `[keybindings]` is `key`.
