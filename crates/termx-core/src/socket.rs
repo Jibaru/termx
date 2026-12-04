@@ -69,6 +69,8 @@ mod windows;
 
 #[cfg(unix)]
 pub use unix::socket_dir;
+#[cfg(windows)]
+pub(crate) use windows::current_user_sid;
 
 /// The most connections served at once.
 pub const MAX_CONNECTIONS: usize = 128;

@@ -32,7 +32,7 @@ import {
   type WorkspaceSnapshot,
 } from "../lib/ipc";
 import { type SessionStore, sessionToRestore } from "../terminal/sessionStore";
-import { describeCommandError, isLive } from "./describe";
+import { blocksResume, describeCommandError, isLive } from "./describe";
 import { beforeFor, buildSidebar } from "./grouping";
 import {
   type Direction,
@@ -519,11 +519,42 @@ export class Workbench {
     await this.run("stop-session", () => this.backend.stopSession(id));
   };
 
-  /** Starts a session that does not run, carrying on where it was. */
+  /**
+   * Starts a session that does not run, carrying on where it was. One that
+   * termx will not resume (see `Session.resumeBlock`) is left alone: its
+   * pane offers what can be done instead.
+   */
   resume = (id: SessionId): void => {
     const session = this.session(id);
     // One that runs is left alone: resuming it would restart it.
-    if (session && !isLive(session)) this.terminals.resume(session);
+    if (session && !isLive(session) && !blocksResume(session)) this.terminals.resume(session);
+  };
+
+  /**
+   * "Try resuming anyway": the reason the session is not resumed is
+   * overruled once, and it is resumed. If it fails again, it says so again.
+   */
+  retryResume = async (id: SessionId): Promise<void> => {
+    const overruled = await this.run("retry-resume", () => this.backend.retryResume(id));
+    const session = this.session(id);
+    if (overruled && session && !isLive(session)) this.terminals.resume(session);
+  };
+
+  /** Copies a text, such as the identifier of a conversation. */
+  copyText = async (text: string): Promise<void> => {
+    await this.run("copy-text", () => this.backend.writeClipboardText(text));
+  };
+
+  /**
+   * Opens a shell in the folder of a session that termx will not start
+   * again (an elevated command), for the user to run it themselves.
+   */
+  openShellIn = async (id: SessionId): Promise<void> => {
+    const session = this.session(id);
+    if (!session) return;
+    await this.run("open-shell", () =>
+      this.backend.createSession({ kind: "shell", cwd: session.cwd, show: true }),
+    );
   };
 
   /**
@@ -551,7 +582,8 @@ export class Workbench {
   waitingRestored(): Session[] {
     const restored = new Set(this.ui.restored);
     return (this.current?.sessions ?? []).filter(
-      (session) => restored.has(session.id) && session.state.status === "dormant",
+      (session) =>
+        restored.has(session.id) && session.state.status === "dormant" && !blocksResume(session),
     );
   }
 

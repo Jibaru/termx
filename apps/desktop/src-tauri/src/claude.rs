@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak, mpsc};
 use std::time::Duration;
 
 use tauri::{AppHandle, Emitter, Manager, Runtime};
-use termx_core::claude::{Integration, IntegrationStatus, Paths};
+use termx_core::claude::{Integration, IntegrationStatus, Paths, PluginStatus};
 use termx_core::control::configure::TermxConfig;
 use termx_core::control::{
     Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, TerminalOutput, Ui, UiError,
@@ -43,6 +43,18 @@ pub struct ClaudeState {
     server: Mutex<Option<Server>>,
     /// The status the window was last given, to tell it when it changes.
     last: Mutex<Option<IntegrationStatus>>,
+    /// Told whether the hooks of the plugin run, which decides whether a
+    /// silent resume counts as a failed one.
+    workspace: Weak<Workspace>,
+}
+
+/// Whether the hooks of the termx plugin run in Claude Code with
+/// `status`: installed (or older, which still reports) and not blocked.
+fn hooks_run(status: &IntegrationStatus) -> bool {
+    matches!(
+        status.plugin,
+        PluginStatus::Installed | PluginStatus::Outdated
+    )
 }
 
 /// The event the window receives, without a payload, whenever the plugin is installed, upgraded or removed, the answer of the
@@ -96,12 +108,15 @@ impl ClaudeState {
             }
         };
 
+        let status = integration.status();
+        workspace.set_hooks_installed(hooks_run(&status));
         Self {
-            last: Mutex::new(Some(integration.status())),
+            last: Mutex::new(Some(status)),
             integration,
             controller,
             ui,
             server: Mutex::new(server),
+            workspace: Arc::downgrade(workspace),
         }
     }
 
@@ -112,8 +127,11 @@ impl ClaudeState {
         let ui = Arc::new(WindowUi::new(workspace, None));
         // The home directory of the test, never the real one.
         let home = integration.paths().home.clone();
+        let status = integration.status();
+        workspace.set_hooks_installed(hooks_run(&status));
         Self {
-            last: Mutex::new(Some(integration.status())),
+            workspace: Arc::downgrade(workspace),
+            last: Mutex::new(Some(status)),
             controller: Arc::new(
                 Controller::new(workspace, None, Arc::clone(&ui) as Arc<dyn Ui>).with_home(home),
             ),
@@ -182,6 +200,9 @@ impl ClaudeState {
     /// at start), the window is told with [`CHANGED_EVENT`].
     pub fn check<R: Runtime>(&self, app: &AppHandle<R>) -> IntegrationStatus {
         let status = self.integration.status();
+        if let Some(workspace) = self.workspace.upgrade() {
+            workspace.set_hooks_installed(hooks_run(&status));
+        }
         let previous = self
             .last
             .lock()

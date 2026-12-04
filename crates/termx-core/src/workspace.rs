@@ -19,6 +19,9 @@
 //!   Code and from what programs report in their output (`OSC 7501`).
 //! - [`launch`]: what to run for each kind of session, through the user's
 //!   shell so that it has the user's environment.
+//! - [`resume`]: what is replayed when a session starts again, and what
+//!   never is: launch flags that skip permissions, a resume that failed,
+//!   elevated commands.
 //! - [`layout`]: the split tree of panes of the main area.
 //! - [`store`]: the state file, written atomically and owned by one
 //!   instance.
@@ -113,6 +116,7 @@ pub mod layout;
 mod model;
 pub mod notify;
 pub mod project;
+pub mod resume;
 mod service;
 pub mod store;
 
@@ -126,6 +130,7 @@ pub use model::{
 };
 pub use notify::{ChangeSet, Subscription};
 pub use project::{GitInfo, Project, ProjectKind};
+pub use resume::{FilteredArgs, InvalidArguments, ResumeBlock};
 pub use service::{
     ACTIVITY_COALESCE, ActivityHandle, AgentChannel, Delta, GIT_DETECT_BUDGET, GIT_POLL_INTERVAL,
     HookOutcome, LAUNCH_CONFIRM_TIMEOUT, Launch, NewSession, SAVE_DEBOUNCE, SAVE_MAX_WAIT,

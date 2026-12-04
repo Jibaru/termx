@@ -15,8 +15,8 @@ use termx_core::workspace::project::normalize;
 use termx_core::workspace::store::STATE_FILE;
 use termx_core::workspace::{
     Direction, Launch, LaunchFailure, LaunchMode, Launcher, NewSession, PersistenceMode, Placement,
-    ProjectKind, Session, SessionKey, SessionKind, SessionState, WindowGeometry, Workspace,
-    WorkspaceConfig, WorkspaceError,
+    ProjectKind, ResumeBlock, Session, SessionKey, SessionKind, SessionState, WindowGeometry,
+    Workspace, WorkspaceConfig, WorkspaceError,
 };
 
 /// Upper bound for any wait: generous, because CI machines are slow.
@@ -844,6 +844,7 @@ fn each_kind_resumes_in_its_own_way() {
     let request = |kind, command, claude_session_id, mode, launch: &Launch| {
         launcher
             .command(&termx_core::workspace::launch::LaunchRequest {
+                claude_args: &[],
                 kind,
                 cwd: &app,
                 command,
@@ -1739,4 +1740,368 @@ fn a_session_can_be_stopped_and_then_removed() {
         workspace.stop_session(&id),
         Err(WorkspaceError::UnknownSession(id.clone()))
     );
+}
+
+// --- What is not resumed ---------------------------------------------------
+
+fn claude_with(workspace: &Workspace, cwd: &Path, flags: &str) -> Session {
+    let mut new = NewSession::new(SessionKind::Claude, cwd);
+    new.claude_args = termx_core::workspace::resume::split_arguments(flags).unwrap();
+    workspace.create_session(new).unwrap()
+}
+
+/// The command that runs Claude Code in `cwd` with `args`, as `launch`
+/// should have it: on Windows the script is encoded, so commands are
+/// compared whole rather than searched as text.
+fn claude_command(
+    cwd: &Path,
+    args: &[&str],
+    conversation: Option<&str>,
+    mode: LaunchMode,
+    launch: &Launch,
+) -> termx_core::pty::PtyCommand {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    Launcher::new(test_shell())
+        .command(&termx_core::workspace::launch::LaunchRequest {
+            claude_args: &args,
+            kind: SessionKind::Claude,
+            cwd,
+            command: None,
+            claude_session_id: conversation,
+            mode,
+            token: launch.token.as_ref(),
+        })
+        .unwrap()
+}
+
+fn block_of(workspace: &Workspace, id: &SessionKey) -> Option<ResumeBlock> {
+    workspace.session(id).unwrap().resume_block
+}
+
+#[test]
+fn launch_flags_are_used_once_then_only_the_safe_ones() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let id = {
+        let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+        let session = claude_with(
+            &workspace,
+            &app,
+            "--model opus --dangerously-skip-permissions --mcp-config '{env:{T:sk-1}}' --add-dir ../lib",
+        );
+        assert_eq!(
+            session.resume_args,
+            ["--model", "opus", "--add-dir", "../lib"]
+        );
+        assert_eq!(
+            session.dropped_flags,
+            ["--dangerously-skip-permissions", "--mcp-config"]
+        );
+
+        // The first start runs what the user asked for.
+        let first = workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        let typed = [
+            "--model",
+            "opus",
+            "--dangerously-skip-permissions",
+            "--mcp-config",
+            "{env:{T:sk-1}}",
+            "--add-dir",
+            "../lib",
+        ];
+        let safe = ["--model", "opus", "--add-dir", "../lib"];
+        assert_eq!(
+            first.command,
+            claude_command(&app, &typed, None, LaunchMode::Fresh, &first)
+        );
+        // Every later one only what is safe.
+        let again = workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        assert_eq!(
+            again.command,
+            claude_command(&app, &safe, None, LaunchMode::Fresh, &again)
+        );
+        let resumed = workspace
+            .begin_launch(&session.id, LaunchMode::Resume)
+            .unwrap();
+        assert_eq!(
+            resumed.command,
+            claude_command(&app, &safe, None, LaunchMode::Resume, &resumed)
+        );
+        if cfg!(unix) {
+            assert!(!described(&again).contains("dangerously"));
+            assert!(
+                described(&resumed).contains("'--model' 'opus' '--add-dir' '../lib' --continue")
+            );
+        }
+
+        workspace.flush().unwrap();
+        // Neither the flag nor the secret is in the state file.
+        let text = std::fs::read_to_string(workspace.state_file().unwrap()).unwrap();
+        assert!(!text.contains("sk-1"), "{text}");
+        let json: serde_json::Value = serde_json::from_str(&text).unwrap();
+        assert_eq!(
+            json["sessions"][0]["resumeArgs"],
+            serde_json::json!(["--model", "opus", "--add-dir", "../lib"])
+        );
+        workspace.shutdown();
+        session.id
+    };
+
+    // A state file that was tampered with replays nothing more.
+    let path = folders.state_dir().join(STATE_FILE);
+    let mut json: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    json["sessions"][0]["resumeArgs"] = serde_json::json!([
+        "--model",
+        "opus",
+        "--dangerously-skip-permissions",
+        "--settings",
+        "x"
+    ]);
+    std::fs::write(&path, serde_json::to_vec(&json).unwrap()).unwrap();
+
+    let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+    let session = workspace.session(&id).unwrap();
+    assert_eq!(session.resume_args, ["--model", "opus"]);
+    assert!(
+        session
+            .dropped_flags
+            .contains(&"--dangerously-skip-permissions".to_owned())
+    );
+    let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(
+        resumed.command,
+        claude_command(
+            &app,
+            &["--model", "opus"],
+            None,
+            LaunchMode::Resume,
+            &resumed
+        )
+    );
+}
+
+#[test]
+fn only_claude_code_takes_launch_flags() {
+    let folders = Folders::new();
+    let workspace = Workspace::open(quiet(None));
+    for kind in [SessionKind::Shell, SessionKind::Background] {
+        let mut new = NewSession::new(kind, folders.make("app"));
+        new.command = Some("pnpm dev".to_owned());
+        new.claude_args = vec!["--model".to_owned(), "opus".to_owned()];
+        assert!(matches!(
+            workspace.create_session(new),
+            Err(WorkspaceError::InvalidArguments(_))
+        ));
+    }
+    let mut new = NewSession::new(SessionKind::Claude, folders.make("app"));
+    new.claude_args = vec!["a\u{1b}[31m".to_owned()];
+    assert!(matches!(
+        workspace.create_session(new),
+        Err(WorkspaceError::InvalidArguments(_))
+    ));
+}
+
+#[test]
+fn an_elevated_command_runs_once_and_is_never_started_again() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let id = {
+        let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+        let mut new = NewSession::new(SessionKind::Background, &app);
+        new.command = Some("cd /srv && sudo ./deploy.sh".to_owned());
+        let session = workspace.create_session(new).unwrap();
+        // The start the user asked for. Nothing is run by this test.
+        workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        // Starting it again, from scratch or not, is refused.
+        for mode in [LaunchMode::Fresh, LaunchMode::Resume] {
+            match workspace.begin_launch(&session.id, mode) {
+                Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { message })) => {
+                    assert!(message.contains("sudo"), "{message}");
+                }
+                other => panic!("{other:?}"),
+            }
+        }
+        assert!(matches!(
+            block_of(&workspace, &session.id),
+            Some(ResumeBlock::Elevated { .. })
+        ));
+        workspace.shutdown();
+        session.id
+    };
+
+    let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+    assert!(matches!(
+        block_of(&workspace, &id),
+        Some(ResumeBlock::Elevated { .. })
+    ));
+    for mode in [LaunchMode::Fresh, LaunchMode::Resume] {
+        assert!(matches!(
+            workspace.begin_launch(&id, mode),
+            Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { .. }))
+        ));
+    }
+    assert_eq!(workspace.session(&id).unwrap().state, SessionState::Dormant);
+    // A command that is not elevated is not affected.
+    let plain = create(&workspace, SessionKind::Background, &app);
+    workspace
+        .begin_launch(&plain.id, LaunchMode::Fresh)
+        .unwrap();
+    workspace
+        .begin_launch(&plain.id, LaunchMode::Fresh)
+        .unwrap();
+    assert_eq!(block_of(&workspace, &plain.id), None);
+}
+
+#[test]
+fn a_conversation_that_is_gone_is_not_resumed_and_a_new_one_can_start() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let claude_dir = folders.make("claude-config");
+    let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
+    let transcript = claude_dir
+        .join("projects")
+        .join(termx_core::workspace::resume::claude_project_folder(&app))
+        .join(format!("{conversation}.jsonl"));
+    std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+    std::fs::write(&transcript, "").unwrap();
+    let config = || {
+        let mut config = quiet(Some(&folders.state_dir()));
+        config.claude_dir = Some(claude_dir.clone());
+        config
+    };
+    let id = {
+        let workspace = Workspace::open(config());
+        let session = create(&workspace, SessionKind::Claude, &app);
+        workspace
+            .set_claude_session_id(&session.id, Some(conversation))
+            .unwrap();
+        workspace.shutdown();
+        session.id
+    };
+
+    // While the conversation is there, it is resumed.
+    {
+        let workspace = Workspace::open(config());
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(block_of(&workspace, &id), None);
+        let launch = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+        assert_eq!(
+            launch.command,
+            claude_command(&app, &[], Some(conversation), LaunchMode::Resume, &launch)
+        );
+        workspace.shutdown();
+    }
+
+    std::fs::remove_file(&transcript).unwrap();
+    let workspace = Workspace::open(config());
+    // The restored session says so before anyone tries.
+    wait_until("the missing conversation to be noticed", || {
+        matches!(
+            block_of(&workspace, &id),
+            Some(ResumeBlock::ConversationNotFound { .. })
+        )
+    });
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ConversationNotFound { .. }
+        ))
+    ));
+    // "Start fresh in this folder": a new conversation, and the old one is
+    // forgotten so that it is never tried again.
+    let fresh = workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    assert_eq!(
+        fresh.command,
+        claude_command(&app, &[], None, LaunchMode::Fresh, &fresh)
+    );
+    let session = workspace.session(&id).unwrap();
+    assert_eq!(session.resume_block, None);
+    assert_eq!(session.claude_session_id, None);
+    // The old one can still be found.
+    assert_eq!(
+        session.previous_claude_session_id.as_deref(),
+        Some(conversation)
+    );
+}
+
+#[test]
+fn the_user_can_try_resuming_anyway_once() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let claude_dir = folders.make("claude-config");
+    let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
+    // Claude Code keeps the conversations of the folder here, without
+    // this one.
+    std::fs::create_dir_all(
+        claude_dir
+            .join("projects")
+            .join(termx_core::workspace::resume::claude_project_folder(&app)),
+    )
+    .unwrap();
+    let mut config = quiet(None);
+    config.claude_dir = Some(claude_dir);
+    let workspace = Workspace::open(config);
+    let id = create(&workspace, SessionKind::Claude, &app).id;
+    workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    workspace
+        .set_claude_session_id(&id, Some(conversation))
+        .unwrap();
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ConversationNotFound { .. }
+        ))
+    ));
+
+    assert!(workspace.retry_resume(&id).unwrap());
+    assert_eq!(block_of(&workspace, &id), None);
+    let launch = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(
+        launch.command,
+        claude_command(&app, &[], Some(conversation), LaunchMode::Resume, &launch)
+    );
+    // Once: the next resume looks again.
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ConversationNotFound { .. }
+        ))
+    ));
+    // Nothing to overrule for a session that is not blocked, nor for an
+    // elevated one.
+    let other = create(&workspace, SessionKind::Claude, &app).id;
+    assert!(!workspace.retry_resume(&other).unwrap());
+}
+
+#[test]
+fn a_restored_session_whose_folder_is_gone_says_so() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let id = {
+        let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+        let id = create(&workspace, SessionKind::Shell, &app).id;
+        workspace.shutdown();
+        id
+    };
+    std::fs::remove_dir(&app).unwrap();
+
+    let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+
+    wait_until("the missing folder to be noticed", || {
+        matches!(
+            block_of(&workspace, &id),
+            Some(ResumeBlock::FolderMissing { .. })
+        )
+    });
+    // Once the folder is back, the session starts and the reason goes.
+    std::fs::create_dir(&app).unwrap();
+    workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(block_of(&workspace, &id), None);
 }

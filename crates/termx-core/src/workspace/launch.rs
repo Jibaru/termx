@@ -450,6 +450,79 @@ impl Shell {
         }
     }
 
+    /// The configuration directory of Claude Code as the sessions see it:
+    /// `$CLAUDE_CONFIG_DIR` in the environment this shell gives the
+    /// programs it starts, else `home/.claude`. On Unix the shell is asked
+    /// once, as the sessions start it (`<shell> -l -i -c 'printenv
+    /// CLAUDE_CONFIG_DIR'`, within
+    /// [`PATH_CAPTURE_TIMEOUT`]) and the answer remembered: a desktop
+    /// application does not have what the shell profile exports. On
+    /// Windows the environment of termx is the user's.
+    ///
+    /// `None` when it cannot be told: the shell does not answer, or
+    /// answers something that is not a folder, or there is no home.
+    ///
+    /// This can wait for the shell: do not call it on a thread that must
+    /// stay responsive.
+    #[must_use]
+    pub fn claude_config_dir(&self, home: Option<&Path>) -> Option<PathBuf> {
+        let from = |value: Option<std::ffi::OsString>| match value.filter(|value| !value.is_empty())
+        {
+            Some(dir) => Some(PathBuf::from(dir)).filter(|dir| dir.is_absolute()),
+            None => home.map(|home| home.join(".claude")),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let login = matches!(self.family, ShellFamily::Posix | ShellFamily::Fish);
+            let program = match self.family {
+                ShellFamily::Other | ShellFamily::PowerShell => Path::new(FALLBACK_SHELL),
+                ShellFamily::Posix | ShellFamily::Fish => self.program.as_path(),
+            };
+            // Asked the way the sessions start it (`-l -i`, see
+            // `Shell::run`): zsh reads `.zshrc` only when interactive. What
+            // an interactive shell prints of its own (a banner, a prompt)
+            // falls outside the marks.
+            let args: &[&str] = if login {
+                &[
+                    "-l",
+                    "-i",
+                    "-c",
+                    "echo termx-start; printenv CLAUDE_CONFIG_DIR; echo termx-end",
+                ]
+            } else {
+                &[
+                    "-c",
+                    "echo termx-start; printenv CLAUDE_CONFIG_DIR; echo termx-end",
+                ]
+            };
+            let output = ask_for_path(program, args, PATH_CAPTURE_TIMEOUT)?;
+            // What the start-up files print comes first; the variable, if
+            // set, is the one line between the marks.
+            let lines: Vec<&[u8]> = output
+                .split(|&b| b == b'\n')
+                .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+                .collect();
+            let end = lines.iter().rposition(|line| *line == b"termx-end")?;
+            let start = lines[..end]
+                .iter()
+                .rposition(|line| *line == b"termx-start")?;
+            let value = match &lines[start + 1..end] {
+                [] => None,
+                [line] if line.first() == Some(&b'/') => {
+                    Some(std::ffi::OsString::from_vec(line.to_vec()))
+                }
+                // Something else came between the marks: not trusted.
+                _ => return None,
+            };
+            from(value)
+        }
+        #[cfg(not(unix))]
+        {
+            from(std::env::var_os("CLAUDE_CONFIG_DIR"))
+        }
+    }
+
     /// The family the scripts are written for: that of the shell, except
     /// for one termx does not know, whose scripts `/bin/sh` runs.
     fn script_family(&self) -> ShellFamily {
@@ -524,6 +597,10 @@ pub struct LaunchRequest<'a> {
     pub command: Option<&'a str>,
     /// The identifier of the Claude Code conversation, when it is known.
     pub claude_session_id: Option<&'a str>,
+    /// The launch flags of Claude Code, before `--resume` or `--continue`.
+    /// Each is quoted for the shell: they can be anything. Ignored for the
+    /// other kinds.
+    pub claude_args: &'a [String],
     /// From scratch, or carrying on.
     pub mode: LaunchMode,
     /// The token of this start, for the script to print its markers with
@@ -654,22 +731,30 @@ impl Launcher {
         kind != SessionKind::Shell
     }
 
-    /// The arguments of `claude` for this request.
-    fn claude_arguments(request: &LaunchRequest<'_>) -> String {
+    /// The arguments of `claude` for this request, each preceded by a
+    /// space.
+    fn claude_arguments(&self, request: &LaunchRequest<'_>) -> String {
+        let family = self.shell.script_family();
+        let mut arguments: String = request
+            .claude_args
+            .iter()
+            .map(|arg| format!(" {}", super::resume::quote(arg, family)))
+            .collect();
         match (request.mode, request.claude_session_id) {
-            (LaunchMode::Fresh, _) => String::new(),
+            (LaunchMode::Fresh, _) => {}
             // The identifier is written into a script: one that is not
             // plainly an identifier is not used.
             (LaunchMode::Resume, Some(id)) if is_valid_claude_session_id(id) => {
-                format!(" --resume {id}")
+                arguments.push_str(&format!(" --resume {id}"));
             }
-            (LaunchMode::Resume, _) => " --continue".to_owned(),
+            (LaunchMode::Resume, _) => arguments.push_str(" --continue"),
         }
+        arguments
     }
 
     fn claude_script(&self, request: &LaunchRequest<'_>) -> String {
         let program = &self.claude_program;
-        let arguments = Self::claude_arguments(request);
+        let arguments = self.claude_arguments(request);
         let say = |kind| self.print_marker(request.token, kind);
         let exec = say(LaunchMarker::Exec);
         let missing = say(LaunchMarker::ClaudeMissing);
@@ -906,6 +991,7 @@ mod tests {
 
     fn request<'a>(kind: SessionKind, cwd: &'a Path) -> LaunchRequest<'a> {
         LaunchRequest {
+            claude_args: &[],
             kind,
             cwd,
             command: None,
@@ -1037,6 +1123,93 @@ mod tests {
         resume.mode = LaunchMode::Fresh;
         let fresh = described(&launcher.command(&resume).unwrap());
         assert!(fresh.contains("exec claude ;;"), "{fresh}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_configuration_folder_of_claude_code_is_asked_of_the_shell() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        // A shell named `sh`, whose profile prints things of its own.
+        let shell_with = |name: &str, script: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join("sh");
+            std::fs::write(&path, format!("#!/bin/sh\necho welcome\n{script}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Shell::new(path)
+        };
+
+        let set = shell_with(
+            "set",
+            "echo termx-start\necho /custom/claude\necho termx-end\n",
+        );
+        assert_eq!(
+            set.claude_config_dir(Some(&home)),
+            Some(PathBuf::from("/custom/claude"))
+        );
+        let unset = shell_with("unset", "echo termx-start\necho termx-end\n");
+        assert_eq!(
+            unset.claude_config_dir(Some(&home)),
+            Some(home.join(".claude"))
+        );
+        // An answer that cannot be trusted tells nothing.
+        let noisy = shell_with(
+            "noisy",
+            "echo termx-start\necho noise\necho /x\necho termx-end\n",
+        );
+        assert_eq!(noisy.claude_config_dir(Some(&home)), None);
+        // Like zsh, which reads `.zshrc` only when interactive: the
+        // variable is only set with `-i`, and a banner comes first.
+        let interactive = shell_with(
+            "interactive",
+            "case \" $* \" in *\" -i \"*) echo banner; echo termx-start; \
+             echo /from/zshrc; echo termx-end ;; \
+             *) echo termx-start; echo termx-end ;; esac\n",
+        );
+        assert_eq!(
+            interactive.claude_config_dir(Some(&home)),
+            Some(PathBuf::from("/from/zshrc"))
+        );
+        let silent = shell_with("silent", "exit 0\n");
+        assert_eq!(silent.claude_config_dir(Some(&home)), None);
+        assert_eq!(unset.claude_config_dir(None), None);
+    }
+
+    #[test]
+    fn launch_flags_come_before_the_resume_and_are_quoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = vec![
+            "--model".to_owned(),
+            "opus".to_owned(),
+            "--add-dir".to_owned(),
+            "it's $(here)".to_owned(),
+        ];
+        let mut resume = request(SessionKind::Claude, dir.path());
+        resume.mode = LaunchMode::Resume;
+        resume.claude_args = &args;
+        resume.claude_session_id = Some("conv-1");
+
+        let flags = r"'--model' 'opus' '--add-dir' 'it'\''s $(here)'";
+        let script = format!(
+            "case \"$(command -v claude 2>/dev/null)\" in \
+             /*) exec claude {flags} --resume conv-1 ;; '') exit 127 ;; \
+             *) claude {flags} --resume conv-1 ;; esac"
+        );
+        assert_eq!(
+            launcher("/bin/bash").command(&resume).unwrap(),
+            PtyCommand::new("/bin/bash")
+                .args(["-l", "-i", "-c", &script])
+                .end_leftovers_on_exit(true)
+                .cwd(dir.path())
+        );
+
+        resume.mode = LaunchMode::Fresh;
+        let fresh = described(&launcher("/bin/bash").command(&resume).unwrap());
+        assert!(fresh.contains("exec claude '--model' 'opus'"), "{fresh}");
+        assert!(!fresh.contains("--resume"), "{fresh}");
     }
 
     #[test]

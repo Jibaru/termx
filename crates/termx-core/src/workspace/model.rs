@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 
 use super::launch::LaunchFailure;
 use super::project::{GitInfo, Project};
+use super::resume::ResumeBlock;
 
 /// Longest manual name and automatic title that is kept, in characters. A
 /// longer one is cut.
@@ -212,12 +213,26 @@ pub struct Session {
     /// the session, is saved with it, and is needed to resume a dormant
     /// session, which has no agent running.
     pub claude_session_id: Option<String>,
+    /// The conversation the session followed before the user started a
+    /// new one in its place ("Start fresh in this folder"), kept so that
+    /// it can still be found. `None` otherwise.
+    pub previous_claude_session_id: Option<String>,
     /// Something the user should know about the session while it runs,
     /// with a message for them. For now only
     /// [`LaunchUnconfirmed`](LaunchFailure::LaunchUnconfirmed): its shell
     /// did not get to the command. Cleared when the command starts after
     /// all, and when the session starts again.
     pub warning: Option<LaunchFailure>,
+    /// The launch flags of Claude Code that are used again when the session
+    /// starts after its first start: those the user gave that are safe to
+    /// replay. See [`resume`](super::resume). Empty for the other kinds.
+    pub resume_args: Vec<String>,
+    /// The names of the launch flags the user gave that are not replayed,
+    /// never their values. See [`resume`](super::resume).
+    pub dropped_flags: Vec<String>,
+    /// Why the session will not be resumed, when termx knows: a frontend
+    /// shows it instead of offering to resume. See [`ResumeBlock`].
+    pub resume_block: Option<ResumeBlock>,
 }
 
 /// What the agent of a session is doing, as the hooks of Claude Code or

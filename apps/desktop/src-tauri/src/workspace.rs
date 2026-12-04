@@ -131,13 +131,19 @@ impl WorkspaceState {
     pub fn start() -> Self {
         let home = std::env::home_dir();
         let dir = state_dir();
-        let config = match dir {
+        let mut config = match dir {
             Some(dir) => WorkspaceConfig::new(dir),
             None => {
                 warn!("no directory for the state could be determined; nothing will be saved");
                 WorkspaceConfig::in_memory()
             }
         };
+        // To tell that a conversation is gone before resuming it, in the
+        // configuration folder the sessions see: the shell is asked for
+        // `CLAUDE_CONFIG_DIR`, since the environment of a desktop
+        // application lacks what the profile exports. Only the names of
+        // the files are looked at.
+        config.claude_dir_from_shell = true;
         Self::with_workspace(Workspace::open(config), home)
     }
 

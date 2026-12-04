@@ -29,6 +29,7 @@ use tauri::{Runtime, State, Webview};
 use termx_core::diagnostics::tracing::debug;
 use termx_core::pty::{PtyError, PtySize};
 use termx_core::session::{ACK_BATCH_BYTES, SessionId};
+use termx_core::workspace::resume::split_arguments;
 use termx_core::workspace::{
     LaunchMode, NewSession, Session, SessionKey, SessionKind, WorkspaceError,
 };
@@ -55,6 +56,11 @@ pub struct CreateSessionRequest {
     /// Whether to show the session in the focused pane. Yes when omitted.
     #[serde(default)]
     pub show: Option<bool>,
+    /// The launch flags of a Claude Code session, as typed: split like a
+    /// shell does, without expanding anything. See
+    /// [`termx_core::workspace::resume`] for which are replayed later.
+    #[serde(default)]
+    pub args: Option<String>,
 }
 
 /// How the frontend wants a session started.
@@ -110,12 +116,18 @@ pub fn session_create(
                 ))?
                 .to_owned(),
         };
+        let claude_args = match request.args.as_deref().map(str::trim) {
+            Some(args) if !args.is_empty() => split_arguments(args)
+                .map_err(|error| Failure::new(ErrorKind::InvalidArgument, error.to_string()))?,
+            _ => Vec::new(),
+        };
         let session = state.workspace().create_session(NewSession {
             kind: request.kind,
             cwd,
             command: request.command,
             name: request.name,
             show: request.show.unwrap_or(true),
+            claude_args,
         })?;
         Ok::<_, Failure>(session)
     })
@@ -134,6 +146,24 @@ pub fn session_create_sibling(
 ) -> CommandResult<Session> {
     logged("session_create_sibling", || {
         state.workspace().create_sibling(&id)
+    })
+}
+
+/// "Try resuming anyway": takes away the reason the session `id` is not
+/// resumed (a resume that failed, a conversation that seems gone) for the
+/// next resume only. Resolves with whether there was one. An elevated
+/// session cannot be overruled.
+///
+/// # Errors
+///
+/// Fails when the session does not exist.
+#[tauri::command]
+pub fn session_retry_resume(
+    state: State<'_, WorkspaceState>,
+    id: SessionKey,
+) -> CommandResult<bool> {
+    logged("session_retry_resume", || {
+        state.workspace().retry_resume(&id)
     })
 }
 
@@ -542,6 +572,7 @@ mod tests {
                 command: None,
                 name: None,
                 show: None,
+                args: None,
             }
         );
 

@@ -61,6 +61,10 @@ pub enum ErrorKind {
     InvalidArgument,
     /// The session is running, and the operation needs one that is not.
     SessionRunning,
+    /// The session is not started again: its resume failed before, its
+    /// conversation is gone, or it runs an elevated command. The session
+    /// says why in its `resumeBlock`.
+    ResumeBlocked,
     /// The settings of Claude Code are not valid JSON, or not in a shape
     /// termx can change safely. termx changed nothing.
     InvalidSettings,
@@ -158,9 +162,10 @@ impl From<WorkspaceError> for Failure {
             WorkspaceError::FolderNotFound(_) => ErrorKind::FolderMissing,
             WorkspaceError::InvalidCommand => ErrorKind::InvalidCommand,
             WorkspaceError::SessionRunning(_) => ErrorKind::SessionRunning,
-            WorkspaceError::InvalidFolder | WorkspaceError::InvalidClaudeSessionId => {
-                ErrorKind::InvalidArgument
-            }
+            WorkspaceError::InvalidFolder
+            | WorkspaceError::InvalidClaudeSessionId
+            | WorkspaceError::InvalidArguments(_) => ErrorKind::InvalidArgument,
+            WorkspaceError::ResumeBlocked(_) => ErrorKind::ResumeBlocked,
             _ => ErrorKind::Internal,
         };
         Self::new(kind, error.to_string())
@@ -464,6 +469,20 @@ mod tests {
             (
                 WorkspaceError::SessionRunning(key).into(),
                 ErrorKind::SessionRunning,
+            ),
+            (
+                WorkspaceError::ResumeBlocked(termx_core::workspace::ResumeBlock::resume_failed(
+                    "exit code 1",
+                ))
+                .into(),
+                ErrorKind::ResumeBlocked,
+            ),
+            (
+                WorkspaceError::InvalidArguments(
+                    termx_core::workspace::InvalidArguments::UnclosedQuote,
+                )
+                .into(),
+                ErrorKind::InvalidArgument,
             ),
             (
                 WorkspaceError::Layout(LayoutError::UnknownPane(PaneId::from_raw(9))).into(),

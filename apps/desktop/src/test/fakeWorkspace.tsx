@@ -65,6 +65,8 @@ export function fakeWorkspace(initial: WorkspaceSnapshot, responders: Responders
     forgetRecentFolder: record("forgetRecentFolder", true),
     createSession: record("createSession"),
     createSiblingSession: record("createSiblingSession"),
+    retryResume: record("retryResume", true),
+    writeClipboardText: record("writeClipboardText"),
     renameSession: record("renameSession"),
     reorderSession: record("reorderSession"),
     reorderProject: record("reorderProject"),

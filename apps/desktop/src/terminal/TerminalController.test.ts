@@ -252,6 +252,18 @@ describe("starting", () => {
     await creates[1]?.started();
     expect(controller.getStatus().kind).toBe("running");
   });
+
+  it("says why a session is not started again, without inviting a retry", async () => {
+    const { controller, terminal, create } = await attached({ leaveStarting: true });
+    const message = "Resuming the conversation failed (Claude Code exited with code 1).";
+
+    await create.failed({ command: "session_start", kind: "resumeBlocked", message });
+
+    expect(controller.getStatus()).toEqual({ kind: "failed", message });
+    expect(terminal.text).toContain(message);
+    expect(terminal.text).not.toContain("Could not start the shell");
+    expect(terminal.text).not.toContain("Press Enter to try again");
+  });
 });
 
 describe("output", () => {

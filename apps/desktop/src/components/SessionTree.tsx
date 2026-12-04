@@ -13,7 +13,7 @@ import { agentShown, isWaiting } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
 import { useAgentsReported, useShortcut, useUi, useWorkbench } from "../workspace/context";
-import { isLive } from "../workspace/describe";
+import { blocksResume, isLive, resumeAlternative } from "../workspace/describe";
 import { buildSidebar, dropIndex } from "../workspace/grouping";
 import { sessionOfPane, visibleSessions } from "../workspace/layoutTree";
 import { ChevronIcon, PlusIcon } from "../icons/glyphs";
@@ -347,7 +347,26 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         testId: "menu-show-changes",
       });
     }
-    if (session.state.status === "dormant") {
+    const alternative = isLive(session) ? null : resumeAlternative(session);
+    if (alternative === "fresh") {
+      items.push({
+        label: "Start fresh in this folder",
+        onSelect: () => {
+          workbench.restart(id);
+        },
+        testId: "menu-start-fresh",
+      });
+    } else if (alternative === "shell") {
+      items.push({
+        label: "Open a shell in this folder",
+        onSelect: () => {
+          void workbench.openShellIn(id);
+        },
+        testId: "menu-open-shell",
+      });
+    } else if (blocksResume(session)) {
+      // Nothing to offer: the session says why.
+    } else if (session.state.status === "dormant") {
       items.push({
         label: "Resume",
         onSelect: () => {

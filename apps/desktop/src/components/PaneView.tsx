@@ -10,7 +10,13 @@ import {
   useWorkbench,
   withShortcut,
 } from "../workspace/context";
-import { describeState, failureLabel, statusOf } from "../workspace/describe";
+import {
+  describeState,
+  failureLabel,
+  isLive,
+  resumeAlternative,
+  statusOf,
+} from "../workspace/describe";
 import { buildSidebar } from "../workspace/grouping";
 import { visibleSessions } from "../workspace/layoutTree";
 import {
@@ -181,6 +187,14 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
 function PaneNotice({ session }: { session: Session }) {
   const workbench = useWorkbench();
   const state = session.state;
+  const block = session.resumeBlock;
+  if (
+    block !== null &&
+    !isLive(session) &&
+    (state.status === "dormant" || block.kind !== "folderMissing")
+  ) {
+    return <BlockedNotice session={session} />;
+  }
   if (state.status === "dormant") {
     return (
       <div className="pane-notice" data-testid="pane-notice" data-tone="neutral">
@@ -190,6 +204,8 @@ function PaneNotice({ session }: { session: Session }) {
           {session.kind === "claude"
             ? "Resume carries on with its conversation."
             : "Resume starts it again in the same folder."}
+          <ReplayedFlags session={session} />
+          <ConversationId label="Earlier conversation" id={session.previousClaudeSessionId} />
         </span>
         <button
           type="button"
@@ -236,6 +252,106 @@ function PaneNotice({ session }: { session: Session }) {
     );
   }
   return null;
+}
+
+/**
+ * What the pane says about a session termx will not start again, with why,
+ * and what can be done instead: a new conversation in its folder, or a
+ * shell there to run an elevated command by hand.
+ */
+function BlockedNotice({ session }: { session: Session }) {
+  const workbench = useWorkbench();
+  const block = session.resumeBlock;
+  if (block === null) return null;
+  const alternative = resumeAlternative(session);
+  const overrulable = block.kind === "resumeFailed" || block.kind === "conversationNotFound";
+  return (
+    <div className="pane-notice" data-testid="pane-notice" data-tone="warn" role="status">
+      <StatusIcon status="warning" decorative />
+      <span data-testid="pane-resume-block" data-kind={block.kind}>
+        {block.message}
+        <ReplayedFlags session={session} />
+        <ConversationId label="Conversation" id={session.claudeSessionId} />
+      </span>
+      {overrulable && (
+        <button
+          type="button"
+          className="button"
+          data-testid="pane-retry-resume"
+          onClick={() => {
+            void workbench.retryResume(session.id);
+          }}
+        >
+          Try resuming anyway
+        </button>
+      )}
+      {alternative === "fresh" && (
+        <button
+          type="button"
+          className="button button-primary"
+          data-testid="pane-start-fresh"
+          onClick={() => {
+            workbench.restart(session.id);
+          }}
+        >
+          Start fresh in this folder
+        </button>
+      )}
+      {alternative === "shell" && (
+        <button
+          type="button"
+          className="button"
+          data-testid="pane-open-shell"
+          onClick={() => {
+            void workbench.openShellIn(session.id);
+          }}
+        >
+          Open a shell in this folder
+        </button>
+      )}
+    </div>
+  );
+}
+
+/**
+ * The identifier of a conversation of Claude Code, which can be copied:
+ * `claude --resume <id>` still finds it from a terminal.
+ */
+function ConversationId({ label, id }: { label: string; id: string | null }) {
+  const workbench = useWorkbench();
+  if (id === null) return null;
+  return (
+    <span className="pane-notice-flags" data-testid="pane-conversation">
+      {" "}
+      {label}: <code className="conversation-id">{id}</code>{" "}
+      <button
+        type="button"
+        className="link-button"
+        data-testid="pane-copy-conversation"
+        onClick={() => {
+          void workbench.copyText(id);
+        }}
+      >
+        Copy
+      </button>
+    </span>
+  );
+}
+
+/**
+ * Which launch flags of Claude Code are used again, and which are not:
+ * those that skip permissions or may carry a secret never are.
+ */
+function ReplayedFlags({ session }: { session: Session }) {
+  if (session.kind !== "claude") return null;
+  const { resumeArgs, droppedFlags } = session;
+  if (resumeArgs.length === 0 && droppedFlags.length === 0) return null;
+  return (
+    <span className="pane-notice-flags" data-testid="pane-flags">
+      {resumeArgs.length > 0 && <> With {resumeArgs.join(" ")}.</>}
+      {droppedFlags.length > 0 && <> Not replayed: {droppedFlags.join(", ")}.</>}
+    </span>
+  );
 }
 
 /** An empty pane: what can go in it. */

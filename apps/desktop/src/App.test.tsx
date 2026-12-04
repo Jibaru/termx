@@ -708,6 +708,141 @@ describe("restored sessions", () => {
     expect(screen.queryByTestId("restore-banner")).toBeNull();
   });
 
+  it("say why they are not resumed, and offer what can be done instead", async () => {
+    const view = await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "claude",
+            state: { status: "dormant" },
+            resumeArgs: ["--model", "opus"],
+            droppedFlags: ["--dangerously-skip-permissions"],
+            resumeBlock: {
+              kind: "resumeFailed",
+              message:
+                "Resuming the conversation failed (Claude Code exited with code 1); termx will not try again.",
+            },
+          }),
+          session("s-2", {
+            kind: "background",
+            command: "sudo tail -f /var/log/system.log",
+            cwd: "/work/ops",
+            state: { status: "dormant" },
+            resumeBlock: {
+              kind: "elevated",
+              message: "This command runs with elevated privileges.",
+            },
+          }),
+          session("s-3", { state: { status: "dormant" } }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    // Only the session that can be resumed is counted, and resumed.
+    expect(screen.getByTestId("restore-banner")).toHaveTextContent(
+      "1 session was restored from the last run and is not running.",
+    );
+    expect(screen.getByTestId("pane-resume-block")).toHaveTextContent(
+      "Resuming the conversation failed (Claude Code exited with code 1)",
+    );
+    expect(screen.getByTestId("pane-flags")).toHaveTextContent(
+      "With --model opus. Not replayed: --dangerously-skip-permissions.",
+    );
+    expect(screen.queryByTestId("pane-resume")).toBeNull();
+    expect(within(row("s-1")).queryByTestId("row-resume")).toBeNull();
+    expect(within(row("s-1")).getByTestId("session-status")).toHaveTextContent(
+      "Not resumed: Resume failed",
+    );
+    expect(within(row("s-2")).queryByTestId("row-resume")).toBeNull();
+
+    fireEvent.click(screen.getByTestId("resume-all"));
+    expect(view.of("s-1")?.startDetached).not.toHaveBeenCalled();
+    // Never even given a terminal.
+    expect(view.of("s-2")?.startDetached.mock.calls ?? []).toEqual([]);
+    expect(view.of("s-3")?.startDetached).toHaveBeenCalledExactlyOnceWith("resume");
+
+    fireEvent.click(screen.getByTestId("pane-start-fresh"));
+    expect(view.of("s-1")?.startDetached).toHaveBeenCalledExactlyOnceWith("fresh");
+  });
+
+  it("can be resumed anyway, once, and say which conversation they follow", async () => {
+    const view = await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "claude",
+            state: { status: "dormant" },
+            claudeSessionId: "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
+            resumeBlock: { kind: "conversationNotFound", message: "It seems gone." },
+          }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    expect(screen.getByTestId("pane-conversation")).toHaveTextContent(
+      "Conversation: 0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
+    );
+    fireEvent.click(screen.getByTestId("pane-copy-conversation"));
+    fireEvent.click(screen.getByTestId("pane-retry-resume"));
+    await waitFor(() => {
+      expect(view.of("s-1")?.startDetached).toHaveBeenCalledExactlyOnceWith("resume");
+    });
+    expect(view.callsOf("retryResume")).toEqual([["s-1"]]);
+    expect(view.callsOf("writeClipboardText")).toEqual([["0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10"]]);
+  });
+
+  it("show the conversation followed before starting fresh", async () => {
+    await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "claude",
+            state: { status: "dormant" },
+            previousClaudeSessionId: "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
+          }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    expect(screen.getByTestId("pane-conversation")).toHaveTextContent(
+      "Earlier conversation: 5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
+    );
+    // Nothing stops it: there is nothing to overrule.
+    expect(screen.queryByTestId("pane-retry-resume")).toBeNull();
+  });
+
+  it("open a shell in the folder of an elevated command instead of running it", async () => {
+    const view = await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "background",
+            command: "sudo tail -f /var/log/system.log",
+            cwd: "/work/ops",
+            state: { status: "dormant" },
+            resumeBlock: {
+              kind: "elevated",
+              message: "This command runs with elevated privileges.",
+            },
+          }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    expect(screen.queryByTestId("pane-start-fresh")).toBeNull();
+    fireEvent.click(screen.getByTestId("pane-open-shell"));
+    await waitFor(() => {
+      expect(view.callsOf("createSession")).toEqual([
+        [{ kind: "shell", cwd: "/work/ops", show: true }],
+      ]);
+    });
+    expect(view.of("s-1")?.startDetached).not.toHaveBeenCalled();
+  });
+
   it("leave the banner once dismissed", async () => {
     await renderApp(restored());
 

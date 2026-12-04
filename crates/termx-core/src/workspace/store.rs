@@ -54,6 +54,15 @@
 //! Each of these logs one warning. The [`MAX_BACKUPS`] newest copies are
 //! kept.
 //!
+//! # Only for the user
+//!
+//! The file names folders and commands, so only the user may read it: on
+//! Unix it has mode `0600`, and on Windows an access list with one entry,
+//! for the current user, that inherits nothing from its folder. A new file
+//! is written that way from the start. The files of an older termx, and
+//! the copies of the table above, are brought to it when the primary
+//! instance opens the directory ([`restrict_to_owner`]).
+//!
 //! # Versions
 //!
 //! The file has a `version`. [`CURRENT_VERSION`] is what this build
@@ -74,6 +83,7 @@ use serde_json::Value;
 use super::layout::Layout;
 use super::model::{SessionKey, SessionKind, now_ms};
 use super::project::{GitInfo, Project};
+use super::resume::ResumeBlock;
 use crate::diagnostics::tracing::{debug, warn};
 use crate::pty::lock;
 
@@ -212,6 +222,38 @@ pub struct StoredSession {
     /// The identifier of the Claude Code conversation, when it is known.
     #[serde(default)]
     pub claude_session_id: Option<String>,
+    /// The conversation followed before a new one was started in its
+    /// place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous_claude_session_id: Option<String>,
+    /// The launch flags of Claude Code that are replayed: only those
+    /// [`filter_resume_args`](super::resume::filter_resume_args) keeps.
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_texts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub resume_args: Vec<String>,
+    /// The names of the launch flags that are not replayed.
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_texts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dropped_flags: Vec<String>,
+    /// Why the session will not be resumed, when it is something termx
+    /// cannot see again by looking: see
+    /// [`ResumeBlock::is_remembered`](super::resume::ResumeBlock::is_remembered).
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_block",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resume_block: Option<ResumeBlock>,
+    /// Whether the session was started while termx ran as root or as an
+    /// elevated administrator: it is never resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elevated: bool,
 }
 
 /// Everything that is remembered between two runs.
@@ -348,6 +390,7 @@ impl Store {
         };
 
         remove_stale_temporaries(dir);
+        restrict_state_files(dir);
         match load(dir, migrations, current) {
             Ok((state, bytes)) => {
                 prune_backups(dir);
@@ -756,8 +799,11 @@ fn set_aside(path: &Path, label: &str, moved: bool) -> Result<(), String> {
     let result = if moved {
         fs::rename(path, &backup)
     } else {
+        // A copy takes the permissions of the file, which an older termx
+        // may have left open.
         fs::copy(path, &backup).map(|_| ())
-    };
+    }
+    .and_then(|()| restrict_to_owner(&backup));
     result.map_err(|error| {
         warn!(error = %error, "the state file could not be backed up; it is left alone and nothing will be saved");
         format!("the state file could not be backed up: {error}")
@@ -847,6 +893,340 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Makes `path` readable and writable by the current user only: mode
+/// `0600` on Unix; on Windows, an access list with a single entry giving
+/// the current user full control, protected from what the folder would
+/// pass on (`D:P(A;;FA;;;<user>)`).
+///
+/// # Errors
+///
+/// The error of the system.
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(windows)]
+    {
+        windows_acl::restrict_to_owner(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Creates `path`, which must not exist, for writing, readable by the
+/// user only from the start: mode `0600` on Unix, the access list of
+/// [`restrict_to_owner`] on Windows. Where that access list cannot be
+/// built, the file is created as the folder makes it, and a warning is
+/// logged once per run: the state is still saved.
+fn create_private(path: &Path) -> io::Result<File> {
+    #[cfg(windows)]
+    {
+        match windows_acl::create_private(path) {
+            Ok(file) => return Ok(file),
+            // The file was not created: fall back to a plain one.
+            Err(error) if error.kind() != io::ErrorKind::AlreadyExists => {
+                warn_once_unprotected(&error);
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+/// Logs, once per run, that state files cannot be made private.
+fn warn_once_unprotected(error: &io::Error) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        warn!(error = %error, "the state files cannot be made private to the user");
+    }
+}
+
+/// Whether `name` is one of the files termx keeps in its state directory
+/// with what the state file holds: the state file and its copies.
+fn holds_state(name: &str) -> bool {
+    name == STATE_FILE || backup_time(name).is_some()
+}
+
+/// Brings the state file and its copies to [`restrict_to_owner`]: those of
+/// an older termx may be readable by others. Only called by the instance
+/// that holds the lock. A failure is logged, and saving goes on: the next
+/// save writes a file that is restricted from the start.
+fn restrict_state_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !holds_state(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let path = entry.path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::symlink_metadata(&path).is_ok_and(|metadata| {
+                !metadata.is_file() || metadata.permissions().mode() & 0o077 == 0
+            }) {
+                continue;
+            }
+        }
+        if let Err(error) = restrict_to_owner(&path) {
+            warn_once_unprotected(&error);
+        }
+    }
+}
+
+/// The access list of the files of the state on Windows.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows_acl {
+    use std::fs::File;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::FromRawHandle;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::{GENERIC_WRITE, INVALID_HANDLE_VALUE, LocalFree};
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertSecurityDescriptorToStringSecurityDescriptorW, ConvertSidToStringSidW,
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, ConvertStringSidToSidW,
+        GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR, PSID, SECURITY_ATTRIBUTES,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE,
+    };
+
+    /// The access list, in SDDL, for the user `sid`.
+    pub(super) fn sddl_for(sid: &str) -> String {
+        format!("D:P(A;;FA;;;{sid})")
+    }
+
+    fn wide(path: &Path) -> Vec<u16> {
+        path.as_os_str().encode_wide().chain(Some(0)).collect()
+    }
+
+    /// A security descriptor whose access list gives the current user full
+    /// control, and nobody else anything, inheriting nothing.
+    struct OwnerOnly {
+        descriptor: PSECURITY_DESCRIPTOR,
+        sid: String,
+    }
+
+    impl OwnerOnly {
+        fn new() -> io::Result<Self> {
+            let sid = crate::socket::current_user_sid()?;
+            let sddl: Vec<u16> = sddl_for(&sid).encode_utf16().chain(Some(0)).collect();
+            let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+            // SAFETY: the string is terminated; the descriptor is freed in
+            // `drop`.
+            let converted = unsafe {
+                ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                    sddl.as_ptr(),
+                    SDDL_REVISION_1,
+                    &raw mut descriptor,
+                    std::ptr::null_mut(),
+                )
+            };
+            if converted == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(Self { descriptor, sid })
+        }
+
+        /// The access list, which lives as long as `self`.
+        fn dacl(&self) -> io::Result<*mut ACL> {
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut dacl: *mut ACL = std::ptr::null_mut();
+            // SAFETY: a valid descriptor; the list points into it.
+            let read = unsafe {
+                GetSecurityDescriptorDacl(
+                    self.descriptor,
+                    &raw mut present,
+                    &raw mut dacl,
+                    &raw mut defaulted,
+                )
+            };
+            if read == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if present == 0 {
+                return Err(io::Error::other("the access list was not built"));
+            }
+            Ok(dacl)
+        }
+    }
+
+    impl Drop for OwnerOnly {
+        fn drop(&mut self) {
+            // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+            unsafe { LocalFree(self.descriptor.cast()) };
+        }
+    }
+
+    /// Creates `path`, which must not exist, for writing, with the access
+    /// list of [`OwnerOnly`] from the start.
+    pub(super) fn create_private(path: &Path) -> io::Result<File> {
+        let owner = OwnerOnly::new()?;
+        let attributes = SECURITY_ATTRIBUTES {
+            nLength: u32::try_from(std::mem::size_of::<SECURITY_ATTRIBUTES>()).unwrap_or(0),
+            lpSecurityDescriptor: owner.descriptor,
+            bInheritHandle: 0,
+        };
+        let name = wide(path);
+        // SAFETY: a terminated path and attributes that point at a
+        // descriptor alive for the duration of the call.
+        let handle = unsafe {
+            CreateFileW(
+                name.as_ptr(),
+                GENERIC_WRITE,
+                FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+                &raw const attributes,
+                CREATE_NEW,
+                FILE_ATTRIBUTE_NORMAL,
+                std::ptr::null_mut(),
+            )
+        };
+        if handle == INVALID_HANDLE_VALUE {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: a handle just opened, owned by nothing else.
+        Ok(unsafe { File::from_raw_handle(handle) })
+    }
+
+    pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
+        let owner = OwnerOnly::new()?;
+        // Nothing to write when it is already so.
+        if is_owner_only(path, &owner.sid) {
+            return Ok(());
+        }
+        let dacl = owner.dacl()?;
+        let name = wide(path);
+        // SAFETY: a terminated path and a list that lives in `owner` for
+        // the duration of the call.
+        let status = unsafe {
+            SetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                dacl,
+                std::ptr::null(),
+            )
+        };
+        if status == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::from_raw_os_error(status.cast_signed()))
+        }
+    }
+
+    /// Whether the access list of `path` is protected and has one entry:
+    /// full control for `sid`. The system may add flags of its own (`AI`)
+    /// and writes a well-known user by its alias (`LA`).
+    pub(super) fn is_owner_only(path: &Path, sid: &str) -> bool {
+        let Some(dacl) = dacl_of(path) else {
+            return false;
+        };
+        let ace = dacl
+            .strip_suffix(')')
+            .and_then(|rest| rest.split_once('('))
+            .map(|(_, ace)| ace.to_owned());
+        dacl.starts_with("D:P")
+            && dacl.matches('(').count() == 1
+            && ace.is_some_and(|ace| {
+                ace.strip_prefix("A;;FA;;;")
+                    .is_some_and(|trustee| sid_of(trustee).as_deref() == Some(sid))
+            })
+    }
+
+    /// The SID, as text, of a trustee of SDDL: a SID or an alias.
+    pub(super) fn sid_of(trustee: &str) -> Option<String> {
+        let wide: Vec<u16> = trustee.encode_utf16().chain(Some(0)).collect();
+        let mut sid: PSID = std::ptr::null_mut();
+        // SAFETY: a terminated string; the SID is freed below.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut sid) } == 0 {
+            return None;
+        }
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: a valid SID; the text is freed below.
+        let converted = unsafe { ConvertSidToStringSidW(sid, &raw mut text) };
+        // SAFETY: a terminated string allocated by the system, and the SID.
+        unsafe {
+            let string = (converted != 0).then(|| {
+                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+                let string = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                LocalFree(text.cast());
+                string
+            });
+            LocalFree(sid);
+            string
+        }
+    }
+
+    /// The access list of `path`, in SDDL. `None` when it cannot be read.
+    pub(super) fn dacl_of(path: &Path) -> Option<String> {
+        let name = wide(path);
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: a terminated path; the descriptor is freed below.
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                name.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut descriptor,
+            )
+        };
+        if status != 0 {
+            return None;
+        }
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: a descriptor from the system; the text is freed below.
+        let converted = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &raw mut text,
+                std::ptr::null_mut(),
+            )
+        };
+        // SAFETY: a terminated string allocated by the system, and the
+        // descriptor.
+        unsafe {
+            let sddl = (converted != 0).then(|| {
+                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+                let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                LocalFree(text.cast());
+                sddl
+            });
+            LocalFree(descriptor.cast());
+            sddl
+        }
+    }
+}
+
 /// Removes what a save that was interrupted left behind. Only called by
 /// the instance that holds the lock, so no save can be in progress.
 fn remove_stale_temporaries(dir: &Path) {
@@ -897,15 +1277,9 @@ fn write_atomic_with(
     ));
 
     let written = (|| {
-        let mut options = OpenOptions::new();
-        options.write(true).create_new(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            // The file names folders and commands: it is the user's alone.
-            options.mode(0o600);
-        }
-        let mut file = options.open(&temporary)?;
+        // The file names folders and commands: it is the user's alone,
+        // from its creation. A rename keeps that.
+        let mut file = create_private(&temporary)?;
         let (first, second) = bytes.split_at(bytes.len() / 2);
         file.write_all(first)?;
         checkpoint(Stage::PartlyWritten).map_err(Crash::wrap)?;
@@ -1023,6 +1397,20 @@ mod tests {
             created_at: 1_000,
             last_activity_at: 2_000,
             claude_session_id: (kind == SessionKind::Claude).then(|| "abc-123".to_owned()),
+            previous_claude_session_id: None,
+            resume_args: if kind == SessionKind::Claude {
+                vec!["--model".to_owned(), "opus".to_owned()]
+            } else {
+                Vec::new()
+            },
+            dropped_flags: if kind == SessionKind::Claude {
+                vec!["--dangerously-skip-permissions".to_owned()]
+            } else {
+                Vec::new()
+            },
+            resume_block: (kind == SessionKind::Claude)
+                .then(|| ResumeBlock::resume_failed("Claude Code exited with code 1")),
+            elevated: false,
         }
     }
 
@@ -1130,6 +1518,79 @@ mod tests {
             .mode();
 
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_files_left_readable_by_others_are_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let (store, _) = Store::open(dir.path());
+            store.save(&sample()).unwrap();
+        }
+        // As an older termx, or a copy, may have left them.
+        let open = fs::Permissions::from_mode(0o644);
+        let backup = dir.path().join("state.v1-0000000000001-0.json");
+        fs::copy(dir.path().join(STATE_FILE), &backup).unwrap();
+        let other = dir.path().join("notes.txt");
+        fs::write(&other, "not termx's").unwrap();
+        for path in [dir.path().join(STATE_FILE), backup.clone(), other.clone()] {
+            fs::set_permissions(&path, open.clone()).unwrap();
+        }
+
+        let (_store, state) = Store::open(dir.path());
+
+        assert_eq!(state, sample());
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.path().join(STATE_FILE)), 0o600);
+        assert_eq!(mode(&backup), 0o600);
+        // Only the files of the state are touched.
+        assert_eq!(mode(&other), 0o644);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secondary_instance_changes_no_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+        first.save(&sample()).unwrap();
+        let path = dir.path().join(STATE_FILE);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let (second, _) = Store::open(dir.path());
+
+        assert_eq!(*second.mode(), PersistenceMode::Secondary);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_state_file_is_private_to_the_user_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let (store, _) = Store::open(dir.path());
+            store.save(&sample()).unwrap();
+        }
+        let sid = crate::socket::current_user_sid().unwrap();
+        let private = |path: &Path| windows_acl::is_owner_only(path, &sid);
+        let path = dir.path().join(STATE_FILE);
+        assert!(private(&path), "{:?}", windows_acl::dacl_of(&path));
+
+        // A file an older termx wrote, which inherits the access list of
+        // its folder, is brought to it when the state is opened.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, encode(&sample(), 1).unwrap()).unwrap();
+        assert!(!private(&path), "{:?}", windows_acl::dacl_of(&path));
+        let (_store, state) = Store::open(dir.path());
+        assert_eq!(state, sample());
+        assert!(private(&path), "{:?}", windows_acl::dacl_of(&path));
     }
 
     #[test]
