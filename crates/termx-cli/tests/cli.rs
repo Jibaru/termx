@@ -183,16 +183,16 @@ fn keys_are_listed_and_reserved_keys_refused() {
         "{}",
         stderr(&reserved)
     );
-    let set = termx.run(&["keys", "set", "toggle_sidebar", "Ctrl+Shift+K"]);
+    let set = termx.run(&["keys", "set", "toggle_sidebar", "Ctrl+Shift+J"]);
     assert_eq!(set.status.code(), Some(0), "{}", stderr(&set));
     assert!(
-        stdout(&set).contains("-> \"ctrl+shift+k\""),
+        stdout(&set).contains("-> \"ctrl+shift+j\""),
         "{}",
         stdout(&set)
     );
     let reset = termx.run(&["keys", "reset", "toggle_sidebar"]);
     assert!(
-        stdout(&reset).contains("\"ctrl+shift+k\" ->"),
+        stdout(&reset).contains("\"ctrl+shift+j\" ->"),
         "{}",
         stdout(&reset)
     );
@@ -210,7 +210,7 @@ fn every_change_the_command_makes_is_asked_as_a_tool() {
         &["theme", "set", "termx-light"],
         &["theme", "preview", "termx-dark"],
         &["theme", "keep"],
-        &["keys", "set", "toggle_sidebar", "ctrl+shift+k"],
+        &["keys", "set", "toggle_sidebar", "ctrl+shift+j"],
         &["keys", "reset", "toggle_sidebar"],
     ] {
         let _ = termx.run(args);

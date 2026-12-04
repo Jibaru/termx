@@ -272,12 +272,12 @@ fn themes_are_previewed_then_kept_and_keys_checked() {
     assert!(text(&reserved).contains("reserved"), "{}", text(&reserved));
     let bound = client.call(
         "set_keybinding",
-        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+k" }),
+        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+j" }),
     );
     assert_eq!(bound["isError"], false, "{bound}");
     let listed = client.call("list_keybindings", json!({}));
     assert!(
-        text(&listed).contains("toggle_sidebar: ctrl+shift+k"),
+        text(&listed).contains("toggle_sidebar: ctrl+shift+j"),
         "{}",
         text(&listed)
     );
@@ -375,7 +375,7 @@ fn every_change_the_tools_make_is_asked_as_a_tool() {
     client.call("end_theme_preview", json!({ "keep": true }));
     client.call(
         "set_keybinding",
-        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+k" }),
+        json!({ "action": "toggle_sidebar", "key": "ctrl+shift+j" }),
     );
     client.finish();
 

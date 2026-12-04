@@ -61,7 +61,7 @@ tell the user to run Claude Code in a termx terminal.
 - "Bind Cmd+Shift+K to clear": `list_keybindings`, look for an action
   that clears the terminal; if there is none, say termx has no such action
   rather than binding another one. Otherwise
-  `set_keybinding action=<that action> key="cmd+shift+k"` (`ctrl+shift+k`
+  `set_keybinding action=<that action> key="cmd+shift+j"` (`ctrl+shift+j`
   on Windows and Linux).
 - "Turn off done notifications": `get_config key=alerts` shows what each
   status sets off (`done_notify`, `done_badge`, `done_sound`, and the same

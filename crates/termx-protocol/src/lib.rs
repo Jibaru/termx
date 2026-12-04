@@ -219,7 +219,7 @@ pub enum Op {
     KeybindingSet {
         /// The action (`new_session`, `toggle_sidebar`...).
         action: String,
-        /// The chord (`cmd+shift+k`, `none`); `None` for the default.
+        /// The chord (`cmd+shift+j`, `none`); `None` for the default.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         key: Option<String>,
     },
