@@ -8,8 +8,35 @@ use termx_protocol::hook::Target;
 use termx_protocol::{ErrorKind, Op, Request, Response, WireError, client};
 
 /// How long termx may take to answer. Changing the configuration writes a
-/// file; nothing takes longer than that.
+/// file; nothing takes longer than that, but the operations that wait
+/// ([`deadline`]).
 pub const TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How long termx may take to answer `op`: [`TIMEOUT`], and for the
+/// operations that wait, as long as they may wait and [`TIMEOUT`] more.
+#[must_use]
+pub fn deadline(op: &Op) -> Duration {
+    use termx_protocol::control::{
+        DEFAULT_WAIT_SECONDS, MAX_SEND_KEYS, MAX_WAIT_SECONDS, SEND_CONFIRM_SECONDS,
+    };
+    match op {
+        Op::SessionWait {
+            timeout_seconds, ..
+        } => {
+            let seconds = timeout_seconds
+                .unwrap_or(DEFAULT_WAIT_SECONDS)
+                .clamp(1, MAX_WAIT_SECONDS);
+            TIMEOUT + Duration::from_secs(u64::from(seconds))
+        }
+        // The user's answer, then the keys typed one at a time.
+        Op::SessionSend { .. } => {
+            TIMEOUT
+                + Duration::from_secs(u64::from(SEND_CONFIRM_SECONDS))
+                + Duration::from_millis(50) * u32::try_from(MAX_SEND_KEYS).unwrap_or(u32::MAX)
+        }
+        _ => TIMEOUT,
+    }
+}
 
 /// What a program outside termx is told.
 pub const OUTSIDE_TERMX: &str = "not running inside termx: this talks to the termx window it runs in, \
@@ -70,10 +97,11 @@ impl Termx {
     ///
     /// [`Failure::Unreachable`] or [`Failure::Refused`].
     pub fn ask(&self, op: Op) -> Result<Response, Failure> {
+        let timeout = deadline(&op);
         let line = Request::new(&self.target.ticket, op)
             .from_session(&self.target.session)
             .to_line();
-        let response = client::send(&self.target.socket, line, TIMEOUT)
+        let response = client::send(&self.target.socket, line, timeout)
             .map_err(|error| Failure::Unreachable(error.to_string()))?;
         if response.ok {
             return Ok(response);

@@ -18,8 +18,9 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termx_protocol::control::{
-    ConfigChange, ConfigPatch, ConfigValue, Keybindings, Problem, Schema, SessionCreated, Sessions,
-    Severity, ThemePreview, Themes, Validation,
+    ConfigChange, ConfigPatch, ConfigValue, Keybindings, Problem, Schema, SessionCapture,
+    SessionCreated, SessionRenamed, SessionSent, SessionWaited, Sessions, Severity, ThemePreview,
+    Themes, Validation, WaitOutcome,
 };
 use termx_protocol::service::{ConfigError, ConfigService};
 use termx_protocol::{ErrorKind, Op, Response, WireError};
@@ -584,6 +585,98 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
                 },
             )?)?;
             Ok(Printed::new(json, created.session.id))
+        }
+        SessionCommand::Rename { title } => {
+            let (renamed, json) =
+                result::<SessionRenamed>(&ask(termx, Op::SessionRename { title })?)?;
+            Ok(Printed::new(json, renamed.session.title))
+        }
+        SessionCommand::Read { session, lines } => {
+            let (read, json) = result::<SessionCapture>(&ask(
+                termx,
+                Op::SessionRead {
+                    session,
+                    lines: Some(lines),
+                },
+            )?)?;
+            let mut text = read.scrollback;
+            if !text.is_empty() {
+                text.push('\n');
+            }
+            text.push_str(&read.screen);
+            Ok(Printed::new(json, text))
+        }
+        SessionCommand::Wait {
+            session,
+            state,
+            pattern,
+            timeout,
+        } => {
+            let (waited, json) = result::<SessionWaited>(&ask(
+                termx,
+                Op::SessionWait {
+                    session,
+                    state,
+                    pattern,
+                    timeout_seconds: Some(timeout),
+                },
+            )?)?;
+            let mut printed = Printed::new(json, describe_wait(&waited));
+            if waited.outcome == WaitOutcome::TimedOut {
+                printed.status = EXIT_FAILED;
+            }
+            Ok(printed)
+        }
+        SessionCommand::Send {
+            session,
+            text,
+            keys,
+        } => {
+            let (sent, json) = result::<SessionSent>(&ask(
+                termx,
+                Op::SessionSend {
+                    session,
+                    text,
+                    keys,
+                },
+            )?)?;
+            Ok(Printed::new(
+                json,
+                format!("typed into {}", sent.session.id),
+            ))
+        }
+    }
+}
+
+/// What a wait saw, in a few words.
+#[must_use]
+pub fn describe_wait(waited: &SessionWaited) -> String {
+    let agent = waited
+        .session
+        .as_ref()
+        .and_then(|session| session.agent.clone());
+    match waited.outcome {
+        WaitOutcome::State => format!(
+            "the agent is {}",
+            agent.unwrap_or_else(|| "in that state".to_owned())
+        ),
+        WaitOutcome::Changed => format!(
+            "the session changed: {}{}",
+            waited
+                .session
+                .as_ref()
+                .map_or("closed", |session| session.status.as_str()),
+            agent
+                .map(|agent| format!(", agent {agent}"))
+                .unwrap_or_default()
+        ),
+        WaitOutcome::Matched => {
+            format!("matched: {}", waited.matched.as_deref().unwrap_or_default())
+        }
+        WaitOutcome::Exited => "the program of the session ended".to_owned(),
+        WaitOutcome::Closed => "the session was closed".to_owned(),
+        WaitOutcome::TimedOut => {
+            format!("nothing happened in {} s", waited.waited_ms.div_ceil(1000))
         }
     }
 }
