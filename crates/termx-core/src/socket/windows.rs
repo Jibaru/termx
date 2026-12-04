@@ -185,7 +185,7 @@ impl Drop for Security {
 }
 
 /// The SID of the user of this process, as text (`S-1-5-21-...`).
-fn current_user_sid() -> io::Result<String> {
+pub(crate) fn current_user_sid() -> io::Result<String> {
     let mut token: HANDLE = std::ptr::null_mut();
     // SAFETY: plain call; the handle is closed below.
     if unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &raw mut token) } == 0 {

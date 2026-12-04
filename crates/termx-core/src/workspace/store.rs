@@ -54,6 +54,15 @@
 //! Each of these logs one warning. The [`MAX_BACKUPS`] newest copies are
 //! kept.
 //!
+//! # Only for the user
+//!
+//! The file names folders and commands, so only the user may read it: on
+//! Unix it has mode `0600`, and on Windows an access list with one entry,
+//! for the current user, that inherits nothing from its folder. A new file
+//! is written that way from the start. The files of an older termx, and
+//! the copies of the table above, are brought to it when the primary
+//! instance opens the directory ([`restrict_to_owner`]).
+//!
 //! # Versions
 //!
 //! The file has a `version`. [`CURRENT_VERSION`] is what this build
@@ -348,6 +357,7 @@ impl Store {
         };
 
         remove_stale_temporaries(dir);
+        restrict_state_files(dir);
         match load(dir, migrations, current) {
             Ok((state, bytes)) => {
                 prune_backups(dir);
@@ -756,8 +766,11 @@ fn set_aside(path: &Path, label: &str, moved: bool) -> Result<(), String> {
     let result = if moved {
         fs::rename(path, &backup)
     } else {
+        // A copy takes the permissions of the file, which an older termx
+        // may have left open.
         fs::copy(path, &backup).map(|_| ())
-    };
+    }
+    .and_then(|()| restrict_to_owner(&backup));
     result.map_err(|error| {
         warn!(error = %error, "the state file could not be backed up; it is left alone and nothing will be saved");
         format!("the state file could not be backed up: {error}")
@@ -847,6 +860,195 @@ fn write_replacing(path: &Path, bytes: &[u8]) -> io::Result<()> {
     written
 }
 
+/// Makes `path` readable and writable by the current user only: mode
+/// `0600` on Unix; on Windows, an access list with a single entry giving
+/// the current user full control, protected from what the folder would
+/// pass on (`D:P(A;;FA;;;<user>)`).
+///
+/// # Errors
+///
+/// The error of the system.
+pub fn restrict_to_owner(path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o600))
+    }
+    #[cfg(windows)]
+    {
+        windows_acl::restrict_to_owner(path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = path;
+        Ok(())
+    }
+}
+
+/// Whether `name` is one of the files termx keeps in its state directory
+/// with what the state file holds: the state file and its copies.
+fn holds_state(name: &str) -> bool {
+    name == STATE_FILE || backup_time(name).is_some()
+}
+
+/// Brings the state file and its copies to [`restrict_to_owner`]: those of
+/// an older termx may be readable by others. Only called by the instance
+/// that holds the lock. A failure is logged, and saving goes on: the next
+/// save writes a file that is restricted from the start.
+fn restrict_state_files(dir: &Path) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.filter_map(Result::ok) {
+        if !holds_state(&entry.file_name().to_string_lossy()) {
+            continue;
+        }
+        let path = entry.path();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            if fs::symlink_metadata(&path).is_ok_and(|metadata| {
+                !metadata.is_file() || metadata.permissions().mode() & 0o077 == 0
+            }) {
+                continue;
+            }
+        }
+        if let Err(error) = restrict_to_owner(&path) {
+            warn!(
+                file = %entry.file_name().to_string_lossy(),
+                error = %error,
+                "a state file could not be made private to the user"
+            );
+        }
+    }
+}
+
+/// The access list of the files of the state on Windows.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+mod windows_acl {
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::path::Path;
+
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Authorization::{
+        ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1, SE_FILE_OBJECT,
+        SetNamedSecurityInfoW,
+    };
+    use windows_sys::Win32::Security::{
+        ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl,
+        PROTECTED_DACL_SECURITY_INFORMATION, PSECURITY_DESCRIPTOR,
+    };
+
+    /// The access list, in SDDL, for the user `sid`.
+    pub(super) fn sddl_for(sid: &str) -> String {
+        format!("D:P(A;;FA;;;{sid})")
+    }
+
+    pub(super) fn restrict_to_owner(path: &Path) -> io::Result<()> {
+        let sid = crate::socket::current_user_sid()?;
+        let sddl: Vec<u16> = sddl_for(&sid).encode_utf16().chain(Some(0)).collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: the string is terminated; the descriptor is freed below.
+        let converted = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
+                sddl.as_ptr(),
+                SDDL_REVISION_1,
+                &raw mut descriptor,
+                std::ptr::null_mut(),
+            )
+        };
+        if converted == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let result = (|| {
+            let mut present = 0;
+            let mut defaulted = 0;
+            let mut dacl: *mut ACL = std::ptr::null_mut();
+            // SAFETY: a valid descriptor; the list points into it.
+            let read = unsafe {
+                GetSecurityDescriptorDacl(
+                    descriptor,
+                    &raw mut present,
+                    &raw mut dacl,
+                    &raw mut defaulted,
+                )
+            };
+            if read == 0 || present == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+            // SAFETY: a terminated path and a list that lives in
+            // `descriptor` for the duration of the call.
+            let status = unsafe {
+                SetNamedSecurityInfoW(
+                    wide.as_ptr(),
+                    SE_FILE_OBJECT,
+                    DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
+                    std::ptr::null_mut(),
+                    std::ptr::null_mut(),
+                    dacl,
+                    std::ptr::null(),
+                )
+            };
+            if status == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::from_raw_os_error(status.cast_signed()))
+            }
+        })();
+        // SAFETY: allocated by ConvertStringSecurityDescriptorToSecurityDescriptorW.
+        unsafe { LocalFree(descriptor.cast()) };
+        result
+    }
+
+    /// The access list of `path`, in SDDL.
+    #[cfg(test)]
+    pub(super) fn dacl_of(path: &Path) -> String {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertSecurityDescriptorToStringSecurityDescriptorW, GetNamedSecurityInfoW,
+        };
+
+        let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
+        let mut descriptor: PSECURITY_DESCRIPTOR = std::ptr::null_mut();
+        // SAFETY: a terminated path; the descriptor is freed below.
+        let status = unsafe {
+            GetNamedSecurityInfoW(
+                wide.as_ptr(),
+                SE_FILE_OBJECT,
+                DACL_SECURITY_INFORMATION,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &raw mut descriptor,
+            )
+        };
+        assert_eq!(status, 0, "GetNamedSecurityInfoW failed");
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: a descriptor from the system; the text is freed below.
+        let converted = unsafe {
+            ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor,
+                SDDL_REVISION_1,
+                DACL_SECURITY_INFORMATION,
+                &raw mut text,
+                std::ptr::null_mut(),
+            )
+        };
+        assert_ne!(converted, 0);
+        // SAFETY: a terminated string allocated by the system.
+        unsafe {
+            let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+            let sddl = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+            LocalFree(text.cast());
+            LocalFree(descriptor.cast());
+            sddl
+        }
+    }
+}
+
 /// Removes what a save that was interrupted left behind. Only called by
 /// the instance that holds the lock, so no save can be in progress.
 fn remove_stale_temporaries(dir: &Path) {
@@ -906,6 +1108,10 @@ fn write_atomic_with(
             options.mode(0o600);
         }
         let mut file = options.open(&temporary)?;
+        // On Windows the file gets its access list before anything is in
+        // it; a rename keeps it.
+        #[cfg(windows)]
+        restrict_to_owner(&temporary)?;
         let (first, second) = bytes.split_at(bytes.len() / 2);
         file.write_all(first)?;
         checkpoint(Stage::PartlyWritten).map_err(Crash::wrap)?;
@@ -1130,6 +1336,87 @@ mod tests {
             .mode();
 
         assert_eq!(mode & 0o777, 0o600);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn state_files_left_readable_by_others_are_made_private() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let (store, _) = Store::open(dir.path());
+            store.save(&sample()).unwrap();
+        }
+        // As an older termx, or a copy, may have left them.
+        let open = fs::Permissions::from_mode(0o644);
+        let backup = dir.path().join("state.v1-0000000000001-0.json");
+        fs::copy(dir.path().join(STATE_FILE), &backup).unwrap();
+        let other = dir.path().join("notes.txt");
+        fs::write(&other, "not termx's").unwrap();
+        for path in [dir.path().join(STATE_FILE), backup.clone(), other.clone()] {
+            fs::set_permissions(&path, open.clone()).unwrap();
+        }
+
+        let (_store, state) = Store::open(dir.path());
+
+        assert_eq!(state, sample());
+        let mode = |path: &Path| fs::metadata(path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode(&dir.path().join(STATE_FILE)), 0o600);
+        assert_eq!(mode(&backup), 0o600);
+        // Only the files of the state are touched.
+        assert_eq!(mode(&other), 0o644);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_secondary_instance_changes_no_permission() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let (first, _) = Store::open(dir.path());
+        first.save(&sample()).unwrap();
+        let path = dir.path().join(STATE_FILE);
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o640)).unwrap();
+
+        let (second, _) = Store::open(dir.path());
+
+        assert_eq!(*second.mode(), PersistenceMode::Secondary);
+        assert_eq!(
+            fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o640
+        );
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_state_file_is_private_to_the_user_on_windows() {
+        let dir = tempfile::tempdir().unwrap();
+        {
+            let (store, _) = Store::open(dir.path());
+            store.save(&sample()).unwrap();
+        }
+        let sid = crate::socket::current_user_sid().unwrap();
+        // Protected (nothing inherited from the folder), one entry: full
+        // control for the user. The system may add flags of its own to
+        // the list, such as `AI`.
+        let private = |path: &Path| {
+            let dacl = windows_acl::dacl_of(path);
+            dacl.starts_with("D:P")
+                && dacl.matches('(').count() == 1
+                && dacl.contains(&format!("(A;;FA;;;{sid})"))
+        };
+        let path = dir.path().join(STATE_FILE);
+        assert!(private(&path), "{}", windows_acl::dacl_of(&path));
+
+        // A file an older termx wrote, which inherits the access list of
+        // its folder, is brought to it when the state is opened.
+        fs::remove_file(&path).unwrap();
+        fs::write(&path, encode(&sample(), 1).unwrap()).unwrap();
+        assert!(!private(&path), "{}", windows_acl::dacl_of(&path));
+        let (_store, state) = Store::open(dir.path());
+        assert_eq!(state, sample());
+        assert!(private(&path), "{}", windows_acl::dacl_of(&path));
     }
 
     #[test]
