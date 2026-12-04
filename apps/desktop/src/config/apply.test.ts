@@ -12,7 +12,6 @@ import {
   bindingsOf,
   fontStack,
   hoverSettingsOf,
-  notificationSettingsOf,
   paletteOf,
   sidebarOf,
   terminalConfigOf,
@@ -143,7 +142,6 @@ describe("the configuration of the window", () => {
     changed.terminal.cursor_style = "bar";
     changed.terminal.copy_on_select = true;
     changed.terminal.osc52_write = false;
-    changed.notifications = { enabled: false, on_done: true };
     changed.sidebar = { width: 900, visible: false };
     const terminal = terminalConfigOf(changed, themes.dark);
     expect(terminal).toMatchObject({
@@ -154,7 +152,6 @@ describe("the configuration of the window", () => {
       copyOnSelect: true,
       allowOsc52Write: false,
     });
-    expect(notificationSettingsOf(changed)).toEqual({ waiting: false, done: true });
     expect(sidebarOf(changed)).toEqual({ width: 520, visible: false });
   });
 
@@ -185,7 +182,7 @@ describe("the configuration of the window", () => {
       "shell",
       "editor",
       "preview",
-      "notifications",
+      "alerts",
       "sidebar",
       "keybindings",
       "log",

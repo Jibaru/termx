@@ -15,7 +15,7 @@ import { reportError } from "../lib/errorReporting";
 import type { ConfigChangeOp, ConfigView, ResolvedTheme, ThemeListing } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import { describeCommandError } from "../workspace/describe";
-import { useConfigView, useWorkbench, useWorkbenchContext } from "../workspace/context";
+import { useConfigView, useUi, useWorkbench, useWorkbenchContext } from "../workspace/context";
 import { Modal } from "./Modal";
 
 /**
@@ -71,7 +71,11 @@ function useChange() {
 export function SettingsDialog() {
   const workbench = useWorkbench();
   const view = useConfigView();
-  const [current, setCurrent] = useState(SECTIONS[0]?.key ?? "theme");
+  const { dialog } = useUi();
+  const asked = dialog.kind === "settings" ? dialog.section : undefined;
+  const [current, setCurrent] = useState(
+    SECTIONS.find((candidate) => candidate.key === asked)?.key ?? SECTIONS[0]?.key ?? "theme",
+  );
   const { problems, change, say } = useChange();
   const section = SECTIONS.find((candidate) => candidate.key === current) ?? SECTIONS[0];
 

@@ -1,7 +1,7 @@
 import { attentionQueue } from "../attention/agent";
 import { AttentionMonitor } from "../attention/monitor";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
-import { NotificationPrefs } from "../attention/notificationPrefs";
+import { AlertPrefs } from "../attention/alertPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
 import { NO_UPDATES, type UpdatesBackend } from "../updates/backend";
 import { UpdateStore } from "../updates/updateStore";
@@ -78,7 +78,7 @@ export type DialogState =
   /** Asks before removing the Claude Code integration. */
   | { kind: "claudeRemove" }
   /** The settings: `config.toml`, as a form. */
-  | { kind: "settings" };
+  | { kind: "settings"; section?: string };
 
 /** Something said once: `id` tells two equal texts apart. */
 export interface Message {
@@ -139,8 +139,8 @@ export class Workbench {
   readonly claude: ClaudeIntegrationStore;
   /** `config.toml`, as the Rust side read it. */
   readonly config: ConfigStore;
-  /** When to send OS notifications. */
-  readonly notificationPrefs: NotificationPrefs;
+  /** What each status sets off: notifications, the badge, sounds. */
+  readonly alertPrefs: AlertPrefs;
   /** Whether the system shows them. */
   readonly notificationPermission: NotificationPermissionStore;
   /** Notifications, the badge and announcements about sessions that wait. */
@@ -164,13 +164,13 @@ export class Workbench {
   ) {
     this.claude = new ClaudeIntegrationStore(options.claude ?? NO_CLAUDE);
     this.config = new ConfigStore(options.config ?? NO_CONFIG);
-    this.notificationPrefs = new NotificationPrefs(this.config);
+    this.alertPrefs = new AlertPrefs(this.config);
     this.focus = options.focus ?? windowFocusSource();
     this.notificationPermission = new NotificationPermissionStore(this.claude.backend);
     this.attention = new AttentionMonitor({
       workspace,
       claude: this.claude,
-      prefs: this.notificationPrefs,
+      prefs: this.alertPrefs,
       focus: this.focus,
       announce: this.announce,
     });
@@ -221,8 +221,11 @@ export class Workbench {
     this.setUi({ dialog: { kind: "newSession" } });
   };
 
-  openSettings = (): void => {
-    this.setUi({ dialog: { kind: "settings" } });
+  /** Opens the settings, at `section` (`alerts`) when given. */
+  openSettings = (section?: string): void => {
+    this.setUi({
+      dialog: section === undefined ? { kind: "settings" } : { kind: "settings", section },
+    });
   };
 
   /** Keeps the width the sidebar was dragged to, in `config.toml`. */

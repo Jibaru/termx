@@ -1,24 +1,78 @@
 import { NO_CONFIG } from "../config/backend";
 import { ConfigStore } from "../config/configStore";
 import { reportError } from "../lib/errorReporting";
-import type { ConfigChangeOp } from "../lib/ipc";
+import type { AlertsConfig, ConfigChangeOp } from "../lib/ipc";
 
 /**
- * When termx sends an OS notification about a session: when it needs the
- * user (on by default), and when it is done (off by default). They are
- * `notifications.enabled` and `notifications.on_done` of `config.toml`.
+ * What each status of a session sets off, from `[alerts]` of `config.toml`:
+ * a notification of the system, a count on the badge of the app icon, a
+ * short sound. `notifications.enabled` and `notifications.on_done` of
+ * termx 0.1 are read by the Rust side as the keys that replaced them.
  */
-export interface NotificationSettings {
-  /** "Notify me when a session needs me". */
-  waiting: boolean;
-  /** Also when a session is done. */
-  done: boolean;
+
+/** The statuses that alert: waiting for the user, done, failed. */
+export type AlertKind = "waiting" | "done" | "error";
+
+export const ALERT_KINDS: readonly AlertKind[] = ["waiting", "done", "error"];
+
+/** What a status sets off. */
+export interface AlertRule {
+  /** A notification of the system. */
+  notify: boolean;
+  /** A count on the badge of the app icon. */
+  badge: boolean;
+  /** A short sound. */
+  sound: boolean;
 }
 
-const DEFAULTS: NotificationSettings = { waiting: true, done: false };
+export interface AlertSettings {
+  waiting: AlertRule;
+  done: AlertRule;
+  error: AlertRule;
+  /** 0 (silent) to 100. */
+  soundVolume: number;
+}
 
-export class NotificationPrefs {
-  private settings: NotificationSettings = DEFAULTS;
+/** The defaults of `config.toml`. */
+export const DEFAULT_ALERTS: AlertSettings = {
+  waiting: { notify: true, badge: true, sound: false },
+  done: { notify: false, badge: true, sound: false },
+  error: { notify: true, badge: true, sound: false },
+  soundVolume: 60,
+};
+
+/** The settings `[alerts]` says. */
+export function alertSettingsOf(alerts: AlertsConfig | undefined): AlertSettings {
+  if (!alerts) return DEFAULT_ALERTS;
+  const rule = (kind: AlertKind): AlertRule => ({
+    notify: alerts[`${kind}_notify`],
+    badge: alerts[`${kind}_badge`],
+    sound: alerts[`${kind}_sound`],
+  });
+  const volume = Number.isFinite(alerts.sound_volume) ? alerts.sound_volume : 60;
+  return {
+    waiting: rule("waiting"),
+    done: rule("done"),
+    error: rule("error"),
+    soundVolume: Math.min(100, Math.max(0, volume)),
+  };
+}
+
+function sameRule(a: AlertRule, b: AlertRule): boolean {
+  return a.notify === b.notify && a.badge === b.badge && a.sound === b.sound;
+}
+
+function sameSettings(a: AlertSettings, b: AlertSettings): boolean {
+  return ALERT_KINDS.every((kind) => sameRule(a[kind], b[kind])) && a.soundVolume === b.soundVolume;
+}
+
+/** Whether any status sends a notification of the system. */
+export function notifiesAtAll(settings: AlertSettings): boolean {
+  return ALERT_KINDS.some((kind) => settings[kind].notify);
+}
+
+export class AlertPrefs {
+  private settings: AlertSettings = DEFAULT_ALERTS;
   private readonly listeners = new Set<() => void>();
 
   /** Without a configuration, the settings live as long as the window. */
@@ -30,12 +84,11 @@ export class NotificationPrefs {
   private readonly follow = (): void => {
     const view = this.config.getView();
     if (!view) return;
-    const { enabled, on_done } = view.effective.config.notifications;
-    this.update({ waiting: enabled, done: on_done });
+    this.update(alertSettingsOf(view.effective.config.alerts));
   };
 
-  private update(settings: NotificationSettings): void {
-    if (settings.waiting === this.settings.waiting && settings.done === this.settings.done) return;
+  private update(settings: AlertSettings): void {
+    if (sameSettings(settings, this.settings)) return;
     this.settings = settings;
     for (const listener of this.listeners) listener();
   }
@@ -47,19 +100,17 @@ export class NotificationPrefs {
     };
   };
 
-  get = (): NotificationSettings => this.settings;
+  get = (): AlertSettings => this.settings;
 
-  /** Changes them at once, and in `config.toml`. */
-  set = (change: Partial<NotificationSettings>): void => {
-    this.update({ ...this.settings, ...change });
+  /** Changes what `kind` sets off, at once and in `config.toml`. */
+  set = (kind: AlertKind, change: Partial<AlertRule>): void => {
+    this.update({ ...this.settings, [kind]: { ...this.settings[kind], ...change } });
     if (!this.config.getView()?.available) return;
-    const changes: ConfigChangeOp[] = [];
-    if (change.waiting !== undefined) {
-      changes.push({ op: "set", key: "notifications.enabled", value: change.waiting });
-    }
-    if (change.done !== undefined) {
-      changes.push({ op: "set", key: "notifications.on_done", value: change.done });
-    }
+    const changes: ConfigChangeOp[] = Object.entries(change).map(([field, value]) => ({
+      op: "set",
+      key: `alerts.${kind}_${field}`,
+      value,
+    }));
     if (changes.length === 0) return;
     this.config
       .set(changes)
@@ -68,7 +119,7 @@ export class NotificationPrefs {
         if (!result.applied) this.follow();
       })
       .catch((error: unknown) => {
-        reportError("notification-prefs", error);
+        reportError("alert-prefs", error);
         this.follow();
       });
   };

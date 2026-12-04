@@ -13,8 +13,10 @@ import {
   COOLDOWN_MS,
   describeNotification,
   SETTLE_MS,
+  SOUND_GAP_MS,
 } from "./monitor";
-import { NotificationPrefs } from "./notificationPrefs";
+import { AlertPrefs } from "./alertPrefs";
+import type { AlertKind } from "./alertPrefs";
 
 const NOW = Date.parse("2026-11-27T12:00:00Z");
 
@@ -81,8 +83,9 @@ async function setup(
   const store = new WorkspaceStore(fake.backend);
   const claude = options.claude ?? fakeClaude();
   const integration = new ClaudeIntegrationStore(claude.backend);
-  const prefs = new NotificationPrefs();
+  const prefs = new AlertPrefs();
   const announced: string[] = [];
+  const sounds: [AlertKind, number][] = [];
   const focus = manualFocusSource(options.focused ?? true);
   const monitor = new AttentionMonitor({
     workspace: store,
@@ -90,6 +93,7 @@ async function setup(
     prefs,
     focus,
     announce: (text) => announced.push(text),
+    sound: (kind, volume) => sounds.push([kind, volume]),
   });
   monitor.start();
   await store.start();
@@ -104,6 +108,7 @@ async function setup(
     notifications,
     badges,
     announced,
+    sounds,
     prefs,
     integration,
     claude,
@@ -347,15 +352,16 @@ describe("notifications", () => {
   it("respect the toggle, and say nothing at all of done unless asked", async () => {
     const view = await setup({ focused: false });
 
-    view.prefs.set({ waiting: false });
+    view.prefs.set("waiting", { notify: false });
     view.update(waitingFor("s-2"));
     view.update(claudeSession("s-3", { agent: agent("done") }));
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(view.notifications()).toEqual([]);
-    // The badge still counts.
-    expect(view.badges().at(-1)).toBe(1);
+    // The badge still counts: the wait, and the done not seen.
+    expect(view.badges().at(-1)).toBe(2);
 
-    view.prefs.set({ waiting: true, done: true });
+    view.prefs.set("waiting", { notify: true });
+    view.prefs.set("done", { notify: true });
     view.update(claudeSession("s-1", { agent: agent("done") }));
     await vi.advanceTimersByTimeAsync(SETTLE_MS);
     expect(view.notifications()).toEqual([
@@ -447,7 +453,7 @@ describe("what programs report themselves", () => {
 
   it("notify an error like a done, and never one the user has seen", async () => {
     const view = await setup({ focused: false, claude: fakeClaude(NO_PLUGIN) });
-    view.prefs.set({ waiting: true, done: true });
+    view.prefs.set("done", { notify: true });
 
     view.update(claudeSession("s-2", { agent: reported("working", null) }));
     view.update(claudeSession("s-3", { agent: reported("working", null) }));
@@ -511,5 +517,129 @@ describe("the badge", () => {
     view.update({ ...claudeSession("s-1"), title: "renamed" });
 
     expect(view.badges()).toEqual([0, 2, 3, 2]);
+  });
+});
+
+describe("alerts per status", () => {
+  const finished = (id: string, status: "done" | "error") =>
+    claudeSession(id, { agent: agent(status, Date.now()) });
+
+  /** Takes `s-2` from working to `status`, and lets it settle. */
+  async function reach(view: Awaited<ReturnType<typeof setup>>, status: string) {
+    if (status === "done" || status === "error") {
+      view.update(finished("s-2", status));
+    } else {
+      view.update(waitingFor("s-2", status));
+    }
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+  }
+
+  const MATRIX: { status: string; kind: AlertKind }[] = [
+    { status: "waitingForPermission", kind: "waiting" },
+    { status: "done", kind: "done" },
+    { status: "error", kind: "error" },
+  ];
+  const CHOICES = [
+    { notify: false, sound: false },
+    { notify: true, sound: false },
+    { notify: false, sound: true },
+    { notify: true, sound: true },
+  ];
+
+  for (const { status, kind } of MATRIX) {
+    for (const choice of CHOICES) {
+      it(`${kind}: notify ${String(choice.notify)}, sound ${String(choice.sound)}`, async () => {
+        const view = await setup({ focused: false });
+        for (const other of ["waiting", "done", "error"] as const) {
+          view.prefs.set(other, { notify: false, sound: false });
+        }
+        view.prefs.set(kind, choice);
+
+        await reach(view, status);
+
+        expect(view.notifications()).toHaveLength(choice.notify ? 1 : 0);
+        expect(view.sounds).toEqual(choice.sound ? [[kind, 60]] : []);
+        // Once per wait, whatever happens next.
+        await vi.advanceTimersByTimeAsync(COOLDOWN_MS * 2);
+        expect(view.notifications()).toHaveLength(choice.notify ? 1 : 0);
+        expect(view.sounds).toHaveLength(choice.sound ? 1 : 0);
+      });
+    }
+  }
+
+  it("by default: a notification for a wait and an error, none for a done, no sound", async () => {
+    const view = await setup({ focused: false });
+
+    view.update(finished("s-2", "done"));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+    expect(view.notifications()).toEqual([]);
+    view.update(finished("s-3", "error"));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+    expect(view.notifications()).toEqual([
+      { title: "Task s-3", body: "Error · app", sessionId: "s-3" },
+    ]);
+    view.update(waitingFor("s-2"));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+    expect(view.notifications()).toHaveLength(2);
+    expect(view.sounds).toEqual([]);
+  });
+
+  it("play one sound for a burst, the loudest, at the volume set", async () => {
+    const view = await setup({ focused: false });
+    view.prefs.set("waiting", { sound: true });
+    view.prefs.set("error", { sound: true });
+
+    view.update(finished("s-2", "error"), waitingFor("s-3"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(view.sounds).toEqual([["waiting", 60]]);
+  });
+
+  it("never play sounds closer than the gap, and never late", async () => {
+    const view = await setup({ focused: false });
+    view.prefs.set("waiting", { notify: false, sound: true });
+
+    view.update(waitingFor("s-2"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    view.update(waitingFor("s-3"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(view.sounds).toHaveLength(1);
+    // The second wait is not played once the gap is over.
+    await vi.advanceTimersByTimeAsync(SOUND_GAP_MS);
+    expect(view.sounds).toHaveLength(1);
+  });
+
+  it("play no sound for a session on screen, nor at volume 0", async () => {
+    const view = await setup({ focused: true });
+    view.prefs.set("waiting", { sound: true });
+
+    // s-1 is on screen.
+    view.update(waitingFor("s-1"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(view.sounds).toEqual([]);
+
+    const quiet = await setup({ focused: false });
+    quiet.prefs.set("waiting", { sound: true });
+    // As `alerts.sound_volume = 0` in the file.
+    quiet.prefs.get().soundVolume = 0;
+    quiet.update(waitingFor("s-2"));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+    expect(quiet.sounds).toEqual([]);
+  });
+
+  it("count on the badge what each status counts, until seen", async () => {
+    const view = await setup({ focused: false });
+
+    view.update(waitingFor("s-1"), finished("s-2", "done"), finished("s-3", "error"));
+    expect(view.badges().at(-1)).toBe(3);
+
+    view.prefs.set("done", { badge: false });
+    expect(view.badges().at(-1)).toBe(2);
+    view.prefs.set("waiting", { badge: false });
+    expect(view.badges().at(-1)).toBe(1);
+
+    // Seen: the error no longer counts.
+    view.update(claudeSession("s-3", { agent: { ...agent("error", Date.now()), seen: true } }));
+    expect(view.badges().at(-1)).toBe(0);
   });
 });

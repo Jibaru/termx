@@ -5,7 +5,7 @@ import type { ClaudeChange } from "../lib/ipc";
 import {
   useClaudeIntegration,
   useNotificationPermission,
-  useNotificationSettings,
+  useAlertSettings,
   useUi,
   useWorkbench,
 } from "../workspace/context";
@@ -535,7 +535,7 @@ export function ClaudeStatus() {
  */
 export function NotificationSettingsPanel() {
   const workbench = useWorkbench();
-  const settings = useNotificationSettings();
+  const settings = useAlertSettings();
   const { permission, test, cooling } = useNotificationPermission();
   const store = workbench.notificationPermission;
   const unavailable = test === "sending" || cooling;
@@ -546,9 +546,9 @@ export function NotificationSettingsPanel() {
         <input
           type="checkbox"
           data-testid="notify-waiting"
-          checked={settings.waiting}
+          checked={settings.waiting.notify}
           onChange={(event) => {
-            workbench.notificationPrefs.set({ waiting: event.target.checked });
+            workbench.alertPrefs.set("waiting", { notify: event.target.checked });
           }}
         />
         When a session needs me
@@ -557,13 +557,34 @@ export function NotificationSettingsPanel() {
         <input
           type="checkbox"
           data-testid="notify-done"
-          checked={settings.done}
+          checked={settings.done.notify}
           onChange={(event) => {
-            workbench.notificationPrefs.set({ done: event.target.checked });
+            workbench.alertPrefs.set("done", { notify: event.target.checked });
           }}
         />
-        Also when it’s done
+        When it’s done
       </label>
+      <label className="toggle">
+        <input
+          type="checkbox"
+          data-testid="notify-error"
+          checked={settings.error.notify}
+          onChange={(event) => {
+            workbench.alertPrefs.set("error", { notify: event.target.checked });
+          }}
+        />
+        When it fails
+      </label>
+      <button
+        type="button"
+        className="link-button notification-more"
+        data-testid="notify-more"
+        onClick={() => {
+          workbench.openSettings("alerts");
+        }}
+      >
+        Badge and sounds…
+      </button>
       <button
         type="button"
         className="button button-small notification-test"
