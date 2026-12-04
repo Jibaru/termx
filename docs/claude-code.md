@@ -1,9 +1,16 @@
 # Claude Code in termx
 
 termx shows what each Claude Code session it hosts is doing: working,
-waiting for your permission, waiting for your answer, or done. It learns
-it from a small Claude Code plugin of its own, which it installs only if
-you say yes. Without the plugin termx is a plain terminal for Claude Code.
+waiting for your permission, a sign-in or your answer, done, or failed. It
+learns it from two places, and needs neither:
+
+- a small Claude Code plugin of its own, whose hooks report each event of
+  Claude Code, which it installs only if you say yes;
+- what Claude Code (2.1.295 and later), or any other program, writes about
+  itself in its own output: the Program Status Protocol, `OSC 7501`. See
+  [Programs that report their own status](#programs-that-report-their-own-status).
+
+Without either, termx is a plain terminal for Claude Code.
 
 ## What installing changes
 
@@ -98,14 +105,16 @@ before the skill and the MCP server existed gets them.
 
 ## Notifications
 
-When a session starts to wait for you, termx shows a notification of the
-system, once the wait lasted two seconds, and at most one every 30 seconds
+When a session starts to wait for you (its Claude Code, through the plugin
+or the protocol, or any program through the protocol), termx shows a
+notification of the system, once the wait lasted two seconds, and at most one every 30 seconds
 per session. There is none for a session shown in a pane while the termx
 window is in front: it is already in front of you, and moving to another
 pane changes nothing. If you switch to another application, hide termx, or
 the session leaves every pane while it still waits, the notification comes
-then. "Done" notifications are off until you turn them
-on, with the bell at the bottom of the sidebar.
+then. "Done" notifications (and those of a program that
+reports an error) are off until you turn them on, with the bell at the
+bottom of the sidebar, and never come for a session you have already seen.
 
 On macOS termx asks the system for permission when you install the
 integration (or before its first notification). If you said no, or turned
@@ -113,14 +122,101 @@ termx off in System Settings › Notifications, the bottom of the sidebar
 says so, with a link to those settings. **Send test notification**, behind
 the bell, asks for one at once, to check.
 
-## When termx does not know
+## Programs that report their own status
+
+A program can tell its terminal what it is doing by writing an escape
+sequence, `ESC ] 7501 ; … ST`, in its output: the Program Status Protocol.
+Claude Code does since 2.1.295 (its changelog says terminals that implement
+the protocol can show whether it is working, waiting on you or done; it
+does not say more about what it sends). termx reads it in the output of
+every session, Claude Code, shell or background command, whether or not the
+plugin is installed, and leaves it in the output, where xterm.js ignores it.
+
+What termx understands:
+
+| The program says                       | termx shows              |
+| -------------------------------------- | ------------------------ |
+| `state=working`                        | Working                  |
+| `state=blocked` with `kind=permission` | Needs permission         |
+| `state=blocked` with `kind=auth`       | Needs sign-in, as loud   |
+| `state=blocked` with `kind=question`   | Waiting for input        |
+| `state=blocked` with no kind           | Waiting for input        |
+| `state=done`                           | Done                     |
+| `state=error`                          | Error, in red            |
+| `state=idle`                           | Idle, neutral            |
+| `state=clear`                          | Removes what it reported |
+
+With it, `progress` (0 to 100) shows as a ring that fills and a percentage,
+`msg` as one line under the row of the session and in the header of its
+pane, and `app` (the name of the program) next to it. A program can report
+for several parts of its work at once with `id` (`build`, `build/test`): the
+part that matters most to you speaks for the session (a part that waits
+first, then one that failed, then one that works, then one that is done).
+Clearing a part clears the parts beneath it. termx keeps at most 256 parts
+per terminal, dropping the one updated least recently.
+
+termx answers a program that asks whether it speaks the protocol
+(`ESC ] 7501 ; ? ST`), with the states and kinds above, and nothing else
+from a report is ever written back to the program. The changelog of Claude
+Code does not say whether it asks before it reports; termx works either
+way.
+
+### Untrusted output
+
+Whatever a program prints is untrusted, so termx refuses a report whole when
+it is longer than 4096 bytes, when a field is longer than its limit, when
+its text (`msg`, `title`) is not valid base64 of UTF-8, or when that text
+holds a control character. The message it shows has the characters that
+could reorder or hide text removed, is cut to 200 characters, and is only
+ever shown as text, never as HTML. Notifications say what termx knows in
+its own words ("Waiting for you to sign in"), with the name of the session,
+and never the program's message; a program is held to the same limits as
+Claude Code (see [Notifications](#notifications)), so it cannot notify more
+than once per wait, nor more often than once every 30 seconds per session.
+
+## The plugin and the protocol together
+
+When both report, termx shows the most recent news: the time of a hook is
+when it ran, the time of a report is when termx read it from the output. A
+hook that ran before the last report never replaces it, even when it
+arrives later (hooks run in processes of their own and can arrive out of
+order), and a report never replaces a newer hook. Only a hook that says
+what the agent does counts as news. A state of the hooks that termx no
+longer vouches for (below) never hides a report. When one side has nothing
+to say, the other is shown.
+
+The plugin is still what gives termx the conversation to resume, and the
+process of Claude Code to watch.
+
+## How long a state lasts
+
+- **Working and waiting** end when the program's process exits, when the
+  process of Claude Code that the hooks named is gone, or when the shell
+  prints a new prompt, if it marks its prompts (`OSC 133;A`, which shells
+  with shell integration print). The plugin's state ends the same way.
+- **Done and Error** stay, even after the process exits, until you have
+  seen the session: you pressed a key in its terminal (the answers the
+  terminal itself gives a program do not count), or clicked into its pane,
+  or showed it in the focused pane. They are then dimmed, and ask for
+  nothing, until the next report.
+- **Idle** stays until it is replaced, and goes with the process.
+- A full reset of the terminal clears everything a program reported.
+  Stopping or restarting the session forgets everything. Nothing of it is
+  saved.
+
+The protocol has no heartbeat: a program says what it does once, and that
+holds until it says something else or one of the rules above applies.
+
+### When termx does not know
 
 While Claude asks for permission, the row says so until the tool runs,
 the turn ends, or you answer in the terminal (Enter, a number, or Escape).
 
-termx never guesses from the screen. If a session said it was working and
-then nothing is heard and nothing is printed for 60 seconds, or the Claude
-Code process is gone without saying goodbye, the state becomes _unknown_.
-It also resets when the session stops or restarts, and is never saved:
-after a restart, sessions show no agent state until Claude Code reports
-again.
+termx never guesses from the screen. The hooks say nothing when you
+interrupt Claude Code, so a state that comes from the plugin alone keeps
+one safety net: if it says it is working and then nothing is heard and
+nothing is printed for 60 seconds, the state becomes _unknown_. This net is
+off for a session whose program has reported through the protocol since it
+started: that program says _idle_ when it is interrupted, and needs no
+guess. Whatever the source, when the Claude Code process the hooks named is
+gone without saying goodbye, what the hooks said becomes _unknown_.

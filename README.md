@@ -163,9 +163,11 @@ to the new release instead. Turn the checks off with `updates.check = false`
    folder and choose **Claude Code**.
 3. The first time termx finds Claude Code, a banner asks whether it may install
    its Claude Code plugin, and shows the exact entries it would add to your
-   Claude Code settings before you agree. The plugin is what tells termx which
-   session is working, waiting for you or done. Nothing is installed if you say
-   no; [Claude Code in termx](docs/claude-code.md) says exactly what it changes.
+   Claude Code settings before you agree. The plugin tells termx which
+   session is working, waiting for you or done; Claude Code 2.1.295 and later
+   also says so in its own output, which termx reads without the plugin.
+   Nothing is installed if you say no; [Claude Code in termx](docs/claude-code.md)
+   says exactly what it changes.
 4. Start more sessions the same way, or press
    <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>N</kbd>
    (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>) for another Claude Code
@@ -188,10 +190,17 @@ long ago it last printed something.
 For Claude Code, each row also shows what its agent is doing, with an icon of
 its own:
 
-- **Working**: Claude is on what you asked.
+- **Working**: Claude is on what you asked, with its progress when it says.
 - **Needs permission**: it waits for you to allow a command or an edit.
+- **Needs sign-in**: it waits for you to sign in or type a password.
 - **Waiting for input**: it asked you a question, or its turn failed.
 - **Done**: its turn ended, and it waits for your next message.
+- **Error**: it failed.
+
+Any other program can report the same way, in a shell or a background
+command, through the Program Status Protocol (`OSC 7501`): termx shows its
+state, its progress and its one-line message, with or without the Claude Code
+plugin. See [Claude Code in termx](docs/claude-code.md#programs-that-report-their-own-status).
 
 Drag rows and groups to reorder them, double-click a row or press
 <kbd>F2</kbd> to rename it, and split the main area into panes to watch several
