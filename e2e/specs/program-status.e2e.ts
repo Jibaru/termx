@@ -16,7 +16,7 @@ describe("what a program reports about itself", () => {
   interface Slot {
     status?: string;
     progress?: string;
-    seen?: string;
+    seen?: string | null;
     attention?: string;
     message: string | null;
     /** Elements inside the message: there must be none. */
@@ -107,7 +107,8 @@ describe("what a program reports about itself", () => {
     await report(`state=working:msg=${base64("a\nb")}`);
     await report("state=error");
     const error = await waitForSlot("the error", (each) => each.status === "error");
-    expect(error.seen).toBeUndefined();
+    // WebDriver sends a missing attribute back as null.
+    expect(error.seen ?? null).toBeNull();
 
     // The program exits; the error stays until the user presses a key in
     // the terminal, then it is dimmed.
