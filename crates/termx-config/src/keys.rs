@@ -279,7 +279,7 @@ pub const ACTIONS: &[Action] = &[
         "openActivity",
         "Open the activity inbox",
         Some("cmd+shift+i"),
-        Some("ctrl+shift+i"),
+        Some("ctrl+shift+l"),
     ),
     global(
         "open_settings",

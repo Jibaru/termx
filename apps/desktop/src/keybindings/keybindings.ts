@@ -167,9 +167,11 @@ export function defaultBindings(platform: Platform): Binding[] {
     // `nextWaitingSession` has no key of its own: it is in the menu, and a
     // key can be given to it in the configuration.
     // Cmd+. cycles the filter of the sidebar (Ctrl+Shift+. elsewhere: Ctrl+.
-    // alone is read by some programs); I for inbox.
+    // alone is read by some programs). The inbox is Shift+Cmd+I, I for inbox;
+    // elsewhere Ctrl+Shift+L, L for list: Ctrl+Shift+I opens the developer
+    // tools of WebView2 and WebKitGTK in debug builds.
     global("cycleActivityFilter", chord("Period")),
-    global("openActivity", chord("KeyI", mac ? { shift: true } : {})),
+    global("openActivity", mac ? chord("KeyI", { shift: true }) : chord("KeyL")),
     { command: "renameSession", chord: { code: "F2" }, scope: "outside-terminal" },
     // Cmd+, as in every Mac application; Ctrl+, elsewhere, which no
     // terminal program reads.

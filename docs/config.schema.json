@@ -462,13 +462,13 @@
         },
         "open_activity": {
           "$ref": "#/$defs/KeyBinding",
-          "description": "Open the activity inbox. Default: cmd+shift+i on macOS, ctrl+shift+i on Windows and Linux.",
+          "description": "Open the activity inbox. Default: cmd+shift+i on macOS, ctrl+shift+l on Windows and Linux.",
           "title": "Open the activity inbox",
           "x-termx-command": "openActivity",
           "x-termx-defaults": {
-            "linux": "ctrl+shift+i",
+            "linux": "ctrl+shift+l",
             "macos": "cmd+shift+i",
-            "windows": "ctrl+shift+i"
+            "windows": "ctrl+shift+l"
           },
           "x-termx-scope": "global"
         },
