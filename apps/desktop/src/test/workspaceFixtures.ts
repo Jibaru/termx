@@ -25,6 +25,7 @@ export function session(id: SessionId, overrides: Partial<Session> = {}): Sessio
     lastActivityAt: 1_000,
     agent: null,
     claudeSessionId: null,
+    previousClaudeSessionId: null,
     warning: null,
     resumeArgs: [],
     droppedFlags: [],

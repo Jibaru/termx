@@ -70,6 +70,7 @@ macro_rules! command_handlers {
             crate::commands::workspace::recent_folder_forget,
             crate::commands::session::session_create,
             crate::commands::session::session_create_sibling,
+            crate::commands::session::session_retry_resume,
             crate::commands::session::session_rename,
             crate::commands::session::session_reorder,
             crate::commands::session::project_reorder,

@@ -1494,6 +1494,12 @@ body {
   font-size: 12px;
 }
 
+.conversation-id {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  user-select: all;
+}
+
 .empty-pane {
   display: flex;
   flex: 1;

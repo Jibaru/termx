@@ -766,6 +766,54 @@ describe("restored sessions", () => {
     expect(view.of("s-1")?.startDetached).toHaveBeenCalledExactlyOnceWith("fresh");
   });
 
+  it("can be resumed anyway, once, and say which conversation they follow", async () => {
+    const view = await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "claude",
+            state: { status: "dormant" },
+            claudeSessionId: "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
+            resumeBlock: { kind: "conversationNotFound", message: "It seems gone." },
+          }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    expect(screen.getByTestId("pane-conversation")).toHaveTextContent(
+      "Conversation: 0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
+    );
+    fireEvent.click(screen.getByTestId("pane-copy-conversation"));
+    fireEvent.click(screen.getByTestId("pane-retry-resume"));
+    await waitFor(() => {
+      expect(view.of("s-1")?.startDetached).toHaveBeenCalledExactlyOnceWith("resume");
+    });
+    expect(view.callsOf("retryResume")).toEqual([["s-1"]]);
+    expect(view.callsOf("writeClipboardText")).toEqual([["0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10"]]);
+  });
+
+  it("show the conversation followed before starting fresh", async () => {
+    await renderApp(
+      workspace(
+        [
+          session("s-1", {
+            kind: "claude",
+            state: { status: "dormant" },
+            previousClaudeSessionId: "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
+          }),
+        ],
+        { layout: singlePane("s-1") },
+      ),
+    );
+
+    expect(screen.getByTestId("pane-conversation")).toHaveTextContent(
+      "Earlier conversation: 5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
+    );
+    // Nothing stops it: there is nothing to overrule.
+    expect(screen.queryByTestId("pane-retry-resume")).toBeNull();
+  });
+
   it("open a shell in the folder of an elevated command instead of running it", async () => {
     const view = await renderApp(
       workspace(

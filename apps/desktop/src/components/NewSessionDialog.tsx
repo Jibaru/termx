@@ -284,9 +284,11 @@ export function NewSessionDialog() {
                 }}
               />
               <span className="field-hint" id="claude-flags-hint">
-                Used as typed for this start. When the session resumes, only --model,
-                --fallback-model, --permission-mode, --add-dir, --disallowedTools and --verbose are
-                used again; flags that skip permissions are never replayed.
+                This first start runs exactly as typed, these flags included. When the session
+                resumes or restarts, only --model, --fallback-model, --permission-mode, --add-dir,
+                --disallowedTools and --verbose are used again, and flags that skip permissions
+                never are. Note that --add-dir with --permission-mode acceptEdits replays a write
+                permission over those folders every time.
               </span>
             </label>
           </div>

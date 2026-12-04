@@ -13,6 +13,7 @@ import {
   type CommandError,
   createSession,
   createSiblingSession,
+  retryResume,
   describeError,
   exportDiagnostics,
   focusPane,
@@ -199,6 +200,7 @@ describe("session commands", () => {
       show: false,
     });
     expect(await createSiblingSession("s-abc")).toEqual(session("s-new"));
+    await retryResume("s-abc");
     await renameSession("s-abc", "Login work");
     await renameSession("s-abc", null);
     await reorderSession("s-abc", "s-def");
@@ -225,6 +227,7 @@ describe("session commands", () => {
         },
       },
       { command: "session_create_sibling", args: { id: "s-abc" } },
+      { command: "session_retry_resume", args: { id: "s-abc" } },
       { command: "session_rename", args: { id: "s-abc", name: "Login work" } },
       { command: "session_rename", args: { id: "s-abc", name: null } },
       { command: "session_reorder", args: { id: "s-abc", before: "s-def" } },

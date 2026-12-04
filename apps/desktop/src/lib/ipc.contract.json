@@ -1064,6 +1064,7 @@
           "lastActivityAt": 1795716005340,
           "liveCwd": "/work/app-review/src",
           "name": "Login work",
+          "previousClaudeSessionId": "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
           "project": {
             "key": "/work/app",
             "kind": "git",
@@ -1695,6 +1696,7 @@
         "lastActivityAt": 1795716005340,
         "liveCwd": "/work/app-review/src",
         "name": "Login work",
+        "previousClaudeSessionId": "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
         "project": {
           "key": "/work/app",
           "kind": "git",
@@ -1728,6 +1730,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",
@@ -1762,6 +1765,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/app",
           "kind": "git",
@@ -1795,6 +1799,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",
@@ -1831,6 +1836,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",
@@ -1874,6 +1880,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",
@@ -1893,7 +1900,7 @@
       {
         "agent": null,
         "autoTitle": null,
-        "claudeSessionId": null,
+        "claudeSessionId": "7d2e4f61-0a9b-4c3d-b5e6-1f2a3b4c5d6e",
         "command": null,
         "createdAt": 1795700000000,
         "cwd": "/work/notes",
@@ -1904,6 +1911,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",
@@ -1936,6 +1944,7 @@
         "lastActivityAt": 1795700100000,
         "liveCwd": null,
         "name": null,
+        "previousClaudeSessionId": null,
         "project": {
           "key": "/work/notes",
           "kind": "folder",

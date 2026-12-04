@@ -2024,6 +2024,60 @@ fn a_conversation_that_is_gone_is_not_resumed_and_a_new_one_can_start() {
     let session = workspace.session(&id).unwrap();
     assert_eq!(session.resume_block, None);
     assert_eq!(session.claude_session_id, None);
+    // The old one can still be found.
+    assert_eq!(
+        session.previous_claude_session_id.as_deref(),
+        Some(conversation)
+    );
+}
+
+#[test]
+fn the_user_can_try_resuming_anyway_once() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let claude_dir = folders.make("claude-config");
+    let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
+    // Claude Code keeps the conversations of the folder here, without
+    // this one.
+    std::fs::create_dir_all(
+        claude_dir
+            .join("projects")
+            .join(termx_core::workspace::resume::claude_project_folder(&app)),
+    )
+    .unwrap();
+    let mut config = quiet(None);
+    config.claude_dir = Some(claude_dir);
+    let workspace = Workspace::open(config);
+    let id = create(&workspace, SessionKind::Claude, &app).id;
+    workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    workspace
+        .set_claude_session_id(&id, Some(conversation))
+        .unwrap();
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ConversationNotFound { .. }
+        ))
+    ));
+
+    assert!(workspace.retry_resume(&id).unwrap());
+    assert_eq!(block_of(&workspace, &id), None);
+    let launch = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(
+        launch.command,
+        claude_command(&app, &[], Some(conversation), LaunchMode::Resume, &launch)
+    );
+    // Once: the next resume looks again.
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ConversationNotFound { .. }
+        ))
+    ));
+    // Nothing to overrule for a session that is not blocked, nor for an
+    // elevated one.
+    let other = create(&workspace, SessionKind::Claude, &app).id;
+    assert!(!workspace.retry_resume(&other).unwrap());
 }
 
 #[test]

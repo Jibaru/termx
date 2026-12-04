@@ -149,6 +149,24 @@ pub fn session_create_sibling(
     })
 }
 
+/// "Try resuming anyway": takes away the reason the session `id` is not
+/// resumed (a resume that failed, a conversation that seems gone) for the
+/// next resume only. Resolves with whether there was one. An elevated
+/// session cannot be overruled.
+///
+/// # Errors
+///
+/// Fails when the session does not exist.
+#[tauri::command]
+pub fn session_retry_resume(
+    state: State<'_, WorkspaceState>,
+    id: SessionKey,
+) -> CommandResult<bool> {
+    logged("session_retry_resume", || {
+        state.workspace().retry_resume(&id)
+    })
+}
+
 /// Gives a session a name, which wins over any automatic title. `null` or
 /// an empty name removes it.
 ///

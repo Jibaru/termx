@@ -210,6 +210,8 @@ fn running_claude() -> Session {
             1_795_716_005_000,
         )),
         claude_session_id: Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10".to_owned()),
+        // The conversation it followed before the user started fresh.
+        previous_claude_session_id: Some("5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77".to_owned()),
         warning: None,
         // Created with `--model opus --dangerously-skip-permissions`.
         resume_args: vec!["--model".to_owned(), "opus".to_owned()],
@@ -238,6 +240,7 @@ fn dormant_shell() -> Session {
         last_activity_at: 1_795_700_100_000,
         agent: None,
         claude_session_id: None,
+        previous_claude_session_id: None,
         warning: None,
         resume_args: Vec::new(),
         dropped_flags: Vec::new(),
@@ -288,6 +291,7 @@ fn blocked_claude() -> Session {
         id: key("s-blocked"),
         kind: SessionKind::Claude,
         title: "Claude Code".to_owned(),
+        claude_session_id: Some("7d2e4f61-0a9b-4c3d-b5e6-1f2a3b4c5d6e".to_owned()),
         resume_block: Some(ResumeBlock::resume_failed("Claude Code exited with code 1")),
         ..dormant_shell()
     }

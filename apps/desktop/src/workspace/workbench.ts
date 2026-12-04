@@ -531,6 +531,21 @@ export class Workbench {
   };
 
   /**
+   * "Try resuming anyway": the reason the session is not resumed is
+   * overruled once, and it is resumed. If it fails again, it says so again.
+   */
+  retryResume = async (id: SessionId): Promise<void> => {
+    const overruled = await this.run("retry-resume", () => this.backend.retryResume(id));
+    const session = this.session(id);
+    if (overruled && session && !isLive(session)) this.terminals.resume(session);
+  };
+
+  /** Copies a text, such as the identifier of a conversation. */
+  copyText = async (text: string): Promise<void> => {
+    await this.run("copy-text", () => this.backend.writeClipboardText(text));
+  };
+
+  /**
    * Opens a shell in the folder of a session that termx will not start
    * again (an elevated command), for the user to run it themselves.
    */

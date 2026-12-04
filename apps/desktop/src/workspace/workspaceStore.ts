@@ -16,6 +16,8 @@ export interface WorkspaceBackend {
   forgetRecentFolder: typeof ipc.forgetRecentFolder;
   createSession: typeof ipc.createSession;
   createSiblingSession: typeof ipc.createSiblingSession;
+  retryResume: typeof ipc.retryResume;
+  writeClipboardText: typeof ipc.writeClipboardText;
   renameSession: typeof ipc.renameSession;
   reorderSession: typeof ipc.reorderSession;
   reorderProject: typeof ipc.reorderProject;
@@ -42,6 +44,8 @@ export const TAURI_WORKSPACE: WorkspaceBackend = {
   forgetRecentFolder: ipc.forgetRecentFolder,
   createSession: ipc.createSession,
   createSiblingSession: ipc.createSiblingSession,
+  retryResume: ipc.retryResume,
+  writeClipboardText: ipc.writeClipboardText,
   renameSession: ipc.renameSession,
   reorderSession: ipc.reorderSession,
   reorderProject: ipc.reorderProject,

@@ -213,6 +213,10 @@ pub struct Session {
     /// the session, is saved with it, and is needed to resume a dormant
     /// session, which has no agent running.
     pub claude_session_id: Option<String>,
+    /// The conversation the session followed before the user started a
+    /// new one in its place ("Start fresh in this folder"), kept so that
+    /// it can still be found. `None` otherwise.
+    pub previous_claude_session_id: Option<String>,
     /// Something the user should know about the session while it runs,
     /// with a message for them. For now only
     /// [`LaunchUnconfirmed`](LaunchFailure::LaunchUnconfirmed): its shell

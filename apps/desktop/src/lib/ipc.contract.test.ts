@@ -138,6 +138,7 @@ const SESSION_KEYS = {
   lastActivityAt: true,
   agent: true,
   claudeSessionId: true,
+  previousClaudeSessionId: true,
   warning: true,
   resumeArgs: true,
   droppedFlags: true,

@@ -138,12 +138,12 @@ impl WorkspaceState {
                 WorkspaceConfig::in_memory()
             }
         };
-        // To tell that a conversation is gone before resuming it. Only
-        // the names of its files are looked at.
-        config.claude_dir = Some(termx_core::claude::config_dir_from(
-            std::env::var_os("CLAUDE_CONFIG_DIR"),
-            home.as_deref(),
-        ));
+        // To tell that a conversation is gone before resuming it, in the
+        // configuration folder the sessions see: the shell is asked for
+        // `CLAUDE_CONFIG_DIR`, since the environment of a desktop
+        // application lacks what the profile exports. Only the names of
+        // the files are looked at.
+        config.claude_dir_from_shell = true;
         Self::with_workspace(Workspace::open(config), home)
     }
 

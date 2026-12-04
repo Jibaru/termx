@@ -205,6 +205,7 @@ function PaneNotice({ session }: { session: Session }) {
             ? "Resume carries on with its conversation."
             : "Resume starts it again in the same folder."}
           <ReplayedFlags session={session} />
+          <ConversationId label="Earlier conversation" id={session.previousClaudeSessionId} />
         </span>
         <button
           type="button"
@@ -263,13 +264,27 @@ function BlockedNotice({ session }: { session: Session }) {
   const block = session.resumeBlock;
   if (block === null) return null;
   const alternative = resumeAlternative(session);
+  const overrulable = block.kind === "resumeFailed" || block.kind === "conversationNotFound";
   return (
     <div className="pane-notice" data-testid="pane-notice" data-tone="warn" role="status">
       <StatusIcon status="warning" decorative />
       <span data-testid="pane-resume-block" data-kind={block.kind}>
         {block.message}
         <ReplayedFlags session={session} />
+        <ConversationId label="Conversation" id={session.claudeSessionId} />
       </span>
+      {overrulable && (
+        <button
+          type="button"
+          className="button"
+          data-testid="pane-retry-resume"
+          onClick={() => {
+            void workbench.retryResume(session.id);
+          }}
+        >
+          Try resuming anyway
+        </button>
+      )}
       {alternative === "fresh" && (
         <button
           type="button"
@@ -295,6 +310,31 @@ function BlockedNotice({ session }: { session: Session }) {
         </button>
       )}
     </div>
+  );
+}
+
+/**
+ * The identifier of a conversation of Claude Code, which can be copied:
+ * `claude --resume <id>` still finds it from a terminal.
+ */
+function ConversationId({ label, id }: { label: string; id: string | null }) {
+  const workbench = useWorkbench();
+  if (id === null) return null;
+  return (
+    <span className="pane-notice-flags" data-testid="pane-conversation">
+      {" "}
+      {label}: <code className="conversation-id">{id}</code>{" "}
+      <button
+        type="button"
+        className="link-button"
+        data-testid="pane-copy-conversation"
+        onClick={() => {
+          void workbench.copyText(id);
+        }}
+      >
+        Copy
+      </button>
+    </span>
   );
 }
 

@@ -907,6 +907,7 @@ fn a_resume_that_fails_is_never_tried_again() {
         };
         let workspace = Arc::new(Workspace::open(config()));
         workspace.set_agent_channel(channel());
+        workspace.set_hooks_installed(true);
         let mut new = NewSession::new(SessionKind::Claude, setup.project());
         new.claude_args = vec![
             "--model".to_owned(),
@@ -946,6 +947,7 @@ fn a_resume_that_fails_is_never_tried_again() {
         drop(workspace);
         let workspace = Arc::new(Workspace::open(config()));
         workspace.set_agent_channel(channel());
+        workspace.set_hooks_installed(true);
         assert!(matches!(
             workspace.session(&key).unwrap().resume_block,
             Some(ResumeBlock::ResumeFailed { .. })
@@ -963,6 +965,74 @@ fn a_resume_that_fails_is_never_tried_again() {
         assert!(output.contains("stand-in-ran:--model opus"), "{output:?}");
         assert!(!output.contains("dangerously"), "{output:?}");
         assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+        workspace.shutdown();
+    });
+}
+
+#[test]
+fn without_hooks_only_the_file_of_the_conversation_tells_a_failed_resume() {
+    use termx_core::workspace::{ResumeBlock, WorkspaceError};
+
+    guarded(|| {
+        let setup = Setup::new();
+        // Exits with code 7 at once, reporting nothing.
+        setup.install_stand_in();
+        let shell = shells().remove(0);
+        let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
+        let claude_dir = setup.dir.path().join("claude-config");
+        let workspace_with = |claude_dir: Option<PathBuf>| {
+            let mut config = WorkspaceConfig::in_memory();
+            config.launcher = Launcher::new(shell.clone()).claude_program(Setup::STAND_IN);
+            config.claude_dir = claude_dir;
+            let workspace = Arc::new(Workspace::open(config));
+            // A socket, but no plugin: the hooks will not report.
+            workspace.set_agent_channel(Some(termx_core::workspace::AgentChannel {
+                socket: "unused".to_owned(),
+                ticket: "unused".to_owned(),
+            }));
+            let key = workspace
+                .create_session(NewSession::new(SessionKind::Claude, setup.project()))
+                .unwrap()
+                .id;
+            run_again(&workspace, &setup, &key, LaunchMode::Fresh);
+            workspace
+                .set_claude_session_id(&key, Some(conversation))
+                .unwrap();
+            (workspace, key)
+        };
+
+        // Where the conversations are cannot be told: its silence says
+        // nothing, and it is not held against it.
+        let (workspace, key) = workspace_with(None);
+        let (_, exit) = run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert_eq!(exit.code(), Some(7));
+        assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+        workspace.begin_launch(&key, LaunchMode::Resume).unwrap();
+        workspace.shutdown();
+
+        // The file of the conversation is there, and Claude Code did not
+        // write to it: the resume failed.
+        let transcript = claude_dir
+            .join("projects")
+            .join("-somewhere")
+            .join(format!("{conversation}.jsonl"));
+        std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&transcript).unwrap();
+        file.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+            .unwrap();
+        drop(file);
+        let (workspace, key) = workspace_with(Some(claude_dir.clone()));
+        run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert!(matches!(
+            workspace.session(&key).unwrap().resume_block,
+            Some(ResumeBlock::ResumeFailed { .. })
+        ));
+        assert!(matches!(
+            workspace.begin_launch(&key, LaunchMode::Resume),
+            Err(WorkspaceError::ResumeBlocked(
+                ResumeBlock::ResumeFailed { .. }
+            ))
+        ));
         workspace.shutdown();
     });
 }

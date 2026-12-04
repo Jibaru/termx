@@ -129,11 +129,18 @@ pub struct WorkspaceConfig {
     pub agent_check_interval: Duration,
     /// See [`RESUME_FAILURE_WINDOW`].
     pub resume_failure_window: Duration,
-    /// The configuration directory of Claude Code
-    /// ([`claude::Paths::config_dir`](crate::claude::Paths::config_dir)),
+    /// The configuration directory of Claude Code as the sessions see it,
     /// to tell that a conversation is gone before resuming it: see
-    /// [`resume::conversation_on_disk`]. `None` not to look.
+    /// [`resume::conversation_on_disk`]. `None` not to look, unless
+    /// [`claude_dir_from_shell`](Self::claude_dir_from_shell).
     pub claude_dir: Option<PathBuf>,
+    /// Without [`claude_dir`](Self::claude_dir), ask the shell of the
+    /// launcher for it once, when it is first needed
+    /// ([`Shell::claude_config_dir`](super::launch::Shell::claude_config_dir)):
+    /// a desktop application does not have what the shell profile
+    /// exports, and a folder that may not be the one Claude Code uses
+    /// proves nothing.
+    pub claude_dir_from_shell: bool,
     /// Whether termx runs elevated: [`resume::process_is_elevated`],
     /// replaced by tests.
     pub(crate) elevated: fn() -> bool,
@@ -174,6 +181,7 @@ impl WorkspaceConfig {
             agent_check_interval: AGENT_CHECK_INTERVAL,
             resume_failure_window: RESUME_FAILURE_WINDOW,
             claude_dir: None,
+            claude_dir_from_shell: false,
             elevated: resume::process_is_elevated,
             process_running: agent::process_is_running,
             detector: project::detect,
@@ -418,9 +426,13 @@ struct Entry {
     /// saved. `None` once used.
     launch_args: Option<Vec<String>>,
     /// Whether what the session runs is elevated: a background command
-    /// through `sudo` and the like, or anything but a shell started while
-    /// termx ran elevated. See [`resume`].
+    /// through `sudo` and the like, or anything but a shell started by an
+    /// elevated termx. Saved. That termx runs elevated now is not: it only
+    /// holds for this run. See [`resume`].
     elevated: bool,
+    /// The user asked to resume despite a reason not to
+    /// ([`Workspace::retry_resume`]): the next resume is tried once.
+    force_resume: bool,
 }
 
 impl Entry {
@@ -433,6 +445,7 @@ impl Entry {
             agent: Agent::default(),
             launch_args: None,
             elevated: false,
+            force_resume: false,
         }
     }
 
@@ -453,7 +466,14 @@ struct Tracked {
     claude_missing: bool,
     /// Claude Code was asked to resume a conversation.
     resume: bool,
-    /// A hook of Claude Code reported something: it runs.
+    /// Claude Code was expected to report in, through the hooks of the
+    /// termx plugin or the Program Status Protocol, when the start began.
+    /// Without that, its silence says nothing.
+    signal_expected: bool,
+    /// When it was started, by the clock of the files.
+    started_at: std::time::SystemTime,
+    /// A hook of Claude Code, or the program itself (`OSC 7501`), reported
+    /// something: it runs.
     heard: bool,
 }
 
@@ -660,6 +680,7 @@ impl State {
                         created_at: session.created_at,
                         last_activity_at: session.last_activity_at,
                         claude_session_id: session.claude_session_id.clone(),
+                        previous_claude_session_id: session.previous_claude_session_id.clone(),
                         resume_args: session.resume_args.clone(),
                         dropped_flags: session.dropped_flags.clone(),
                         resume_block: session
@@ -707,6 +728,15 @@ struct Shared {
     /// Builds the commands of the sessions: [`WorkspaceConfig::launcher`]
     /// until [`Workspace::set_launcher`] replaces it.
     launcher: Mutex<Launcher>,
+    /// Whether the hooks of the termx plugin are installed and enabled in
+    /// Claude Code. See [`Workspace::set_hooks_installed`].
+    hooks_installed: AtomicBool,
+    /// Whether a terminal reported a program status (`OSC 7501`) in this
+    /// run: the Claude Code that runs speaks it.
+    status_seen: AtomicBool,
+    /// The configuration directory of Claude Code, once asked: see
+    /// [`WorkspaceConfig::claude_dir_from_shell`].
+    claude_dir: OnceLock<Option<PathBuf>>,
 }
 
 /// Where the hooks of Claude Code report: the address and the ticket of
@@ -862,6 +892,24 @@ impl Shared {
         });
     }
 
+    /// The configuration directory of Claude Code, when it can be told:
+    /// see [`WorkspaceConfig::claude_dir_from_shell`]. Can wait for the
+    /// shell the first time.
+    fn claude_dir(&self) -> Option<PathBuf> {
+        if let Some(dir) = &self.config.claude_dir {
+            return Some(dir.clone());
+        }
+        if !self.config.claude_dir_from_shell {
+            return None;
+        }
+        self.claude_dir
+            .get_or_init(|| {
+                let shell = lock(&self.launcher).shell().clone();
+                shell.claude_config_dir(std::env::home_dir().as_deref())
+            })
+            .clone()
+    }
+
     /// Applies what the programs of a start of the session reported about
     /// their status: see [`agent`](super::agent). News of a start that is
     /// not the current one is ignored.
@@ -874,10 +922,11 @@ impl Shared {
                 return;
             }
             // The program reported in: a resume it was asked for worked.
-            if !events.is_empty()
-                && let Some(launch) = &mut entry.launch
-            {
-                launch.heard = true;
+            if !events.is_empty() {
+                self.status_seen.store(true, Ordering::Release);
+                if let Some(launch) = &mut entry.launch {
+                    launch.heard = true;
+                }
             }
             if entry.agent.apply_status(events, now_ms()) {
                 entry.session.agent = entry.agent.state().cloned();
@@ -1213,6 +1262,9 @@ impl Workspace {
                     claude_session_id: stored
                         .claude_session_id
                         .filter(|id| is_valid_claude_session_id(id)),
+                    previous_claude_session_id: stored
+                        .previous_claude_session_id
+                        .filter(|id| is_valid_claude_session_id(id)),
                     resume_args: restored.resume_args,
                     dropped_flags: restored.dropped_flags,
                     resume_block: restored.block,
@@ -1254,6 +1306,9 @@ impl Workspace {
             signals,
             detecting: Mutex::default(),
             channel: Mutex::default(),
+            hooks_installed: AtomicBool::new(false),
+            status_seen: AtomicBool::new(false),
+            claude_dir: OnceLock::new(),
         });
 
         let ticker = thread::Builder::new()
@@ -1456,6 +1511,7 @@ impl Workspace {
             agent: None,
             warning: None,
             claude_session_id: None,
+            previous_claude_session_id: None,
             resume_args: filtered.kept,
             dropped_flags: filtered.dropped,
             resume_block: None,
@@ -1923,7 +1979,7 @@ impl Workspace {
         key: &SessionKey,
         mode: LaunchMode,
     ) -> Result<Launch, WorkspaceError> {
-        let (session, first, elevated, launch_args, generation) = {
+        let (session, first, elevated, launch_args, generation, forced) = {
             let state = lock(&self.shared.state);
             let entry = state
                 .entries
@@ -1940,10 +1996,11 @@ impl Workspace {
                 entry.elevated,
                 entry.launch_args.clone(),
                 entry.generation,
+                entry.force_resume,
             )
         };
         // Reads the disk for the conversation: outside the lock.
-        if let Some(block) = self.refusal(&session, mode, first, elevated) {
+        if let Some(block) = self.refusal(&session, mode, first, elevated, forced) {
             self.shared.mutate(|state, mutation| {
                 // Not if the session was started meanwhile: the reason was
                 // about what it was then.
@@ -1999,14 +2056,19 @@ impl Workspace {
                         started: Instant::now(),
                         confirmed: false,
                         claude_missing: false,
-                        // Only when the hooks of Claude Code can report in:
-                        // without them, a resume that worked is not told
-                        // from one that failed.
                         resume: entry.session.kind == SessionKind::Claude
-                            && mode == LaunchMode::Resume
-                            && channel.is_some(),
+                            && mode == LaunchMode::Resume,
+                        // The hooks only report when the plugin is
+                        // installed; a socket alone is not enough.
+                        signal_expected: channel.is_some()
+                            && self.shared.hooks_installed.load(Ordering::Acquire)
+                            || self.shared.status_seen.load(Ordering::Acquire),
+                        started_at: std::time::SystemTime::now(),
                         heard: false,
                     });
+                    if mode == LaunchMode::Resume {
+                        entry.force_resume = false;
+                    }
                     entry.launch_args = None;
                     match &entry.session.resume_block {
                         // The folder is there.
@@ -2015,13 +2077,16 @@ impl Workspace {
                         }
                         // A new conversation, in place of the one that is
                         // gone: the next resume carries on with it
-                        // (`--continue`), never with the old one.
+                        // (`--continue`), never with the old one, which is
+                        // kept to be found again.
                         Some(
                             ResumeBlock::ResumeFailed { .. }
                             | ResumeBlock::ConversationNotFound { .. },
                         ) if mode == LaunchMode::Fresh => {
                             entry.session.resume_block = None;
-                            entry.session.claude_session_id = None;
+                            if let Some(old) = entry.session.claude_session_id.take() {
+                                entry.session.previous_claude_session_id = Some(old);
+                            }
                             mutation.persist_now = true;
                         }
                         _ => {}
@@ -2069,20 +2134,30 @@ impl Workspace {
         mode: LaunchMode,
         first: bool,
         elevated: bool,
+        forced: bool,
     ) -> Option<ResumeBlock> {
         if first {
             return None;
         }
+        let elevated_now = (self.shared.config.elevated)();
         match session.kind {
             SessionKind::Shell => None,
             // Starting it again from scratch runs the same command.
-            SessionKind::Background => elevated.then(|| {
-                ResumeBlock::elevated(session.command.as_deref().and_then(elevation_of).as_deref())
-            }),
+            SessionKind::Background if elevated => Some(ResumeBlock::elevated(
+                session.command.as_deref().and_then(elevation_of).as_deref(),
+            )),
+            SessionKind::Background => elevated_now.then(ResumeBlock::elevated_now),
             SessionKind::Claude if mode == LaunchMode::Fresh => None,
             SessionKind::Claude => {
                 if elevated {
                     return Some(ResumeBlock::elevated(None));
+                }
+                if elevated_now {
+                    return Some(ResumeBlock::elevated_now());
+                }
+                // The user asked to try once more.
+                if forced {
+                    return None;
                 }
                 if let Some(
                     block @ (ResumeBlock::ResumeFailed { .. }
@@ -2092,11 +2167,48 @@ impl Workspace {
                     return Some(block.clone());
                 }
                 let id = session.claude_session_id.as_deref()?;
-                let dir = self.shared.config.claude_dir.as_deref()?;
-                (conversation_on_disk(dir, &session.cwd, id) == Some(false))
+                let dir = self.shared.claude_dir()?;
+                (conversation_on_disk(&dir, &session.cwd, id) == Some(false))
                     .then(ResumeBlock::conversation_not_found)
             }
         }
+    }
+
+    /// Takes away the reason a session is not resumed, when it is one the
+    /// user may overrule (a resume that failed, a conversation that seems
+    /// gone), for the next resume only: "Try resuming anyway". Returns
+    /// whether there was one. An elevated session cannot be overruled.
+    ///
+    /// # Errors
+    ///
+    /// [`WorkspaceError::UnknownSession`].
+    pub fn retry_resume(&self, key: &SessionKey) -> Result<bool, WorkspaceError> {
+        self.shared.mutate(|state, mutation| {
+            let entry = state.entry(key)?;
+            let overruled = matches!(
+                entry.session.resume_block,
+                Some(ResumeBlock::ResumeFailed { .. } | ResumeBlock::ConversationNotFound { .. })
+            );
+            if overruled {
+                entry.session.resume_block = None;
+                entry.force_resume = true;
+                mutation.changes.session(key);
+                mutation.persist_now = true;
+                info!(session = %key, "resuming anyway, once");
+            }
+            Ok(overruled)
+        })
+    }
+
+    /// Says whether the hooks of the termx plugin are installed and
+    /// enabled in Claude Code, so that a Claude Code that resumed reports
+    /// in. Without them, or a terminal that reported a program status
+    /// (`OSC 7501`), the silence of a resume says nothing, and only the
+    /// file of the conversation can tell that it failed.
+    pub fn set_hooks_installed(&self, installed: bool) {
+        self.shared
+            .hooks_installed
+            .store(installed, Ordering::Release);
     }
 
     /// Records that the terminal of a launch is running. Returns `false`
@@ -2127,6 +2239,7 @@ impl Workspace {
     /// [`LaunchFailure`] when the exit means that the program could not be
     /// found. News of a launch that is not the current one is ignored.
     pub fn terminal_exited(&self, key: &SessionKey, generation: u64, status: &ExitStatus) {
+        let mut silent_resume = None;
         let moved = self.shared.mutate(|state, mutation| {
             let Ok(entry) = state.entry(key) else {
                 return false;
@@ -2144,8 +2257,7 @@ impl Workspace {
                 _ => None,
             };
             // Claude Code was asked to resume, ran, and exited with an
-            // error before it reported anything: the conversation could not
-            // be resumed. It is never tried again.
+            // error right away, without reporting anything.
             if let Some(launch) = &launch
                 && launch.resume
                 && launch.confirmed
@@ -2153,11 +2265,24 @@ impl Workspace {
                 && launch.started.elapsed() <= self.shared.config.resume_failure_window
                 && let Some(code) = status.code().filter(|&code| code != 0)
             {
-                entry.session.resume_block = Some(ResumeBlock::resume_failed(format!(
-                    "Claude Code exited with code {code}"
-                )));
-                mutation.persist_now = true;
-                info!(session = %key, code, "resuming the conversation failed; it will not be tried again");
+                if launch.signal_expected {
+                    // It would have reported in had it resumed: the
+                    // conversation could not be resumed, and is not tried
+                    // again.
+                    entry.session.resume_block = Some(ResumeBlock::resume_failed(format!(
+                        "Claude Code exited with code {code}"
+                    )));
+                    mutation.persist_now = true;
+                    info!(session = %key, code, "resuming the conversation failed; it will not be tried again");
+                } else {
+                    // Its silence says nothing: the file of the
+                    // conversation decides, outside the lock.
+                    silent_resume = entry
+                        .session
+                        .claude_session_id
+                        .clone()
+                        .map(|id| (id, entry.session.cwd.clone(), launch.started_at, code));
+                }
             }
             entry.session.warning = None;
             // What finished stays until the user has seen it; nothing
@@ -2174,10 +2299,57 @@ impl Workspace {
             mutation.changes.session(key);
             entry.session.live_cwd.take().is_some()
         });
+        if let Some((id, cwd, started_at, code)) = silent_resume {
+            self.judge_silent_resume(key, generation, &id, &cwd, started_at, code);
+        }
         if moved {
             // Back in the folder it was created in: show that project.
             self.refresh_git();
         }
+    }
+
+    /// Decides whether a resume that exited with an error without
+    /// reporting anything failed, from the file of its conversation: one
+    /// that is gone is [`ConversationNotFound`](ResumeBlock::ConversationNotFound);
+    /// one that Claude Code did not write to since the start is
+    /// [`ResumeFailed`](ResumeBlock::ResumeFailed); one it wrote to, or
+    /// that cannot be found where Claude Code surely keeps it, says
+    /// nothing.
+    fn judge_silent_resume(
+        &self,
+        key: &SessionKey,
+        generation: u64,
+        id: &str,
+        cwd: &Path,
+        started_at: std::time::SystemTime,
+        code: u32,
+    ) {
+        let Some(dir) = self.shared.claude_dir() else {
+            return;
+        };
+        let block = match resume::find_conversation(&dir, cwd, id) {
+            resume::Conversation::Missing => ResumeBlock::conversation_not_found(),
+            resume::Conversation::Found(path) => {
+                let untouched = std::fs::metadata(&path)
+                    .and_then(|metadata| metadata.modified())
+                    .is_ok_and(|modified| modified < started_at);
+                if !untouched {
+                    return;
+                }
+                ResumeBlock::resume_failed(format!("Claude Code exited with code {code}"))
+            }
+            resume::Conversation::Unknown => return,
+        };
+        self.shared.mutate(|state, mutation| {
+            let Ok(entry) = state.entry(key) else { return };
+            if entry.generation != generation || entry.session.state.is_active() {
+                return;
+            }
+            info!(session = %key, code, "resuming the conversation failed: {}", block_kind(&block));
+            mutation.persist_now = block.is_remembered();
+            entry.session.resume_block = Some(block);
+            mutation.changes.session(key);
+        });
     }
 
     /// Records that the terminal of a launch could not be started. The
@@ -2531,9 +2703,8 @@ struct RestoredResume {
     elevated: bool,
 }
 
-/// Most dropped flags remembered for a session, and longest name.
+/// Most dropped flags remembered for a session.
 const MAX_DROPPED_FLAGS: usize = 32;
-const MAX_DROPPED_FLAG_CHARS: usize = 64;
 
 /// Reads again, from the state file, what decides how a session is
 /// resumed. Nothing in the file is trusted: the flags are filtered again,
@@ -2546,11 +2717,12 @@ fn restored_resume(
     stored: &StoredSession,
 ) -> RestoredResume {
     let through = command.and_then(elevation_of);
+    // What ran elevated stays so. That termx runs elevated now is only a
+    // reason for this run, and is never saved for a session it did not
+    // start.
     let elevated = match kind {
         SessionKind::Shell => false,
-        SessionKind::Claude | SessionKind::Background => {
-            stored.elevated || elevated_now || through.is_some()
-        }
+        SessionKind::Claude | SessionKind::Background => stored.elevated || through.is_some(),
     };
     let (resume_args, mut dropped_flags) = match kind {
         SessionKind::Claude => {
@@ -2561,9 +2733,9 @@ fn restored_resume(
     };
     if *kind == SessionKind::Claude {
         for flag in &stored.dropped_flags {
-            let shown = flag.chars().count() <= MAX_DROPPED_FLAG_CHARS
-                && !flag.is_empty()
-                && !flag.chars().any(char::is_control);
+            let shown = resume::is_flag_name(flag)
+                || flag == resume::DROPPED_PROMPT
+                || flag == resume::DROPPED_FLAG;
             if shown && !dropped_flags.contains(flag) && dropped_flags.len() < MAX_DROPPED_FLAGS {
                 dropped_flags.push(flag.clone());
             }
@@ -2571,6 +2743,8 @@ fn restored_resume(
     }
     let block = if elevated {
         Some(ResumeBlock::elevated(through.as_deref()))
+    } else if elevated_now && *kind != SessionKind::Shell {
+        Some(ResumeBlock::elevated_now())
     } else if *kind == SessionKind::Claude {
         stored
             .resume_block
@@ -2619,16 +2793,25 @@ fn spawn_restore_check(shared: &Arc<Shared>) {
     if restored.is_empty() {
         return;
     }
-    let claude_dir = shared.config.claude_dir.clone();
     let weak = Arc::downgrade(shared);
     let spawned = thread::Builder::new()
         .name("termx-restore-check".to_owned())
         .spawn(move || {
+            // Asked only when a restored session has a conversation.
+            let mut claude_dir: Option<Option<PathBuf>> = None;
             for (key, kind, cwd, conversation) in restored {
                 let block = if cwd.is_dir() {
-                    match (kind, conversation, &claude_dir) {
-                        (SessionKind::Claude, Some(id), Some(dir))
-                            if conversation_on_disk(dir, &cwd, &id) == Some(false) =>
+                    let dir = match (kind, &conversation) {
+                        (SessionKind::Claude, Some(_)) => claude_dir
+                            .get_or_insert_with(|| {
+                                weak.upgrade().and_then(|shared| shared.claude_dir())
+                            })
+                            .clone(),
+                        _ => None,
+                    };
+                    match (conversation, dir) {
+                        (Some(id), Some(dir))
+                            if conversation_on_disk(&dir, &cwd, &id) == Some(false) =>
                         {
                             Some(ResumeBlock::conversation_not_found())
                         }
@@ -3149,5 +3332,64 @@ mod tests {
             Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { .. }))
         ));
         workspace.begin_launch(&shell, LaunchMode::Resume).unwrap();
+    }
+
+    #[test]
+    fn an_elevated_run_that_starts_nothing_blocks_nothing_afterwards() {
+        let dir = tempfile::tempdir().unwrap();
+        let state = dir.path().join("state");
+        let config = |elevated: fn() -> bool| {
+            let mut config = WorkspaceConfig::new(&state);
+            config.launcher = Launcher::new(super::super::launch::Shell::new(if cfg!(windows) {
+                "powershell.exe"
+            } else {
+                "/bin/sh"
+            }));
+            config.elevated = elevated;
+            config
+        };
+        // Started by a termx that is not elevated.
+        let (claude, background) = {
+            let workspace = Workspace::open(config(|| false));
+            let claude = workspace
+                .create_session(NewSession::new(SessionKind::Claude, dir.path()))
+                .unwrap()
+                .id;
+            let mut new = NewSession::new(SessionKind::Background, dir.path());
+            new.command = Some("pnpm dev".to_owned());
+            let background = workspace.create_session(new).unwrap().id;
+            workspace.begin_launch(&claude, LaunchMode::Fresh).unwrap();
+            workspace
+                .begin_launch(&background, LaunchMode::Fresh)
+                .unwrap();
+            workspace.shutdown();
+            (claude, background)
+        };
+        // An elevated termx is opened, and does nothing: it does not
+        // resume them, and says why.
+        {
+            let workspace = Workspace::open(config(|| true));
+            for key in [&claude, &background] {
+                assert!(matches!(
+                    workspace.session(key).unwrap().resume_block,
+                    Some(ResumeBlock::Elevated { .. })
+                ));
+                assert!(matches!(
+                    workspace.begin_launch(key, LaunchMode::Resume),
+                    Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { .. }))
+                ));
+            }
+            workspace.flush().unwrap();
+            workspace.shutdown();
+        }
+        // Back without privileges, nothing is held against them.
+        let workspace = Workspace::open(config(|| false));
+        for key in [&claude, &background] {
+            assert_eq!(workspace.session(key).unwrap().resume_block, None);
+        }
+        workspace.begin_launch(&claude, LaunchMode::Resume).unwrap();
+        workspace
+            .begin_launch(&background, LaunchMode::Resume)
+            .unwrap();
     }
 }

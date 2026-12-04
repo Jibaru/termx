@@ -431,6 +431,11 @@ export interface Session {
   /** The conversation Claude Code resumes, once known. */
   claudeSessionId: string | null;
   /**
+   * The conversation the session followed before the user started a new one
+   * in its place ("Start fresh in this folder"), kept to be found again.
+   */
+  previousClaudeSessionId: string | null;
+  /**
    * Something to tell the user while the session runs, with a message for
    * them: for now only `launchUnconfirmed`. `null` otherwise.
    */
@@ -650,6 +655,16 @@ export interface NewSession {
  */
 export function createSession(session: NewSession): Promise<Session> {
   return call<Session>("session_create", { request: session });
+}
+
+/**
+ * "Try resuming anyway": takes away the reason the session `id` is not
+ * resumed (a resume that failed, a conversation that seems gone) for the
+ * next resume only. Resolves with whether there was one; an elevated
+ * session cannot be overruled.
+ */
+export function retryResume(id: SessionId): Promise<boolean> {
+  return call<boolean>("session_retry_resume", { id });
 }
 
 /**
