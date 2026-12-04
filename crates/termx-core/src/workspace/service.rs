@@ -2056,17 +2056,21 @@ impl Workspace {
         self.change_layout(None, true, |layout| layout.resize(split, ratio))
     }
 
-    /// Gives the focus to a pane. See [`Layout::focus`].
+    /// Gives the focus to a pane. See [`Layout::focus`]. The session in it
+    /// is seen (see [`agent`](super::agent#lifetime)).
     ///
     /// # Errors
     ///
     /// The errors of [`Layout::focus`].
     pub fn focus_pane(&self, pane: PaneId) -> Result<(), WorkspaceError> {
-        self.change_layout(None, true, |layout| layout.focus(pane))
+        self.change_layout(None, true, |layout| layout.focus(pane))?;
+        self.see_focused();
+        Ok(())
     }
 
     /// Shows a session in a pane, or empties the pane. See
-    /// [`Layout::show`].
+    /// [`Layout::show`]. A session shown in the focused pane is seen (see
+    /// [`agent`](super::agent#lifetime)).
     ///
     /// # Errors
     ///
@@ -2079,7 +2083,9 @@ impl Workspace {
     ) -> Result<(), WorkspaceError> {
         self.change_layout(session.as_ref(), false, |layout| {
             layout.show(pane, session.clone())
-        })
+        })?;
+        self.see_focused();
+        Ok(())
     }
 
     /// Changes the layout. `frequent` is for the changes that come in
@@ -2102,21 +2108,32 @@ impl Workspace {
                 mutation.persist = true;
                 mutation.persist_now = !frequent;
             }
-            // The user acts on the layout: they see the focused pane, and a
-            // `done` or an `error` shown in it is seen.
+            Ok(result)
+        })
+    }
+
+    /// The user focused a pane or picked a session for it: the session in
+    /// the focused pane is seen, running or not, and a `done` or an
+    /// `error` in it is dimmed. Other changes of the layout (a divider
+    /// dragged, a pane split, closed or moved) say nothing of where the
+    /// user looks.
+    fn see_focused(&self) {
+        self.shared.mutate(|state, mutation| {
             let focused = state.layout.focused();
-            if let Ok(Some(key)) = state
+            let Ok(Some(key)) = state
                 .layout
                 .session_of(focused)
                 .map(Option::<&SessionKey>::cloned)
-                && let Ok(entry) = state.entry(&key)
+            else {
+                return;
+            };
+            if let Ok(entry) = state.entry(&key)
                 && entry.agent.seen(now_ms())
             {
                 entry.session.agent = entry.agent.state().cloned();
                 mutation.changes.session(&key);
             }
-            Ok(result)
-        })
+        });
     }
 
     /// The folders sessions were created in, most recent first.

@@ -19,22 +19,23 @@
 //!
 //! # Two sources
 //!
-//! An [`Agent`] keeps both and shows one, by this rule: **the most recent
-//! news wins**. The time of a hook is when its hook ran (it says so in its
-//! report); the time of an `OSC 7501` report is when termx read it, which
-//! is when the program wrote it, since the output is read as it comes. A
-//! hook made before the last report of the program therefore never
-//! overrides it, however late it arrives (hooks run in processes of their
-//! own and can arrive out of order), and a report never overrides a newer
-//! hook. Only a hook that says what the agent does counts as news (not a
-//! `SubagentStart`, for instance), and termx's own changes count at the
-//! time they happen: an answer typed to a permission prompt, a new shell
-//! prompt. A hook state that went [stale](AgentState::stale) is the absence
-//! of news, and never hides what the program reported. When either source
-//! has nothing to say, the other one is shown.
+//! An [`Agent`] keeps both and shows one, by this rule: **once the program
+//! reports through the protocol, its reports are the authority on what it
+//! does.** While the terminal holds a record that still matters (anything
+//! but a `done` or an `error` the user has already seen), that record is
+//! shown, whatever the hooks say, and the hooks only serve what the
+//! protocol cannot say: the conversation to resume and the process of
+//! Claude Code to watch. When the terminal holds no such record (the
+//! program never reported, or what it reported has ended, been cleared, or
+//! been seen), what the hooks say is shown.
 //!
-//! Claude Code with the plugin reports through both, and they agree; the
-//! rule only decides which of two near-simultaneous reports is shown. A
+//! Comparing the times of the two would not do: the hooks run in processes
+//! of their own and say nothing when Claude Code is interrupted, so a hook
+//! that ran a few milliseconds after the program said `idle` would keep a
+//! `working` that no one ends. The program's own word is always the
+//! latest one about itself.
+//!
+//! Claude Code with the plugin reports through both, and they agree. A
 //! program without hooks, or a Claude Code without the plugin, is shown
 //! from its reports alone; a Claude Code older than 2.1.295 from its hooks
 //! alone. [`AgentState::source`] says which one is shown.
@@ -46,7 +47,7 @@
 //! `waitingForInput`, with `kind=auth` `waitingForAuth`; `error` is
 //! `error`, `idle` is `idle`, and `working` and `done` are themselves.
 //!
-//! //! # The events of the hooks
+//! # The events of the hooks
 //!
 //! | Event                                        | Becomes                                     |
 //! | -------------------------------------------- | ------------------------------------------- |
@@ -134,10 +135,10 @@
 //! alone keeps a safety net: `working` with neither a report nor any output
 //! in the terminal for [`WORKING_SILENCE_LIMIT`] becomes `unknown`, marked
 //! [`stale`](AgentState::stale) (Claude Code animates its status while it
-//! works, so a working agent is never silent that long). It only applies
-//! while the terminal has not spoken `OSC 7501` since it started: a Claude
-//! Code that reports through the protocol says `idle` when it is
-//! interrupted, and needs no guess. The hooks also name the process of
+//! works, so a working agent is never silent that long). It applies whenever
+//! what is shown comes from the hooks, and never to a record: a Claude Code
+//! that reports through the protocol says `idle` when it is interrupted,
+//! and needs no guess. The hooks also name the process of
 //! Claude Code ([`termx_protocol::HookEvent::pid`]); once two reports agree
 //! on it, termx checks every [`AGENT_CHECK_INTERVAL`] that it still runs,
 //! and when it does not, what the hooks said becomes `unknown`, and the
@@ -153,11 +154,11 @@ use termx_protocol::HookEvent;
 
 use super::model::{AgentState, AgentStatus, MAX_AGENT_MESSAGE_CHARS};
 use crate::program_status::parse::display_text;
-use crate::program_status::{BlockKind, Event, Records, Sequence, State, Summary};
+use crate::program_status::{BlockKind, Event, Records, State, Summary};
 
 /// How long an agent may be `working` without a report from its hooks and
-/// without printing anything before termx stops vouching for it, while its
-/// terminal never spoke `OSC 7501`. See the
+/// without printing anything before termx stops vouching for it, while
+/// what is shown comes from the hooks. See the
 /// [module documentation](self#the-silence-limit-for-the-hooks-alone).
 pub const WORKING_SILENCE_LIMIT: Duration = Duration::from_secs(60);
 
@@ -496,17 +497,9 @@ impl Tracker {
 #[derive(Debug, Default, Clone)]
 pub(crate) struct Agent {
     hooks: Tracker,
-    /// When the hooks last said what the agent does, in milliseconds: when
-    /// the report was made, or when termx changed their state itself.
-    hooks_at: u64,
     /// The user has seen the `done` the hooks report.
     hooks_seen: bool,
     records: Records,
-    /// When the records last changed, in milliseconds.
-    records_at: u64,
-    /// The terminal reported with `OSC 7501` since it started: the hooks'
-    /// silence limit no longer applies.
-    speaks_protocol: bool,
     /// What is shown: [`Session::agent`](super::Session::agent).
     shown: Option<AgentState>,
 }
@@ -530,10 +523,6 @@ impl Agent {
     pub fn apply_hook(&mut self, event: &HookEvent, now_ms: u64) -> Applied {
         let mut applied = self.hooks.apply(event, now_ms);
         if applied.stated {
-            let made_ms = (event.at / 1000).min(
-                now_ms.saturating_add(u64::try_from(MAX_FUTURE.as_millis()).unwrap_or(u64::MAX)),
-            );
-            self.hooks_at = self.hooks_at.max(made_ms);
             self.hooks_seen = false;
         }
         applied.changed = self.refresh(now_ms);
@@ -547,27 +536,15 @@ impl Agent {
         for event in events {
             match event {
                 Event::Status(Ok(sequence), _) => {
-                    if matches!(sequence, Sequence::Query) {
-                        continue;
-                    }
-                    self.speaks_protocol = true;
-                    if self.records.apply(sequence) {
-                        self.records_at = now_ms;
-                    }
+                    self.records.apply(sequence);
                 }
                 Event::Status(Err(_), _) => {}
                 Event::PromptStart => {
-                    if self.records.end_activity() {
-                        self.records_at = now_ms;
-                    }
-                    if self.hooks.prompt_started() {
-                        self.hooks_at = now_ms;
-                    }
+                    self.records.end_activity();
+                    self.hooks.prompt_started();
                 }
                 Event::FullReset => {
-                    if self.records.reset() {
-                        self.records_at = now_ms;
-                    }
+                    self.records.reset();
                 }
             }
         }
@@ -579,8 +556,8 @@ impl Agent {
     /// the user pressed means they have seen the session
     /// ([`is_user_presence`]). Returns whether the state shown changed.
     pub fn user_input(&mut self, input: &[u8], now_ms: u64) -> bool {
-        if is_answer(input) && self.hooks.user_answered(now_ms) {
-            self.hooks_at = now_ms;
+        if is_answer(input) {
+            self.hooks.user_answered(now_ms);
         }
         if is_user_presence(input) {
             self.mark_seen();
@@ -614,15 +591,15 @@ impl Agent {
         self.hooks.reset();
         self.hooks_seen = false;
         self.records.end_process();
-        self.records_at = now_ms;
         self.refresh(now_ms)
     }
 
     /// Degrades what the hooks said when termx can no longer vouch for it
     /// (see [`Tracker::check`]); when the process of Claude Code is gone,
     /// its `working` and `blocked` records go with it. The silence limit
-    /// only applies while the terminal never spoke `OSC 7501`. Returns
-    /// whether the state shown changed.
+    /// applies whenever what is shown comes from the hooks, that is while
+    /// the records do not speak for the session ([`Self::records_rule`]).
+    /// Returns whether the state shown changed.
     pub fn check(
         &mut self,
         now_ms: u64,
@@ -630,7 +607,7 @@ impl Agent {
         silence_limit: Duration,
         running: impl Fn(u32) -> bool,
     ) -> bool {
-        let limit = if self.speaks_protocol {
+        let limit = if self.records_rule() {
             Duration::MAX
         } else {
             silence_limit
@@ -639,29 +616,36 @@ impl Agent {
         if !self.hooks.check(now_ms, last_output_ms, limit, running) {
             return false;
         }
-        self.hooks_at = now_ms;
-        if watched_process && self.hooks.process.is_none() && self.records.end_activity() {
-            self.records_at = now_ms;
+        if watched_process && self.hooks.process.is_none() {
+            self.records.end_activity();
         }
         self.refresh(now_ms)
     }
 
     /// Whether [`check`](Self::check) has anything to watch.
     pub fn needs_checks(&self) -> bool {
-        self.hooks.process.is_some() || !self.speaks_protocol && self.hooks.needs_checks()
+        self.hooks.process.is_some() || !self.records_rule() && self.hooks.needs_checks()
+    }
+
+    /// Whether the records speak for the session: whenever the program
+    /// reported something that still holds, other than a `done` or an
+    /// `error` the user has already seen. The hooks are then only used for
+    /// what the protocol cannot say: the conversation and the process of
+    /// Claude Code.
+    fn records_rule(&self) -> bool {
+        self.records.summary().is_some_and(|summary| {
+            !(summary.seen && matches!(summary.state, State::Done | State::Error))
+        })
     }
 
     /// Recomputes the state shown. Returns whether it changed.
     fn refresh(&mut self, now_ms: u64) -> bool {
         let summary = self.records.summary();
         let hooks = self.hooks.state();
-        let from_records = match (hooks, &summary) {
-            (_, None) => false,
-            (None, Some(_)) => true,
-            // A stale state is the lack of news, not news: it never hides
-            // what the program reported.
-            (Some(hooks), Some(_)) => hooks.stale || self.records_at >= self.hooks_at,
-        };
+        // A finished state the user has seen gives way to anything the
+        // hooks say that is still news.
+        let from_records =
+            summary.is_some() && (self.records_rule() || hooks.is_none_or(|hooks| hooks.stale));
         let next = if from_records {
             summary.map(|summary| from_summary(&summary, now_ms))
         } else {
@@ -719,23 +703,56 @@ fn continue_from(previous: Option<&AgentState>, mut next: AgentState) -> AgentSt
     next
 }
 
-/// Whether what was written to a terminal was typed by the user, rather
-/// than an answer of the terminal itself to a program (a cursor position,
-/// device attributes, a colour, focus leaving): only a key the user pressed,
-/// or the focus coming in, says that they look at the session.
+/// Whether what was written to a terminal holds a key the user pressed (or a
+/// click, or a paste), rather than only answers the terminal gives a
+/// program on its own: a cursor position, device attributes or status, a
+/// window report, a mode, a colour or another OSC or DCS answer, and the
+/// focus coming in or going out (which follows the window, not the user's
+/// eyes). Input that joins both counts as the user's.
 #[must_use]
 pub fn is_user_presence(input: &[u8]) -> bool {
-    match input {
-        [] => false,
-        // Answers to OSC and DCS queries, and the focus leaving.
-        [0x1b, b']' | b'P', ..] | b"\x1b[O" => false,
-        // Answers to CSI queries: cursor position, device attributes and
-        // status, window reports, modes.
-        [0x1b, b'[', rest @ ..] => {
-            !matches!(rest.last(), Some(b'R' | b'c' | b'n' | b't' | b'y')) || rest.len() == 1
+    let mut rest = input;
+    while let Some((&first, tail)) = rest.split_first() {
+        if first != 0x1b {
+            return true;
         }
-        _ => true,
+        match tail.split_first() {
+            // Escape alone, or Escape then Escape: the Escape key.
+            None | Some((0x1b, _)) => return true,
+            Some((b'[', body)) => {
+                // A control sequence: parameters, intermediates, a final
+                // byte.
+                let Some(end) = body.iter().position(|b| (0x40..=0x7e).contains(b)) else {
+                    return true;
+                };
+                let final_byte = body[end];
+                let parameters = &body[..end];
+                let answer = matches!(final_byte, b'R' | b'c' | b'n' | b't' | b'I' | b'O')
+                    && !(final_byte == b'R' && parameters.is_empty())
+                    || final_byte == b'y' && parameters.ends_with(b"$");
+                if !answer {
+                    return true;
+                }
+                rest = &body[end + 1..];
+            }
+            Some((b']' | b'P' | b'_' | b'^', body)) => {
+                // A string answer, ended by BEL or ST.
+                let end = body
+                    .iter()
+                    .enumerate()
+                    .find_map(|(i, &b)| match b {
+                        0x07 => Some(i + 1),
+                        0x1b if body.get(i + 1) == Some(&b'\\') => Some(i + 2),
+                        _ => None,
+                    })
+                    .unwrap_or(body.len());
+                rest = &body[end..];
+            }
+            // Alt with a key, or an SS3 key (arrows, F1 to F4).
+            Some(_) => return true,
+        }
     }
+    false
 }
 
 /// Whether what was typed in a terminal answers a permission prompt of
@@ -1346,30 +1363,60 @@ mod tests {
             1
         ));
         assert_eq!(agent.state(), None);
-        // A query alone does not make the terminal a speaker of the protocol.
-        assert!(!agent.speaks_protocol);
+        assert!(agent.records.is_empty());
     }
 
     #[test]
-    fn a_hook_made_before_a_report_never_overrides_it() {
+    fn the_program_is_the_authority_once_it_reports() {
         let mut agent = Agent::default();
         agent.apply_hook(&event("UserPromptSubmit", 1_000), 1_000);
+        assert_eq!(agent.state().unwrap().source, AgentSource::Hooks);
         agent.apply_status(&[osc("state=blocked:kind=permission")], 2_000);
         assert_eq!(shown(&agent), Some(WaitingForPermission));
-        // A PostToolUse that ran at 1.5 s arrives at 3 s.
+        // Hooks, late or not, do not override what the program says.
         agent.apply_hook(&event("PostToolUse", 1_500), 3_000);
-        assert_eq!(shown(&agent), Some(WaitingForPermission));
-        // A newer hook wins.
         agent.apply_hook(&event("PostToolUse", 4_000), 4_000);
-        let state = agent.state().unwrap();
-        assert_eq!((state.status, state.source), (Working, AgentSource::Hooks));
-        // And a newer report wins over it.
-        agent.apply_status(&[osc("state=done")], 5_000);
         let state = agent.state().unwrap();
         assert_eq!(
             (state.status, state.source),
-            (Done, AgentSource::ProgramStatus)
+            (WaitingForPermission, AgentSource::ProgramStatus)
         );
+        agent.apply_status(&[osc("state=done")], 5_000);
+        assert_eq!(shown(&agent), Some(Done));
+    }
+
+    #[test]
+    fn a_hook_after_an_idle_never_makes_a_working_that_sticks() {
+        // Escape during a turn: the program says idle, a hook that ran just
+        // after it (the tool that was interrupted failing) says nothing new.
+        let mut agent = Agent::default();
+        agent.apply_hook(&event("UserPromptSubmit", 1_000), 1_000);
+        agent.apply_status(&[osc("state=working")], 1_100);
+        agent.apply_status(&[osc("state=idle")], 5_000);
+        agent.apply_hook(&event("PostToolUseFailure", 5_010), 5_010);
+        assert_eq!(shown(&agent), Some(Idle));
+        // And nothing needs a guess afterwards.
+        assert!(!agent.needs_checks());
+        assert!(!agent.check(1_000_000, 5_010, Duration::from_millis(100), |_| true));
+        assert_eq!(shown(&agent), Some(Idle));
+    }
+
+    #[test]
+    fn the_hooks_speak_again_once_the_program_has_nothing_left_to_say() {
+        let limit = Duration::from_millis(100);
+        let mut agent = Agent::default();
+        agent.apply_status(&[osc("state=done")], 1);
+        agent.seen(2);
+        // A seen done gives way to a hook that is news, which is guarded by
+        // the silence limit like any state of the hooks alone.
+        agent.apply_hook(&event("UserPromptSubmit", 3), 3);
+        let state = agent.state().unwrap();
+        assert_eq!((state.status, state.source), (Working, AgentSource::Hooks));
+        assert!(agent.needs_checks());
+        assert!(agent.check(1_000, 3, limit, |_| true));
+        // Stale hooks are no news: the done the user saw shows again.
+        let state = agent.state().unwrap();
+        assert_eq!((state.status, state.seen), (Done, true));
     }
 
     #[test]
@@ -1437,13 +1484,14 @@ mod tests {
         let state = agent.state().unwrap();
         assert_eq!((state.status, state.stale), (Unknown, true));
 
-        // A terminal that speaks the protocol is never guessed about.
+        // What the program reports is never guessed about.
         let mut agent = Agent::default();
-        agent.apply_status(&[osc("state=idle")], 1);
+        agent.apply_status(&[osc("state=working")], 1);
         agent.apply_hook(&event("UserPromptSubmit", 2), 2);
         assert!(!agent.needs_checks());
         assert!(!agent.check(1_000_000, 2, limit, |_| true));
         assert_eq!(shown(&agent), Some(Working));
+        assert_eq!(agent.state().unwrap().source, AgentSource::ProgramStatus);
     }
 
     #[test]
@@ -1517,7 +1565,9 @@ mod tests {
 
         let mut agent = Agent::default();
         agent.apply_status(&[osc("state=done")], 1);
-        assert!(agent.user_input(b"\x1b[I", 2));
+        // The focus coming in is the window, not the user's eyes.
+        assert!(!agent.user_input(b"\x1b[I", 2));
+        assert!(agent.user_input(b"\x1b[A", 2));
         assert!(agent.state().unwrap().seen);
         // Reported again: not seen.
         agent.apply_status(&[osc("state=done:msg=YWdhaW4=")], 3);
@@ -1525,12 +1575,17 @@ mod tests {
     }
 
     #[test]
-    fn an_answer_typed_to_a_permission_prompt_is_news() {
+    fn an_answer_typed_to_a_permission_prompt_ends_the_wait_of_the_hooks() {
+        let mut agent = Agent::default();
+        agent.apply_hook(&event("PermissionRequest", 1), 1);
+        assert!(agent.user_input(b"\r", 3));
+        assert_eq!(shown(&agent), Some(Working));
+        // The program's own wait ends when the program says so.
         let mut agent = Agent::default();
         agent.apply_hook(&event("PermissionRequest", 1), 1);
         agent.apply_status(&[osc("state=blocked:kind=permission")], 2);
-        assert!(agent.user_input(b"\r", 3));
-        assert_eq!(shown(&agent), Some(Working));
+        agent.user_input(b"\r", 3);
+        assert_eq!(shown(&agent), Some(WaitingForPermission));
     }
 
     #[test]
@@ -1541,9 +1596,15 @@ mod tests {
             b"\x1b",
             b"\x1b[A",
             b"\x1b[1;5A",
-            b"\x1b[I",
+            b"\x1bOP",
+            b"\x1bb",
             b"\x1b[200~x\x1b[201~",
             b"\x1b[<0;3;4M",
+            b"\x1b[15~",
+            // Answers joined with a key: the key counts.
+            b"\x1b[12;40Ra",
+            b"\x1b]11;rgb:0000/0000/0000\x07\r",
+            b"\x1b[I\x1b[A",
         ] {
             assert!(is_user_presence(typed), "{typed:?}");
         }
@@ -1555,9 +1616,12 @@ mod tests {
             b"\x1b[0n",
             b"\x1b]11;rgb:0000/0000/0000\x1b\\",
             b"\x1bP1$r0m\x1b\\",
+            b"\x1b[I",
             b"\x1b[O",
             b"\x1b[8;24;80t",
             b"\x1b[?2026;2$y",
+            // Several answers at once.
+            b"\x1b[I\x1b[12;40R\x1b]10;rgb:ffff/ffff/ffff\x07",
         ] {
             assert!(!is_user_presence(answer), "{answer:?}");
         }

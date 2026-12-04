@@ -9,8 +9,8 @@ use termx_core::pty::ExitStatus;
 use termx_core::session::OutputFilter;
 use termx_core::workspace::layout::Placement;
 use termx_core::workspace::{
-    AgentSource, AgentState, AgentStatus, LaunchMode, NewSession, SessionKey, SessionKind,
-    Workspace, WorkspaceConfig,
+    AgentSource, AgentState, AgentStatus, Direction, LaunchMode, NewSession, SessionKey,
+    SessionKind, Workspace, WorkspaceConfig,
 };
 use termx_protocol::HookEvent;
 
@@ -173,7 +173,7 @@ fn a_new_shell_prompt_ends_what_worked() {
 }
 
 #[test]
-fn hooks_and_reports_take_turns_by_their_time() {
+fn the_program_speaks_for_itself_once_it_reports() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(WorkspaceConfig::in_memory());
     let (key, _, mut filter) = running(&workspace, SessionKind::Claude, dir.path());
@@ -186,40 +186,47 @@ fn hooks_and_reports_take_turns_by_their_time() {
         agent_of(&workspace, &key).unwrap().source,
         AgentSource::Hooks
     );
-    filter.filter(b"\x1b]7501;state=blocked:kind=question\x07".to_vec());
-    assert_eq!(status(&workspace, &key), Some(AgentStatus::WaitingForInput));
-    // A hook that ran before the report, arriving after it.
+    filter.filter(b"\x1b]7501;state=working\x07\x1b]7501;state=idle\x07".to_vec());
+    assert_eq!(status(&workspace, &key), Some(AgentStatus::Idle));
+    // A hook that ran after the idle (the interrupted tool failing) does
+    // not bring back a working that nothing would end.
     workspace
-        .report_hook(&key, &hook("PostToolUse", t - 10))
-        .unwrap();
-    assert_eq!(status(&workspace, &key), Some(AgentStatus::WaitingForInput));
-    // A hook that ran after it.
-    workspace
-        .report_hook(&key, &hook("Stop", t + 1_000))
+        .report_hook(&key, &hook("PostToolUseFailure", t + 10))
         .unwrap();
     let agent = agent_of(&workspace, &key).unwrap();
     assert_eq!(
         (agent.status, agent.source),
-        (AgentStatus::Done, AgentSource::Hooks)
+        (AgentStatus::Idle, AgentSource::ProgramStatus)
     );
 }
 
 #[test]
-fn acting_on_the_layout_sees_only_the_session_of_the_focused_pane() {
-    // A split moves the focus to the new, empty pane.
+fn only_focusing_or_picking_a_session_sees_it() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(WorkspaceConfig::in_memory());
-    let (key, _, mut filter) = running(&workspace, SessionKind::Shell, dir.path());
+    let (key, generation, mut filter) = running(&workspace, SessionKind::Shell, dir.path());
     filter.filter(b"\x1b]7501;state=done\x07".to_vec());
     let pane = workspace.layout().focused();
-    workspace
-        .split_pane(
-            pane,
-            termx_core::workspace::Direction::Row,
-            Placement::After,
-            None,
-        )
+
+    // A split moves the focus to the new, empty pane; dragging the divider
+    // says nothing of where the user looks.
+    let other = workspace
+        .split_pane(pane, Direction::Row, Placement::After, None)
         .unwrap();
-    // The session is not in the focused pane: not seen.
+    let split = match workspace.layout().root() {
+        termx_core::workspace::Node::Split { id, .. } => *id,
+        termx_core::workspace::Node::Pane { .. } => panic!("no split"),
+    };
+    workspace.resize_split(split, 0.3).unwrap();
     assert!(!agent_of(&workspace, &key).unwrap().seen);
+    // A key the terminal sends on its own is not the user either.
+    workspace.report_input(&key, b"\x1b[I");
+    assert!(!agent_of(&workspace, &key).unwrap().seen);
+
+    // The session ends; the user clicks into its pane: seen.
+    workspace.terminal_exited(&key, generation, &ExitStatus::from_code(0));
+    assert!(!agent_of(&workspace, &key).unwrap().seen);
+    workspace.focus_pane(pane).unwrap();
+    assert!(agent_of(&workspace, &key).unwrap().seen);
+    let _ = other;
 }
