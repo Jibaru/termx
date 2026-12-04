@@ -453,7 +453,8 @@ impl Shell {
     /// The configuration directory of Claude Code as the sessions see it:
     /// `$CLAUDE_CONFIG_DIR` in the environment this shell gives the
     /// programs it starts, else `home/.claude`. On Unix the shell is asked
-    /// once (`<shell> -l -c 'printenv CLAUDE_CONFIG_DIR'`, within
+    /// once, as the sessions start it (`<shell> -l -i -c 'printenv
+    /// CLAUDE_CONFIG_DIR'`, within
     /// [`PATH_CAPTURE_TIMEOUT`]) and the answer remembered: a desktop
     /// application does not have what the shell profile exports. On
     /// Windows the environment of termx is the user's.
@@ -478,9 +479,14 @@ impl Shell {
                 ShellFamily::Other | ShellFamily::PowerShell => Path::new(FALLBACK_SHELL),
                 ShellFamily::Posix | ShellFamily::Fish => self.program.as_path(),
             };
+            // Asked the way the sessions start it (`-l -i`, see
+            // `Shell::run`): zsh reads `.zshrc` only when interactive. What
+            // an interactive shell prints of its own (a banner, a prompt)
+            // falls outside the marks.
             let args: &[&str] = if login {
                 &[
                     "-l",
+                    "-i",
                     "-c",
                     "echo termx-start; printenv CLAUDE_CONFIG_DIR; echo termx-end",
                 ]
@@ -1155,6 +1161,18 @@ mod tests {
             "echo termx-start\necho noise\necho /x\necho termx-end\n",
         );
         assert_eq!(noisy.claude_config_dir(Some(&home)), None);
+        // Like zsh, which reads `.zshrc` only when interactive: the
+        // variable is only set with `-i`, and a banner comes first.
+        let interactive = shell_with(
+            "interactive",
+            "case \" $* \" in *\" -i \"*) echo banner; echo termx-start; \
+             echo /from/zshrc; echo termx-end ;; \
+             *) echo termx-start; echo termx-end ;; esac\n",
+        );
+        assert_eq!(
+            interactive.claude_config_dir(Some(&home)),
+            Some(PathBuf::from("/from/zshrc"))
+        );
         let silent = shell_with("silent", "exit 0\n");
         assert_eq!(silent.claude_config_dir(Some(&home)), None);
         assert_eq!(unset.claude_config_dir(None), None);
