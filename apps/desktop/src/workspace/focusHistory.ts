@@ -41,6 +41,25 @@ export class FocusHistory {
   }
 
   /**
+   * The closest earlier session that `exists` and is not the current one,
+   * with where it is, without moving: move there with `moveTo` once it is
+   * on screen. `null` when there is none.
+   */
+  peekBack(exists: (id: SessionId) => boolean): { id: SessionId; at: number } | null {
+    return this.peek(-1, exists);
+  }
+
+  /** Like `peekBack`, towards the sessions focused later. */
+  peekForward(exists: (id: SessionId) => boolean): { id: SessionId; at: number } | null {
+    return this.peek(1, exists);
+  }
+
+  /** Moves to the entry `at`, found by `peekBack` or `peekForward`. */
+  moveTo(at: number): void {
+    if (at >= 0 && at < this.entries.length) this.index = at;
+  }
+
+  /**
    * Moves to the closest earlier session that `exists` and is not the
    * current one, and returns it; `null`, without moving, when there is none.
    */
@@ -54,13 +73,19 @@ export class FocusHistory {
   }
 
   private move(step: 1 | -1, exists: (id: SessionId) => boolean): SessionId | null {
+    const found = this.peek(step, exists);
+    if (found) this.index = found.at;
+    return found?.id ?? null;
+  }
+
+  private peek(
+    step: 1 | -1,
+    exists: (id: SessionId) => boolean,
+  ): { id: SessionId; at: number } | null {
     const from = this.current();
     for (let at = this.index + step; at >= 0 && at < this.entries.length; at += step) {
       const id = this.entries[at];
-      if (id !== undefined && id !== from && exists(id)) {
-        this.index = at;
-        return id;
-      }
+      if (id !== undefined && id !== from && exists(id)) return { id, at };
     }
     return null;
   }

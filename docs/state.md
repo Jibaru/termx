@@ -73,13 +73,15 @@ the last ten sessions closed: **Undo** in the toast, or the shortcut of
 `reopen_closed_session`, puts it back where it was. It is never written to the
 state file, and is forgotten when termx quits.
 
-Reopening does not bring the process back. The session returns dormant and is
-resumed at once, the way a session restored from the last run is resumed, with
-the same rules: Claude Code carries on with its conversation and replays only
-the safe launch flags, a shell starts anew in the same folder, a background
-command runs again unless it is elevated, and nothing listed under
-[What is never resumed](#what-is-never-resumed) is resumed. Whatever it printed
-before is gone.
+Reopening does not bring the process back, and waits until the process that
+was ended is gone. Claude Code and a shell are started again at once, the way a
+session restored from the last run is resumed, with the same rules: Claude Code
+carries on with its conversation and replays only the safe launch flags, a
+shell starts anew in the same folder, and nothing listed under
+[What is never resumed](#what-is-never-resumed) is resumed (a resume that
+failed while the session was being closed counts). A background command comes
+back dormant, as after a restart: press Enter in its pane to run it again,
+unless it is elevated. Whatever it printed before is gone.
 
 ## What happens when termx starts again
 

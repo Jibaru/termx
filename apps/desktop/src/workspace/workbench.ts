@@ -181,8 +181,10 @@ export class Workbench {
   readonly updates: UpdateStore;
   /** The sessions the user focused, to go back and forward through them. */
   readonly history = new FocusHistory();
+  /** Where going back or forward is headed, until the session is in front. */
+  private navigating: { id: SessionId; at: number } | null = null;
   /** The sessions closed here lately, the last one last: see `reopenClosed`. */
-  private recentlyClosed: SessionId[] = [];
+  private recentlyClosed: { id: SessionId; background: boolean }[] = [];
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -226,7 +228,14 @@ export class Workbench {
     // Every session that gets the focus, whatever moved it there.
     workspace.subscribe(() => {
       const focused = this.focusedSession();
-      if (focused) this.history.visit(focused.id);
+      if (!focused) return;
+      // The focus that follows going back or forward is that move.
+      if (this.navigating?.id === focused.id) {
+        this.history.moveTo(this.navigating.at);
+        this.navigating = null;
+        return;
+      }
+      this.history.visit(focused.id);
     });
   }
 
@@ -492,16 +501,31 @@ export class Workbench {
    * focus, or the focused pane shows it.
    */
   activate = async (id: SessionId): Promise<void> => {
-    const workspace = this.current;
-    if (!workspace) return;
-    const pane = paneOfSession(workspace.layout, id);
-    if (pane === null) {
-      await this.run("show-session", () => this.backend.showSession(workspace.layout.focused, id));
-    } else if (pane !== workspace.layout.focused) {
-      await this.run("focus-pane", () => this.backend.focusPane(pane));
-    }
-    this.terminals.get(id)?.focus();
+    await this.bringToFront(id);
   };
+
+  /** `activate`, saying whether the session is in front now. */
+  private async bringToFront(id: SessionId): Promise<boolean> {
+    const workspace = this.current;
+    if (!workspace) return false;
+    const pane = paneOfSession(workspace.layout, id);
+    const done = async (action: () => Promise<void>) => {
+      await action();
+      return true;
+    };
+    let shown = true;
+    if (pane === null) {
+      shown =
+        (await this.run("show-session", () =>
+          done(() => this.backend.showSession(workspace.layout.focused, id)),
+        )) ?? false;
+    } else if (pane !== workspace.layout.focused) {
+      shown =
+        (await this.run("focus-pane", () => done(() => this.backend.focusPane(pane)))) ?? false;
+    }
+    if (shown) this.terminals.get(id)?.focus();
+    return shown;
+  }
 
   /** Shows a session in the focused pane, moving it if another pane has it. */
   showInFocusedPane = async (id: SessionId): Promise<void> => {
@@ -550,7 +574,10 @@ export class Workbench {
       return true;
     });
     if (closed && session) {
-      this.recentlyClosed = [...this.recentlyClosed.filter((each) => each !== id), id].slice(-10);
+      this.recentlyClosed = [
+        ...this.recentlyClosed.filter((each) => each.id !== id),
+        { id, background: session.kind === "background" },
+      ].slice(-10);
       this.setUi({ closed: { id: this.nextMessage++, session: id, title: session.title } });
     }
   };
@@ -562,21 +589,32 @@ export class Workbench {
 
   /**
    * Reopens a session closed less than a minute ago, `id` or the one closed
-   * last, where it was, and starts it again: Claude Code resumes its
-   * conversation, a shell starts in the same folder, a command runs again,
-   * unless termx does not resume it (an elevated command, a conversation
-   * that is gone), in which case its pane says why.
+   * last, where it was. Claude Code and a shell start again at once:
+   * Claude Code resumes its conversation, a shell starts in the same
+   * folder, unless termx does not resume it (a conversation that is gone),
+   * in which case its pane says why. A background command comes back
+   * waiting for Enter, as after a restart: it is never run again without
+   * the user asking.
    */
   reopenClosed = async (id?: SessionId): Promise<void> => {
     // The session closed last here is likely the one to come back: its
     // terminal, made when it is shown, resumes it at once.
-    const likely = id ?? this.recentlyClosed.at(-1);
-    if (likely !== undefined) this.terminals.expectResume(likely);
+    const likely =
+      id === undefined
+        ? this.recentlyClosed.at(-1)
+        : this.recentlyClosed.find((each) => each.id === id);
+    const expected = likely && !likely.background ? likely.id : (id ?? likely?.id);
+    if (likely && !likely.background) this.terminals.expectResume(likely.id);
     const session = await this.run("reopen-session", () =>
       this.backend.reopenClosedSession(id ?? null),
     );
-    if (likely !== undefined && session?.id !== likely) this.terminals.expectResume(likely, false);
-    if (session) this.recentlyClosed = this.recentlyClosed.filter((each) => each !== session.id);
+    const startNow = session ? session.kind !== "background" : false;
+    if (expected !== undefined && (session?.id !== expected || !startNow)) {
+      this.terminals.expectResume(expected, false);
+    }
+    if (session) {
+      this.recentlyClosed = this.recentlyClosed.filter((each) => each.id !== session.id);
+    }
     if (session === undefined) return;
     const toast = this.ui.closed;
     if (toast && (session === null || toast.session === session.id || toast.session === id)) {
@@ -589,7 +627,7 @@ export class Workbench {
     this.announce(`${session.title} reopened.`);
     const reopened = await this.whenKnown(session.id);
     if (!reopened) return;
-    this.resume(reopened.id);
+    if (startNow) this.resume(reopened.id);
     this.terminals.get(reopened.id)?.focus();
   };
 
@@ -723,12 +761,20 @@ export class Workbench {
 
   private async goThroughHistory(step: 1 | -1): Promise<void> {
     const exists = (id: SessionId) => this.session(id) !== undefined;
-    const id = step === -1 ? this.history.back(exists) : this.history.forward(exists);
-    if (id === null) {
+    const found = step === -1 ? this.history.peekBack(exists) : this.history.peekForward(exists);
+    if (found === null) {
       this.hint(step === -1 ? "No earlier session to go back to." : "No later session to go to.");
       return;
     }
-    await this.activate(id);
+    // The history moves only once the session is in front (when the
+    // workspace says so, or the command returns): a failure leaves it
+    // where it was.
+    this.navigating = found;
+    const shown = await this.bringToFront(found.id);
+    if (this.navigating === found) {
+      this.navigating = null;
+      if (shown) this.history.moveTo(found.at);
+    }
   }
 
   /** The `n`th session of the sidebar, counting from 1. */
@@ -845,6 +891,12 @@ export class Workbench {
       column: request.column,
       token: request.token,
     });
+  };
+
+  /** Clears the screen and the scrollback of the terminal of the focused pane. */
+  clearScrollback = (): void => {
+    const session = this.focusedSession();
+    if (session) this.terminals.get(session.id)?.clearScrollback();
   };
 
   /** Shows or hides the preview pane. */

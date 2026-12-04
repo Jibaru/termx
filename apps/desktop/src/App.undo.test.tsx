@@ -90,6 +90,44 @@ describe("undoing the close of a session", () => {
     expect(view.of("s-1")?.startDetached).toHaveBeenCalledWith("resume");
   });
 
+  it("brings a background command back waiting for Enter, as after a restart", async () => {
+    const command = dormant("s-1", { kind: "background", command: "pnpm dev", title: "pnpm dev" });
+    const view = await renderApp(workspace([command, dormant("s-2")]), {
+      responders: { reopenClosedSession: () => command },
+    });
+    await act(async () => {
+      await view.workbench.close("s-1");
+    });
+    view.push({ removed: ["s-1"], sessionOrder: ["s-2"], layout: singlePane(null) });
+    fireEvent.click(screen.getByTestId("undo-close"));
+    await flush();
+    view.push({ sessions: [command], sessionOrder: ["s-1", "s-2"], layout: singlePane("s-1") });
+    await flush();
+    const terminal = view.controllers.filter((each) => each.sessionId === "s-1").at(-1);
+    expect(terminal?.autoStart).toBe("dormant");
+    expect(terminal?.startDetached).not.toHaveBeenCalled();
+  });
+
+  it("starts a reopened shell at once, without saying it waits", async () => {
+    const shell = dormant("s-1");
+    const view = await renderApp(workspace([shell, dormant("s-2")]), {
+      responders: { reopenClosedSession: () => shell },
+    });
+    await act(async () => {
+      await view.workbench.close("s-1");
+    });
+    view.push({ removed: ["s-1"], sessionOrder: ["s-2"], layout: singlePane(null) });
+    undoShortcut();
+    await flush();
+    view.push({ sessions: [shell], sessionOrder: ["s-1", "s-2"], layout: singlePane("s-1") });
+    await flush();
+    const terminal = view.controllers.filter((each) => each.sessionId === "s-1").at(-1);
+    // Made to resume, or resumed right after: never left waiting.
+    expect(
+      terminal?.autoStart === "resume" || terminal?.startDetached.mock.calls.length === 1,
+    ).toBe(true);
+  });
+
   it("never resumes a session termx does not resume", async () => {
     const elevated = dormant("s-1", {
       kind: "background",
