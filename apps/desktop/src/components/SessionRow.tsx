@@ -7,7 +7,7 @@ import {
   useRef,
 } from "react";
 
-import { agentTooltip, isWaiting, viewAgent } from "../attention/agent";
+import { agentTooltip, isWaiting, shownAgent, viewAgent } from "../attention/agent";
 import type { Session, SessionId } from "../lib/ipc";
 import { useNow } from "../workspace/clock";
 import {
@@ -18,7 +18,7 @@ import {
   statusOf,
 } from "../workspace/describe";
 import { isComposing } from "../terminal/keymap";
-import { AgentSlot } from "./AgentSlot";
+import { AgentMessage, AgentSlot } from "./AgentSlot";
 import { rowElementId } from "./elementIds";
 import { BranchIcon, ResumeIcon, WorktreeIcon } from "../icons/glyphs";
 import { KindIcon } from "../icons/KindIcon";
@@ -38,8 +38,9 @@ export interface SessionRowProps {
   /** Shows the project name: in the background section, rows mix projects. */
   showProject?: boolean;
   /**
-   * The plugin of Claude Code reports: show what the agent does. Without
-   * it nothing is shown, rather than a state that may not be true.
+   * The plugin of Claude Code reports: show what its hooks say the agent
+   * does. Without it they are not shown, rather than a state that may not
+   * be true; what a program reports itself (`OSC 7501`) always is.
    */
   agentsShown?: boolean;
   /** What the row does, the same object for every row and every render. */
@@ -71,13 +72,14 @@ export interface RowActions {
  * ```text
  * [kind] Title, on up to two lines                [agent]
  *        branch  worktree        status       last activity
+ *        what the program says it does, when it says so
  * ```
  */
 export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const { session, actions } = props;
   const now = useNow();
   const status = describeState(session);
-  const agentState = props.agentsShown === false ? null : session.agent;
+  const agentState = shownAgent(session.agent, props.agentsShown !== false);
   const agent = viewAgent(agentState);
   const branch = session.git ? (session.git.branch ?? session.git.commit) : null;
   const dormant = session.state.status === "dormant";
@@ -209,6 +211,11 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
           {relativeTime(now, session.lastActivityAt)}
         </time>
       </div>
+      {agent?.message != null && (
+        <div className="row-line row-agent">
+          <AgentMessage agent={agentState} />
+        </div>
+      )}
     </li>
   );
 });

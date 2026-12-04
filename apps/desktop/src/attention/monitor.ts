@@ -3,7 +3,7 @@ import type { AttentionNotification, Session, SessionId, WorkspaceSnapshot } fro
 import type { FocusSource } from "../lib/windowFocus";
 import { visibleSessions } from "../workspace/layoutTree";
 import type { WorkspaceStore } from "../workspace/workspaceStore";
-import { attentionQueue, isWaiting, viewAgent, waitKey } from "./agent";
+import { agentShown, attentionQueue, isUnseenFinish, isWaiting, viewAgent, waitKey } from "./agent";
 import type { NotificationPrefs } from "./notificationPrefs";
 
 /**
@@ -30,13 +30,18 @@ import type { NotificationPrefs } from "./notificationPrefs";
  *   starts when a notification was actually sent.
  * - **Once per wait.** A wait is notified at most once; with notifications
  *   turned off when it settles, it is not notified later.
- * - "Done" follows the same rules when the user turned it on.
+ * - "Done" (and "error") follows the same rules when the user turned it
+ *   on, and never for one the user has already seen.
  *
  * Every wait that settles is also announced to screen readers (`announce`),
  * and the badge of the app always holds the number of sessions that wait.
  *
- * Nothing is sent before the plugin reports (`reporting`), and the waits
- * found at start-up are the baseline: a reload notifies nothing. Whether
+ * Waits reported by the hooks count once the plugin reports
+ * (`reporting`); those the programs report themselves (`OSC 7501`) always
+ * do, under the same limits: a program cannot notify more often than once
+ * per wait and per `COOLDOWN_MS`, and never puts its own words in a
+ * notification. The waits found at start-up are the baseline: a reload
+ * notifies nothing. Whether
  * the system shows a notification is decided on the Rust side when it is
  * sent, never here: a stale answer must not silence it.
  */
@@ -117,7 +122,9 @@ export class AttentionMonitor {
     const claude = this.deps.claude;
     if (!workspace || claude.getSnapshot().state.status === "loading") return;
 
-    const sessions = claude.reporting ? workspace.sessions : [];
+    const sessions = workspace.sessions.filter((session) =>
+      agentShown(session.agent, claude.reporting),
+    );
     const statuses = new Map<SessionId, string>();
     const signals = new Map<SessionId, Signal>();
     const now = this.now();
@@ -131,13 +138,13 @@ export class AttentionMonitor {
       if (isWaiting(session)) {
         waiting += 1;
         key = waitKey(session);
-      } else if (view?.icon === "done" && !view.stale) {
+      } else if (view && isUnseenFinish(session)) {
         const before = this.statuses.get(session.id);
         kind = "done";
         // A session that just finished, or one followed since it did.
         if (previous?.kind === "done") key = previous.key;
-        else if (before !== undefined && before !== "done")
-          key = `${session.id}\u0000done:${String(now)}`;
+        else if (before !== undefined && before !== view.icon)
+          key = `${session.id}\u0000${view.icon}:${String(now)}`;
       }
       if (key === null) continue;
       if (previous?.key === key) {
@@ -164,7 +171,7 @@ export class AttentionMonitor {
   /** Sends what is due, and sets a timer for what will be. */
   private review = (): void => {
     const workspace = this.deps.workspace.workspace;
-    if (!workspace || !this.deps.claude.reporting) return;
+    if (!workspace) return;
     const now = this.now();
     let next: number | null = null;
     const later = (at: number) => {
@@ -250,7 +257,12 @@ export class AttentionMonitor {
 
   private sessionsOf(workspace: WorkspaceSnapshot, signals: Signal[]): [Session[], Session[]] {
     const byId = new Map(workspace.sessions.map((session) => [session.id, session]));
-    const order = new Map(attentionQueue(workspace).map((session, index) => [session.id, index]));
+    const order = new Map(
+      attentionQueue(workspace, this.deps.claude.reporting).map((session, index) => [
+        session.id,
+        index,
+      ]),
+    );
     const waiting: Session[] = [];
     const done: Session[] = [];
     for (const signal of signals) {
@@ -332,7 +344,11 @@ export function describeNotification(
     };
   }
   if (done.length === 1) {
-    return { title: first.title, body: `Done · ${first.project.name}`, sessionId: first.id };
+    return {
+      title: first.title,
+      body: `${waitLabel(first)} · ${first.project.name}`,
+      sessionId: first.id,
+    };
   }
   return {
     title: `${String(done.length)} sessions are done`,
@@ -350,8 +366,13 @@ export function announcement(waiting: readonly Session[], done: readonly Session
   } else if (waiting.length > 1) {
     parts.push(`${String(waiting.length)} sessions need you: ${titles(waiting)}.`);
   }
-  if (done.length === 1 && done[0]) parts.push(`${done[0].title} is done.`);
-  else if (done.length > 1)
+  if (done.length === 1 && done[0]) {
+    parts.push(
+      viewAgent(done[0].agent)?.icon === "error"
+        ? `${done[0].title} reported an error.`
+        : `${done[0].title} is done.`,
+    );
+  } else if (done.length > 1)
     parts.push(`${String(done.length)} sessions are done: ${titles(done)}.`);
   return parts.join(" ");
 }

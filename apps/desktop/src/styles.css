@@ -274,6 +274,10 @@ body {
   .icon-breathe {
     animation: none;
   }
+
+  .icon-progress {
+    transition: none;
+  }
 }
 
 .icon-button {
@@ -608,6 +612,46 @@ body {
 .agent-slot[data-tone="attention"] {
   border-color: var(--color-attention);
   color: var(--color-attention);
+}
+
+/* A program that failed: red, but not loud; it does not block anything. */
+.agent-slot[data-tone="error"] {
+  border-color: var(--color-danger);
+  color: var(--color-danger);
+}
+
+/* A done or an error the user has seen: still there, quietly. */
+.agent-slot[data-seen] {
+  opacity: 0.6;
+}
+
+/* The progress ring fills smoothly as the program reports. */
+.icon-progress {
+  transition: stroke-dasharray 0.3s ease-out;
+}
+
+/* What the program says it does: one line, as plain text. */
+.row-agent {
+  padding-left: 20px;
+}
+
+.agent-message {
+  overflow: hidden;
+  min-width: 0;
+  color: var(--color-text-muted);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: plaintext;
+}
+
+.agent-message[data-seen] {
+  opacity: 0.6;
+}
+
+.pane-header .agent-message {
+  flex: 0 1 auto;
+  max-width: 40%;
 }
 
 /* A report that is no longer fresh: dimmed, neutral, still. */

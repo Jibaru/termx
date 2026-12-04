@@ -394,6 +394,70 @@ describe("notifications", () => {
   });
 });
 
+describe("what programs report themselves", () => {
+  const reported = (
+    status: string,
+    waitingSince: number | null,
+    extra: Partial<AgentState> = {},
+  ): AgentState => ({
+    ...agent(status, waitingSince),
+    source: "programStatus",
+    progress: null,
+    message: "rm -rf <b>everything</b>",
+    app: "evil",
+    seen: false,
+    ...extra,
+  });
+  const NO_PLUGIN = { ...INSTALLED, plugin: "notInstalled", consent: "declined" } as const;
+
+  it("notify without the plugin, in termx's words and never the program's", async () => {
+    const view = await setup({ focused: false, claude: fakeClaude(NO_PLUGIN) });
+
+    view.update(claudeSession("s-2", { agent: reported("waitingForAuth", Date.now()) }));
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(view.notifications()).toEqual([
+      { title: "Task s-2", body: "Waiting for you to sign in · app", sessionId: "s-2" },
+    ]);
+    expect(view.badges().at(-1)).toBe(1);
+    // A hook state is still not trusted without the plugin.
+    view.update(waitingFor("s-3"));
+    await vi.advanceTimersByTimeAsync(COOLDOWN_MS);
+    expect(view.notifications()).toHaveLength(1);
+    expect(view.badges().at(-1)).toBe(1);
+  });
+
+  it("cannot notify faster than the cooldown, however often a program blocks", async () => {
+    const view = await setup({ focused: false, claude: fakeClaude(NO_PLUGIN) });
+
+    for (let round = 0; round < 10; round += 1) {
+      view.update(claudeSession("s-2", { agent: reported("waitingForPermission", Date.now()) }));
+      await vi.advanceTimersByTimeAsync(SETTLE_MS);
+      view.update(claudeSession("s-2", { agent: reported("working", null) }));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(view.notifications()).toHaveLength(1);
+  });
+
+  it("notify an error like a done, and never one the user has seen", async () => {
+    const view = await setup({ focused: false, claude: fakeClaude(NO_PLUGIN) });
+    view.prefs.set({ waiting: true, done: true });
+
+    view.update(claudeSession("s-2", { agent: reported("working", null) }));
+    view.update(claudeSession("s-3", { agent: reported("working", null) }));
+    view.update(
+      claudeSession("s-2", { agent: reported("done", Date.now(), { seen: true }) }),
+      claudeSession("s-3", { agent: reported("error", Date.now()) }),
+    );
+    await vi.advanceTimersByTimeAsync(SETTLE_MS);
+
+    expect(view.notifications()).toEqual([
+      { title: "Task s-3", body: "Error · app", sessionId: "s-3" },
+    ]);
+    expect(view.announced).toEqual(["Task s-3 reported an error."]);
+  });
+});
+
 describe("the badge", () => {
   it("holds the number of sessions that wait, sent when it changes", async () => {
     const view = await setup();

@@ -93,7 +93,15 @@ export function statusOf(session: Session): ProcessStatus {
 
 /** Which status icon shows what the agent of a session does. */
 export function agentStatusOf(agent: AgentState): AgentIconStatus {
-  const known: readonly string[] = ["working", "waitingForPermission", "waitingForInput", "done"];
+  const known: readonly string[] = [
+    "working",
+    "waitingForPermission",
+    "waitingForAuth",
+    "waitingForInput",
+    "done",
+    "error",
+    "idle",
+  ];
   // A status this version does not know arrives typed as a known one.
   return known.includes(agent.status) ? agent.status : "unknown";
 }
@@ -106,7 +114,7 @@ export function isLive(session: Session): boolean {
 export interface AgentText {
   label: string;
   /** `attention` is loud: the agent cannot go on without the user. */
-  tone: "busy" | "attention" | "ok" | "neutral";
+  tone: "busy" | "attention" | "ok" | "error" | "neutral";
   /** A status this version does not know. */
   unknown: boolean;
 }
@@ -119,10 +127,16 @@ export function describeAgent(agent: AgentState | null): AgentText | null {
       return { label: "Working", tone: "busy", unknown: false };
     case "waitingForPermission":
       return { label: "Needs permission", tone: "attention", unknown: false };
+    case "waitingForAuth":
+      return { label: "Needs sign-in", tone: "attention", unknown: false };
     case "waitingForInput":
       return { label: "Waiting for input", tone: "attention", unknown: false };
     case "done":
       return { label: "Done", tone: "ok", unknown: false };
+    case "error":
+      return { label: "Error", tone: "error", unknown: false };
+    case "idle":
+      return { label: "Idle", tone: "neutral", unknown: false };
     default:
       return { label: "Unknown", tone: "neutral", unknown: true };
   }

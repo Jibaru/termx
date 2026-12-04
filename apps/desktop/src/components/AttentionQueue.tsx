@@ -9,7 +9,7 @@ import { sessionOfPane } from "../workspace/layoutTree";
 import { StatusIcon } from "../icons/StatusIcon";
 
 /**
- * "Needs you (N)": the sessions whose agent waits for the user, at the top
+ * "Needs you (N)": the sessions whose agent (or program) waits for the user, at the top
  * of the sidebar, the one waiting longest first. Each is a button that
  * shows it. Gone while nothing waits.
  */
@@ -18,7 +18,8 @@ export function AttentionQueue({ workspace }: { workspace: WorkspaceSnapshot }) 
   const reported = useAgentsReported();
   const now = useNow();
   const jump = useShortcut("jumpToWaitingSession");
-  const queue = useMemo(() => (reported ? attentionQueue(workspace) : []), [reported, workspace]);
+  // The hooks' waits only while the plugin reports; the programs' own always.
+  const queue = useMemo(() => attentionQueue(workspace, reported), [reported, workspace]);
   if (queue.length === 0) return null;
   const active = sessionOfPane(workspace.layout, workspace.layout.focused);
 

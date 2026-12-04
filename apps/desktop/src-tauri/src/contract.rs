@@ -21,9 +21,9 @@ use serde_json::{Value, json};
 use termx_core::pty::ExitStatus;
 use termx_core::workspace::launch::CLAUDE_MISSING_EXIT_CODE;
 use termx_core::workspace::{
-    AgentState, AgentStatus, Delta, Direction, Edge, GitInfo, LaunchFailure, LaunchMode, Layout,
-    PersistenceMode, Placement, Project, ProjectKind, Session, SessionKey, SessionKind,
-    SessionState, Snapshot,
+    AgentSource, AgentState, AgentStatus, Delta, Direction, Edge, GitInfo, LaunchFailure,
+    LaunchMode, Layout, PersistenceMode, Placement, Project, ProjectKind, Session, SessionKey,
+    SessionKind, SessionState, Snapshot,
 };
 
 use termx_core::claude::{
@@ -283,6 +283,23 @@ fn killed_shell() -> Session {
     }
 }
 
+/// A shell whose program reports its status itself (`OSC 7501`).
+fn reporting_shell() -> Session {
+    Session {
+        id: key("s-brew"),
+        state: SessionState::Running,
+        terminal_id: Some(9),
+        agent: Some(
+            AgentState::new(AgentStatus::Working, None, 1_795_700_090_000).from_program(
+                Some(40),
+                Some("Installing updates".to_owned()),
+                Some("brew".to_owned()),
+            ),
+        ),
+        ..dormant_shell()
+    }
+}
+
 /// Two panes side by side, the second one stacked on an empty third.
 fn layout() -> Layout {
     let mut layout = Layout::default();
@@ -312,6 +329,7 @@ fn snapshot() -> Snapshot {
             starting_background(),
             failed_claude(),
             killed_shell(),
+            reporting_shell(),
         ],
         projects: vec![git_project(), folder_project()],
         layout: layout(),
@@ -731,10 +749,14 @@ fn contract() -> Value {
             "agentStatus": [
                 AgentStatus::Working,
                 AgentStatus::WaitingForPermission,
+                AgentStatus::WaitingForAuth,
                 AgentStatus::WaitingForInput,
                 AgentStatus::Done,
+                AgentStatus::Error,
+                AgentStatus::Idle,
                 AgentStatus::Unknown,
             ],
+            "agentSource": [AgentSource::Hooks, AgentSource::ProgramStatus],
         },
         // What the frontend sends. The test checks that the Rust side reads
         // each of them as intended.

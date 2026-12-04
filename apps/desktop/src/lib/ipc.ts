@@ -254,12 +254,12 @@ export const SESSION_STATUSES = [
 ] as const satisfies readonly SessionState["status"][];
 
 /**
- * What the agent of Claude Code in a session is doing, as its hooks report
- * it (`termx_core::workspace::agent` has the table of events). `null` while
- * nothing reported anything: no Claude Code runs, the termx plugin is not
- * installed, or the session was just restored. Never saved. Show nothing
- * about the agent while it is `null`. Show a status you do not know as
- * `unknown`: neutral, neither busy nor asking for attention.
+ * What the agent of a session is doing, as the hooks of Claude Code or the
+ * program itself (the Program Status Protocol, `OSC 7501`) report it
+ * (`termx_core::workspace::agent` has the rules). `null` while nothing
+ * reported anything, or the session was just restored. Never saved. Show
+ * nothing about the agent while it is `null`. Show a status you do not
+ * know as `unknown`: neutral, neither busy nor asking for attention.
  *
  * Times are milliseconds since 1970, like every other time of the
  * workspace.
@@ -267,10 +267,11 @@ export const SESSION_STATUSES = [
 export interface AgentState {
   status: AgentStatus;
   /**
-   * Since when it waits for the user, while its status is
-   * `waitingForPermission`, `waitingForInput` or `done`; kept while it goes
-   * from one of them to another, `null` otherwise. The session that has
-   * waited longest has the smallest value.
+   * Since when it waits for the user, while its status is one where it
+   * waits (`waitingForPermission`, `waitingForAuth`, `waitingForInput`,
+   * `done`, `error`); kept while it goes from one of them to another,
+   * `null` otherwise. The session that has waited longest has the smallest
+   * value.
    */
   waitingSince: number | null;
   /** Since when it has this status. */
@@ -278,10 +279,34 @@ export interface AgentState {
   /**
    * termx can no longer vouch for what the agent does: its Claude Code is
    * gone without saying so, or it was working and has been silent for too
-   * long. The status is then `unknown`.
+   * long. The status is then `unknown`. Only a state from the hooks alone
+   * goes stale.
    */
   stale: boolean;
+  /** Where the state comes from. */
+  source: AgentSource;
+  /** How far along the work is, 0 to 100, when the program said so. */
+  progress: number | null;
+  /**
+   * What the program says it does: one line, without control characters,
+   * at most 200 characters. Untrusted output of a program: render it as
+   * text, never as HTML.
+   */
+  message: string | null;
+  /** The program that reported the state, when it said so. */
+  app: string | null;
+  /** The user has seen this `done` or `error`: show it dimmed, quietly. */
+  seen: boolean;
 }
+
+/**
+ * Where an agent state comes from: the hooks of the Claude Code plugin of
+ * termx, or the program's own reports in its output (`OSC 7501`), which
+ * need no plugin.
+ */
+export type AgentSource = "hooks" | "programStatus";
+
+export const AGENT_SOURCES = ["hooks", "programStatus"] as const satisfies readonly AgentSource[];
 
 /**
  * What the agent does:
@@ -289,21 +314,35 @@ export interface AgentState {
  * - `working`: on what it was asked.
  * - `waitingForPermission`: for the user to allow something (a command, an
  *   edit); it cannot go on without them.
+ * - `waitingForAuth`: for the user to sign in or type a password. As loud
+ *   as a permission.
  * - `waitingForInput`: it needs the user to go on: an answer to a
  *   question, a plan to approve, a turn that failed (a rate limit, an
  *   error of the API).
  * - `done`: its turn ended; it waits for the next message.
+ * - `error`: it failed; shown until the user has seen it.
+ * - `idle`: it runs and does nothing in particular. Neutral.
  * - `unknown`: Claude Code runs and termx does not know what it does:
  *   nothing was asked yet, or termx lost track (`stale`). Neutral.
  */
 export type AgentStatus =
-  "working" | "waitingForPermission" | "waitingForInput" | "done" | "unknown";
+  | "working"
+  | "waitingForPermission"
+  | "waitingForAuth"
+  | "waitingForInput"
+  | "done"
+  | "error"
+  | "idle"
+  | "unknown";
 
 export const AGENT_STATUSES = [
   "working",
   "waitingForPermission",
+  "waitingForAuth",
   "waitingForInput",
   "done",
+  "error",
+  "idle",
   "unknown",
 ] as const satisfies readonly AgentStatus[];
 
