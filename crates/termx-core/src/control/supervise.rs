@@ -503,8 +503,9 @@ impl Controller {
     }
 
     /// The session `id`, if the program that asks may read it: it runs in
-    /// a session, and `id` is of the same project unless the user allows
-    /// every session (`mcp.read_scope`).
+    /// a session, and `id` was started in the same project (the projects of
+    /// the folders both were started in, not where they went since) unless
+    /// the user allows every session (`mcp.read_scope`).
     fn readable(
         &self,
         workspace: &Workspace,
@@ -525,12 +526,17 @@ impl Controller {
             .and_then(Value::as_str)
             == Some("all")
             && self.approval.get().read_all;
-        if !all && target.project.key != reader.project.key {
+        // By the folders the sessions were started in, which a program
+        // cannot change: the folder it reports (OSC 7, `cd`) moves what the
+        // sidebar shows, not what it may read.
+        let reader_project = workspace.project_of(&reader.cwd);
+        let target_project = workspace.project_of(&target.cwd);
+        if !all && target_project.key != reader_project.key {
             return Err(Refusal {
                 kind: ErrorKind::RequiresUser,
                 message: format!(
-                    "{id} is in another project ({}) than this session ({}): only sessions of the same project may be read. The user can allow every session in termx Settings (Tools for Claude > Sessions Claude may read, mcp.read_scope)",
-                    target.project.name, reader.project.name
+                    "{id} was started in another project ({}) than this session ({}): only sessions of the same project may be read. The user can allow every session in termx Settings (Tools for Claude > Sessions Claude may read, mcp.read_scope)",
+                    target_project.name, reader_project.name
                 ),
                 details: serde_json::to_value(RequiresUserKeys {
                     keys: vec!["mcp.read_scope".to_owned()],
@@ -1023,6 +1029,19 @@ fn check_text(text: &str) -> Result<(), Refusal> {
         return Err(Refusal::new(
             ErrorKind::Invalid,
             "a text is one line of visible characters and plain spaces, without control, invisible or other blank characters: press keys (enter, tab...) with `keys`",
+        ));
+    }
+    // Characters with no glyph of their own to show (private use,
+    // unassigned), and stacks of combining marks that draw over the line.
+    static UNSHOWN: std::sync::LazyLock<Option<regex::Regex>> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\p{Co}|\p{Cn}|\p{M}{3,}").ok());
+    if UNSHOWN
+        .as_ref()
+        .is_none_or(|unshown| unshown.is_match(text))
+    {
+        return Err(Refusal::new(
+            ErrorKind::Invalid,
+            "a text has no private-use or unassigned characters, and at most 2 combining marks in a row",
         ));
     }
     let mut run = 0usize;

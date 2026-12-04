@@ -53,7 +53,7 @@ url = "2.5.9"
 # and the patterns they wait for, which run in linear time (MIT OR
 # Apache-2.0; already part of the dependency tree).
 vt100 = { version = "0.18.1", default-features = false, features = ["std"] }
-regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl", "unicode-case"] }
+regex = { version = "1.13.2", default-features = false, features = ["std", "unicode-perl", "unicode-case", "unicode-gencat"] }
 
 # The configuration file, re-exported as `config`.
 termx-config = { workspace = true }

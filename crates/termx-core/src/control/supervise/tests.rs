@@ -864,6 +864,10 @@ fn a_send_whose_text_could_hide_part_of_it_is_refused() {
         padded("\u{3000}"),
         "ls\u{00A0}x".to_owned(),
         format!("a{}b", " ".repeat(MAX_SEND_SPACES + 1)),
+        "ls\u{E000}".to_owned(),
+        "ls\u{F0000}".to_owned(),
+        "ls\u{0378}".to_owned(),
+        "e\u{0301}\u{0301}\u{0301}".to_owned(),
         "x".repeat(MAX_SEND_CHARS + 1),
     ] {
         let response = f.ask(
@@ -874,12 +878,19 @@ fn a_send_whose_text_could_hide_part_of_it_is_refused() {
         assert_eq!(kind(&response), ErrorKind::Invalid, "{text:?}");
     }
     assert!(f.window.asked.lock().unwrap().is_empty());
-    // Eight spaces, and 300 characters, are fine.
+    // Eight spaces, accents and emoji are fine.
     let ok = format!("a{}b", " ".repeat(MAX_SEND_SPACES));
     assert!(
         f.ask(send(&target, &ok, &[]), Some(&f.reader), Some(me()))
             .ok
     );
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Denied);
+    let accents = f.ask(
+        send(&target, "café e\u{0301}\u{0302} 👍🏽", &[]),
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&accents), ErrorKind::Denied);
 }
 
 #[test]
@@ -1012,6 +1023,21 @@ fn only_sessions_of_the_project_are_read_unless_the_user_allows_all() {
     let response = f.ask(wait(&other, None, None, 1), Some(&f.reader), Some(me()));
     assert_eq!(kind(&response), ErrorKind::RequiresUser);
 
+    // Reporting a folder of the other project (OSC 7, `cd`) changes
+    // nothing: the project is that of the folder the session started in.
+    assert!(
+        f.workspace
+            .report_cwd(&f.reader.id, &elsewhere.path().to_string_lossy())
+            .unwrap()
+    );
+    assert_eq!(
+        f.workspace.session(&f.reader.id).unwrap().project.key,
+        f.workspace.session(&other.id).unwrap().project.key
+    );
+    let response = read(&other, Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+    assert!(read(&same, Some(&f.reader), Some(me())).ok);
+
     // "all" in the file, not confirmed: still the project.
     f.user_config("[mcp]\nread_scope = \"all\"\n");
     assert_eq!(
@@ -1060,7 +1086,7 @@ fn a_wait_ends_when_its_client_goes_away_and_each_caller_has_a_few() {
             let session = session.clone();
             std::thread::spawn(move || {
                 f.ask(
-                    wait(&session, None, Some("never"), 10),
+                    wait(&session, None, Some("never"), 100),
                     Some(&f.reader),
                     Some(me()),
                 )

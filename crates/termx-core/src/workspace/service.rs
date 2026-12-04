@@ -1432,6 +1432,15 @@ impl Workspace {
         })
     }
 
+    /// The project of `folder`, as a session created there has it: found
+    /// now, on this thread, by the detector of the workspace, and nothing
+    /// is shown from it. It reads the disk: do not call it from a thread
+    /// that must stay responsive.
+    #[must_use]
+    pub fn project_of(&self, folder: &Path) -> Project {
+        (self.shared.config.detector)(folder).project
+    }
+
     /// Gives a session the title of the task Claude Code works on in it, or
     /// removes it (`None`, or a title with nothing to show). Refused while
     /// the user named the session: a name of the user is never replaced.
