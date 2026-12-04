@@ -226,7 +226,7 @@ fn a_dry_run_writes_nothing_and_unsetting_gives_the_default_back() {
         .controller
         .answer(
             Op::ConfigSet {
-                patches: vec![patch("notifications.on_done", Some(json!(true)))],
+                patches: vec![patch("alerts.done_notify", Some(json!(true)))],
                 dry_run: true,
             },
             None,

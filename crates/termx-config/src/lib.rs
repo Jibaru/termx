@@ -94,7 +94,7 @@ pub use self::load::{
     Effective, Outcome, ThemeListing, Themes, list_themes, load, load_text, parse_config,
 };
 pub use self::paths::ConfigPaths;
-pub use self::schema::{CURRENT_VERSION, Config};
+pub use self::schema::{CURRENT_VERSION, Config, DEPRECATED_KEYS};
 pub use self::service::{ConfigService, SHUTDOWN_WAIT, Snapshot};
 pub use self::theme::ResolvedTheme;
 pub use self::validate::{Diagnostic, DiagnosticKind, Severity};

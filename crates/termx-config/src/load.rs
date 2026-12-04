@@ -9,7 +9,7 @@ use toml_edit::DocumentMut;
 use super::files::read_bounded;
 use super::keys::{self, KeyChord, Platform};
 use super::paths::{ConfigPaths, FILE_NAME, THEMES_DIR};
-use super::schema::{CURRENT_VERSION, Config};
+use super::schema::{CURRENT_VERSION, Config, DEPRECATED_KEYS};
 use super::theme::{self, ResolvedTheme, ThemeFile};
 use super::validate::{Checker, Diagnostic, DiagnosticKind, Reporter, Severity, span_of, to_json};
 
@@ -119,6 +119,117 @@ pub fn migrate(
     Ok(Some(start))
 }
 
+/// Moves the [`DEPRECATED_KEYS`] of `doc` to the keys that replaced them.
+/// A key that replaces one and is already set keeps its value; only a
+/// boolean is moved (anything else is left where it is, and reported as a
+/// key termx does not know). A table left empty is removed. Returns the
+/// deprecated keys found, in the order of [`DEPRECATED_KEYS`].
+pub fn move_deprecated(doc: &mut DocumentMut) -> Vec<&'static str> {
+    let mut found = Vec::new();
+    // The comments above a table removed go above the table created.
+    let mut created: Option<String> = None;
+    let mut orphan_comment: Option<String> = None;
+    for (old, new_keys) in DEPRECATED_KEYS {
+        let Some((section, name)) = old.split_once('.') else {
+            continue;
+        };
+        let Some(value) = doc
+            .get(section)
+            .and_then(toml_edit::Item::as_table_like)
+            .and_then(|table| table.get(name))
+            .and_then(toml_edit::Item::as_bool)
+        else {
+            continue;
+        };
+        for new_key in *new_keys {
+            let Some((new_section, new_name)) = new_key.split_once('.') else {
+                continue;
+            };
+            if doc.get(new_section).is_none() {
+                doc.insert(new_section, toml_edit::Item::Table(toml_edit::Table::new()));
+                created = Some(new_section.to_owned());
+            }
+            if let Some(table) = doc
+                .get_mut(new_section)
+                .and_then(toml_edit::Item::as_table_like_mut)
+                && table.get(new_name).is_none()
+            {
+                table.insert(new_name, toml_edit::value(value));
+            }
+        }
+        if let Some(table) = doc
+            .get_mut(section)
+            .and_then(toml_edit::Item::as_table_like_mut)
+        {
+            table.remove(name);
+            if table.is_empty()
+                && let Some(toml_edit::Item::Table(removed)) = doc.remove(section)
+                && let Some(prefix) = removed.decor().prefix().and_then(|p| p.as_str())
+                && !prefix.trim().is_empty()
+            {
+                orphan_comment = Some(prefix.to_owned());
+            }
+        }
+        found.push(*old);
+    }
+    if let (Some(section), Some(comment)) = (created, orphan_comment)
+        && let Some(table) = doc
+            .get_mut(&section)
+            .and_then(toml_edit::Item::as_table_mut)
+    {
+        table.decor_mut().set_prefix(comment);
+    }
+    found
+}
+
+/// [`move_deprecated`] on the configuration as JSON, to read it.
+fn move_deprecated_json(json: &mut serde_json::Value) {
+    for (old, new_keys) in DEPRECATED_KEYS {
+        let Some((section, name)) = old.split_once('.') else {
+            continue;
+        };
+        let Some(value) = json
+            .get(section)
+            .and_then(|table| table.get(name))
+            .and_then(serde_json::Value::as_bool)
+        else {
+            continue;
+        };
+        for new_key in *new_keys {
+            let Some((new_section, new_name)) = new_key.split_once('.') else {
+                continue;
+            };
+            let Some(object) = json.as_object_mut() else {
+                return;
+            };
+            let table = object
+                .entry(new_section)
+                .or_insert_with(|| serde_json::Value::Object(serde_json::Map::new()));
+            if let Some(table) = table.as_object_mut() {
+                table
+                    .entry(new_name)
+                    .or_insert(serde_json::Value::Bool(value));
+            }
+        }
+    }
+    if let Some(object) = json.as_object_mut() {
+        for (old, _) in DEPRECATED_KEYS {
+            if let Some((section, _)) = old.split_once('.') {
+                object.remove(section);
+            }
+        }
+    }
+}
+
+/// The warning about the deprecated `key`.
+pub(crate) fn deprecation_message(key: &str) -> String {
+    let replaced = DEPRECATED_KEYS
+        .iter()
+        .find(|(old, _)| *old == key)
+        .map_or_else(String::new, |(_, new_keys)| new_keys.join(" and "));
+    format!("{key} is deprecated: termx reads it as {replaced}; use that instead")
+}
+
 /// The JSON Schema of the configuration, generated once.
 pub(crate) fn config_schema() -> &'static serde_json::Value {
     static SCHEMA: std::sync::OnceLock<serde_json::Value> = std::sync::OnceLock::new();
@@ -208,7 +319,9 @@ pub fn parse_config_with(
             migrated_from,
         };
     }
-    let mut config: Config = match serde_json::from_value(to_json(doc.as_table())) {
+    let mut json = to_json(doc.as_table());
+    move_deprecated_json(&mut json);
+    let mut config: Config = match serde_json::from_value(json) {
         Ok(config) => config,
         Err(error) => {
             reporter.push(

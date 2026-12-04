@@ -59,7 +59,11 @@ fn the_defaults_are_the_taste_of_termx() {
     assert!(config.editor.command.is_empty());
     assert!(config.preview.hover);
     assert_eq!(config.preview.hover_delay_ms, 350);
-    assert!(config.notifications.enabled && !config.notifications.on_done);
+    let alerts = &config.alerts;
+    assert!(alerts.waiting_notify && alerts.waiting_badge && !alerts.waiting_sound);
+    assert!(!alerts.done_notify && alerts.done_badge && !alerts.done_sound);
+    assert!(alerts.error_notify && alerts.error_badge && !alerts.error_sound);
+    assert_eq!(alerts.sound_volume, 60);
     assert_eq!((config.sidebar.width, config.sidebar.visible), (280, true));
     assert_eq!(config.log.level, schema::LogLevelSetting::Info);
     assert_eq!(config.sessions.kill_grace_ms, 3000);
@@ -102,8 +106,10 @@ fn the_default_file_documents_every_option_and_reads_as_the_defaults() {
             "command",
             "hover",
             "hover_delay_ms",
-            "enabled",
-            "on_done",
+            "waiting_notify",
+            "done_badge",
+            "error_sound",
+            "sound_volume",
             "width",
             "visible",
             "level",
@@ -424,6 +430,96 @@ fn an_older_format_is_migrated_step_by_step() {
     // A version no migration reads is an error.
     let parsed = parse_config_with("version = 1\n", MAC, &migrations[1..], 3);
     assert!(errors(&parsed)[0].message.contains("cannot read version 1"));
+}
+
+// --- Deprecated keys ---------------------------------------------------------
+
+#[test]
+fn the_notification_keys_of_termx_0_1_are_read_as_alerts() {
+    // "Notify when a session needs me" off, "also when done" on.
+    let text = "[font]\nsize = 15\n\n[notifications]\nenabled = false\non_done = true\n";
+    let parsed = parse_config(text, MAC);
+    assert!(errors(&parsed).is_empty(), "{:?}", parsed.diagnostics);
+    let alerts = parsed.config.clone().unwrap().alerts;
+    assert!(!alerts.waiting_notify);
+    // "Also when done" covered the sessions that failed.
+    assert!(alerts.done_notify && alerts.error_notify);
+    // What they did not cover keeps its default.
+    assert!(alerts.waiting_badge && alerts.done_badge && alerts.error_badge);
+    assert!(!alerts.waiting_sound);
+
+    let warned = warnings(&parsed);
+    assert_eq!(warned.len(), 2, "{warned:?}");
+    assert_eq!(warned[0].kind, DiagnosticKind::Deprecated);
+    assert_eq!(warned[0].key.as_deref(), Some("notifications.enabled"));
+    assert_eq!(warned[0].line, Some(5));
+    assert!(warned[0].message.contains("alerts.waiting_notify"));
+    assert_eq!(warned[1].key.as_deref(), Some("notifications.on_done"));
+    assert!(
+        warned[1]
+            .message
+            .contains("alerts.done_notify and alerts.error_notify")
+    );
+}
+
+#[test]
+fn a_new_key_wins_over_the_deprecated_one() {
+    let text = "[notifications]\non_done = false\n\n[alerts]\nerror_notify = true\n";
+    let alerts = parse_config(text, MAC).config.unwrap().alerts;
+    assert!(!alerts.done_notify);
+    assert!(alerts.error_notify);
+    // Only the defaults when nothing old is set.
+    assert_eq!(
+        parse_config("", MAC).config.unwrap().alerts,
+        schema::Alerts::default()
+    );
+}
+
+#[test]
+fn a_deprecated_key_must_still_be_a_boolean_and_its_section_holds_nothing_else() {
+    let parsed = parse_config("[notifications]\nenabled = \"yes\"\n", MAC);
+    assert_eq!(
+        errors(&parsed)[0].key.as_deref(),
+        Some("notifications.enabled")
+    );
+    let parsed = parse_config("[notifications]\nsound = true\n", MAC);
+    assert!(parsed.config.is_some());
+    assert_eq!(warnings(&parsed)[0].kind, DiagnosticKind::UnknownKey);
+}
+
+#[test]
+fn a_change_from_termx_moves_the_deprecated_keys_and_old_tools_still_work() {
+    let text = "# Mine.\n[notifications]\nenabled = false # quiet\n";
+    let changed = apply_to_text(
+        text,
+        &[PatchOp::Set {
+            key: "font.size".into(),
+            value: json!(16),
+        }],
+        MAC,
+        Caller::User,
+    )
+    .unwrap();
+    assert!(!changed.contains("[notifications]"), "{changed}");
+    assert!(changed.contains("waiting_notify = false"), "{changed}");
+    assert!(changed.contains("# Mine.\n"), "{changed}");
+    let parsed = parse_config(&changed, MAC);
+    assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
+    assert!(!parsed.config.unwrap().alerts.waiting_notify);
+
+    // A tool that knows only the old key sets the new ones.
+    let changed = apply_to_text(
+        "",
+        &[PatchOp::Set {
+            key: "notifications.on_done".into(),
+            value: json!(false),
+        }],
+        MAC,
+        Caller::Tool,
+    )
+    .unwrap();
+    let alerts = parse_config(&changed, MAC).config.unwrap().alerts;
+    assert!(!alerts.done_notify && !alerts.error_notify);
 }
 
 // --- Writing ------------------------------------------------------------------

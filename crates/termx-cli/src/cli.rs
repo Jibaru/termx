@@ -75,7 +75,7 @@ pub enum ConfigCommand {
     /// Change one key. The value is read as JSON when it is (16, true,
     /// "x", [..]), else as text.
     #[command(
-        after_help = "Examples:\n  termx config set font.size 16\n  termx config set theme termx-light\n  termx config set notifications.on_done true"
+        after_help = "Examples:\n  termx config set font.size 16\n  termx config set theme termx-light\n  termx config set alerts.done_notify true"
     )]
     Set {
         /// The dotted key.

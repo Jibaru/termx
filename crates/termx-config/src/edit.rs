@@ -29,9 +29,9 @@ use serde_json::Value as Json;
 use toml_edit::{DocumentMut, Item, TableLike, Value};
 
 use super::keys::Platform;
-use super::load::{MIGRATIONS, config_schema, migrate, parse_config};
+use super::load::{MIGRATIONS, config_schema, migrate, move_deprecated, parse_config};
 use super::paths::{ConfigPaths, FILE_NAME};
-use super::schema::CURRENT_VERSION;
+use super::schema::{CURRENT_VERSION, DEPRECATED_KEYS};
 use super::validate::{Checker, Diagnostic, DiagnosticKind, Severity};
 
 /// One change to the configuration.
@@ -143,6 +143,7 @@ pub fn apply_to_text(
         None => ("", text),
     };
     let mut text = migrate_text(text)?;
+    let ops = &replace_deprecated(ops);
     let checker = Checker::new(config_schema());
     let refusals: Vec<Diagnostic> = ops
         .iter()
@@ -195,17 +196,48 @@ pub fn apply_to_text(
     }
 }
 
-/// The text of a file of an older format, brought up to date.
+/// The text of a file of an older format, brought up to date, with the
+/// keys of an older termx ([`DEPRECATED_KEYS`]) moved to those that
+/// replaced them.
 fn migrate_text(text: &str) -> Result<String, Vec<Diagnostic>> {
     let Ok(mut doc) = text.parse::<DocumentMut>() else {
         // Reported by the check of the result.
         return Ok(text.to_owned());
     };
-    match migrate(&mut doc, MIGRATIONS, CURRENT_VERSION) {
-        Ok(Some(_)) => Ok(doc.to_string()),
-        Ok(None) => Ok(text.to_owned()),
-        Err(message) => Err(vec![refused("version", message)]),
+    let migrated = match migrate(&mut doc, MIGRATIONS, CURRENT_VERSION) {
+        Ok(migrated) => migrated.is_some(),
+        Err(message) => return Err(vec![refused("version", message)]),
+    };
+    let moved = !move_deprecated(&mut doc).is_empty();
+    if migrated || moved {
+        Ok(same_line_endings(text, doc.to_string()))
+    } else {
+        Ok(text.to_owned())
     }
+}
+
+/// `ops`, with a change of a deprecated key made to the keys that replaced
+/// it, as a tool that knows only an older termx would mean it.
+fn replace_deprecated(ops: &[PatchOp]) -> Vec<PatchOp> {
+    let mut out = Vec::with_capacity(ops.len());
+    for op in ops {
+        let Some((_, new_keys)) = DEPRECATED_KEYS.iter().find(|(old, _)| *old == op.key()) else {
+            out.push(op.clone());
+            continue;
+        };
+        for key in *new_keys {
+            out.push(match op {
+                PatchOp::Set { value, .. } => PatchOp::Set {
+                    key: (*key).to_owned(),
+                    value: value.clone(),
+                },
+                PatchOp::Unset { .. } => PatchOp::Unset {
+                    key: (*key).to_owned(),
+                },
+            });
+        }
+    }
+    out
 }
 
 fn to_toml(value: &Json) -> Option<Value> {

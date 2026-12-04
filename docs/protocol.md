@@ -158,7 +158,8 @@ else "background command").
   are written so that no notification server makes a link or markup of
   them. The title shown is always `termx · <session name>: <title>`
   (`termx · a program:` without a caller), and a click only shows the
-  session. Refused (`unavailable`) when `notifications.enabled` is false.
+  session. Refused (`unavailable`) when `alerts.waiting_notify` is false
+  (`notifications.enabled` in termx 0.1).
   Two at once per calling session, then one a minute; three at once for all
   sessions together, then one every 10 seconds; beyond that `rateLimited`.
 

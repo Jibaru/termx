@@ -60,8 +60,14 @@ pub struct Config {
     /// The preview of the files and folders whose paths the terminal
     /// prints.
     pub preview: Preview,
-    /// Notifications.
-    pub notifications: Notifications,
+    /// Alerts.
+    ///
+    /// How termx tells you about a session that needs you, is done or
+    /// failed while you look elsewhere: a notification of the system, a
+    /// count on the icon of the app (the Dock on macOS, the taskbar on
+    /// Windows, launchers that support it on Linux), and a short sound.
+    /// Each status takes any combination of them.
+    pub alerts: Alerts,
     /// Sidebar.
     pub sidebar: Sidebar,
     /// Key bindings.
@@ -93,7 +99,7 @@ impl Default for Config {
             shell: Shell::default(),
             editor: Editor::default(),
             preview: Preview::default(),
-            notifications: Notifications::default(),
+            alerts: Alerts::default(),
             sidebar: Sidebar::default(),
             keybindings: Keybindings::default(),
             log: Log::default(),
@@ -291,30 +297,92 @@ impl Default for Preview {
     }
 }
 
-/// When termx sends a notification.
+/// How termx tells you about sessions, per status.
+///
+/// `notifications.enabled` and `notifications.on_done`, from termx 0.1,
+/// are still read (see [`DEPRECATED_KEYS`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
-pub struct Notifications {
+pub struct Alerts {
     /// Notify when a session needs me.
     ///
-    /// A notification when a Claude Code session waits for your permission
-    /// or your answer and you are not looking at it.
-    pub enabled: bool,
-    /// Also when a session is done.
+    /// A notification of the system when a session waits for your
+    /// permission, your answer or your sign-in, and you are not looking at
+    /// it.
+    pub waiting_notify: bool,
+    /// Count sessions that need me on the app icon.
     ///
-    /// A notification when a Claude Code session finishes and you are not
-    /// looking at it.
-    pub on_done: bool,
+    /// Sessions that wait for you count in the badge of the app icon.
+    pub waiting_badge: bool,
+    /// Play a sound when a session needs me.
+    pub waiting_sound: bool,
+    /// Notify when a session is done.
+    ///
+    /// A notification of the system when a session finishes what it was
+    /// asked and you are not looking at it.
+    pub done_notify: bool,
+    /// Count sessions done and not seen on the app icon.
+    ///
+    /// Sessions that finished count in the badge of the app icon until you
+    /// have seen them.
+    pub done_badge: bool,
+    /// Play a sound when a session is done.
+    pub done_sound: bool,
+    /// Notify when a session fails.
+    ///
+    /// A notification of the system when a session reports an error and
+    /// you are not looking at it.
+    pub error_notify: bool,
+    /// Count sessions failed and not seen on the app icon.
+    ///
+    /// Sessions that failed count in the badge of the app icon until you
+    /// have seen them.
+    pub error_badge: bool,
+    /// Play a sound when a session fails.
+    pub error_sound: bool,
+    /// Sound volume.
+    ///
+    /// 0 is silent. The sounds are short, built into termx, and
+    /// follow the limits of the notifications: once per wait, never for a
+    /// session you are looking at, never more than one every few seconds.
+    #[schemars(range(min = 0, max = 100))]
+    pub sound_volume: u32,
 }
 
-impl Default for Notifications {
+impl Default for Alerts {
     fn default() -> Self {
         Self {
-            enabled: true,
-            on_done: false,
+            waiting_notify: true,
+            waiting_badge: true,
+            waiting_sound: false,
+            done_notify: false,
+            done_badge: true,
+            done_sound: false,
+            error_notify: true,
+            error_badge: true,
+            error_sound: false,
+            sound_volume: 60,
         }
     }
 }
+
+/// Keys of older versions of termx that are still read, each with the keys
+/// that replaced it. A file that sets one is read as if it set those
+/// instead (unless it sets them too, which wins), with a warning; the next
+/// change made from termx rewrites it.
+///
+/// - `notifications.enabled` ("Notify when a session needs me") is
+///   `alerts.waiting_notify`.
+/// - `notifications.on_done` ("Also when a session is done") covered
+///   sessions done and sessions failed: it is `alerts.done_notify` and
+///   `alerts.error_notify`.
+pub const DEPRECATED_KEYS: &[(&str, &[&str])] = &[
+    ("notifications.enabled", &["alerts.waiting_notify"]),
+    (
+        "notifications.on_done",
+        &["alerts.done_notify", "alerts.error_notify"],
+    ),
+];
 
 /// The sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

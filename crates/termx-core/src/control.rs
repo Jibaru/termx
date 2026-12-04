@@ -410,11 +410,11 @@ impl Controller {
         let body = clean_text(body.unwrap_or(""), true);
         // The user turned them off: a program does not turn them back on.
         if let Some(config) = &self.config
-            && let Ok((Value::Bool(false), _)) = config.get(Some("notifications.enabled"))
+            && let Ok((Value::Bool(false), _)) = config.get(Some("alerts.waiting_notify"))
         {
             return Err(Refusal::new(
                 ErrorKind::Unavailable,
-                "the user turned notifications off in termx (notifications.enabled): none was shown",
+                "the user turned notifications off in termx (alerts.waiting_notify): none was shown",
             ));
         }
         let now = Instant::now();

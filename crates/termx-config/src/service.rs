@@ -149,6 +149,16 @@ fn set_keys(text: &str) -> Vec<String> {
     if let Ok(doc) = text.parse::<toml_edit::DocumentMut>() {
         walk(doc.as_table(), "", 0, &mut out);
     }
+    // A deprecated key sets the keys that replaced it.
+    for (old, new_keys) in super::schema::DEPRECATED_KEYS {
+        if out.iter().any(|key| key == old) {
+            for key in *new_keys {
+                if !out.iter().any(|set| set == key) {
+                    out.push((*key).to_owned());
+                }
+            }
+        }
+    }
     out
 }
 

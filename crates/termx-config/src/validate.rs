@@ -37,6 +37,8 @@ pub enum DiagnosticKind {
     Invalid,
     /// A key termx does not know.
     UnknownKey,
+    /// A key of an older termx, still read as the keys that replaced it.
+    Deprecated,
     /// A key chord that cannot be read, takes a key of the terminal, or is
     /// taken twice.
     Keybinding,
@@ -342,6 +344,15 @@ impl<'s> Checker<'s> {
             let child_path = join(path, key);
             match properties.and_then(|p| p.get(key)) {
                 Some(child) => self.check_item(item, child, &child_path, reporter),
+                None if path.is_empty()
+                    && properties.is_some_and(|p| p.contains_key("alerts"))
+                    && deprecated_section(key)
+                    && item.is_table_like() =>
+                {
+                    if let Some(inner) = item.as_table_like() {
+                        check_deprecated(inner, &child_path, reporter);
+                    }
+                }
                 None => {
                     let message = if reporter.is_full() {
                         String::new()
@@ -682,6 +693,55 @@ pub fn closest<'c>(word: &str, candidates: impl Iterator<Item = &'c str>) -> Opt
         .filter(|(d, _)| *d <= limit)
         .min_by_key(|(d, _)| *d)
         .map(|(_, candidate)| candidate)
+}
+
+/// Whether `key` is a table of the configuration that only holds keys of
+/// [`DEPRECATED_KEYS`](super::schema::DEPRECATED_KEYS).
+fn deprecated_section(key: &str) -> bool {
+    super::schema::DEPRECATED_KEYS.iter().any(|(old, _)| {
+        old.split_once('.')
+            .is_some_and(|(section, _)| section == key)
+    })
+}
+
+/// Checks a table of deprecated keys: each is a warning that says what
+/// replaced it, and must still be a boolean; any other key is unknown.
+fn check_deprecated(table: &dyn TableLike, path: &str, reporter: &mut Reporter<'_>) {
+    for (key, item) in table.iter() {
+        let full = join(path, key);
+        let span = table
+            .get_key_value(key)
+            .and_then(|(k, _)| k.span())
+            .or_else(|| item.span());
+        let known = super::schema::DEPRECATED_KEYS
+            .iter()
+            .any(|(old, _)| *old == full);
+        if !known {
+            reporter.push(
+                Severity::Warning,
+                DiagnosticKind::UnknownKey,
+                Some(&full),
+                span,
+                format!("termx has no option \"{full}\": it is ignored"),
+            );
+        } else if item.as_bool().is_some() {
+            reporter.push(
+                Severity::Warning,
+                DiagnosticKind::Deprecated,
+                Some(&full),
+                span,
+                super::load::deprecation_message(&full),
+            );
+        } else {
+            reporter.push(
+                Severity::Error,
+                DiagnosticKind::Invalid,
+                Some(&full),
+                item.span().or(span),
+                "expected true or false",
+            );
+        }
+    }
 }
 
 /// The span of the value at the dotted `path` of `table`, else of the

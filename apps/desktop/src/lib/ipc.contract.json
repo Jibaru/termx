@@ -151,6 +151,18 @@
     "available": true,
     "effective": {
       "config": {
+        "alerts": {
+          "done_badge": true,
+          "done_notify": false,
+          "done_sound": false,
+          "error_badge": true,
+          "error_notify": true,
+          "error_sound": false,
+          "sound_volume": 60,
+          "waiting_badge": true,
+          "waiting_notify": true,
+          "waiting_sound": false
+        },
         "editor": {
           "command": []
         },
@@ -162,10 +174,6 @@
         "keybindings": {},
         "log": {
           "level": "info"
-        },
-        "notifications": {
-          "enabled": true,
-          "on_done": false
         },
         "preview": {
           "hover": true,
@@ -206,6 +214,10 @@
           "code": "KeyW",
           "meta": true,
           "shift": true
+        },
+        "cycleActivityFilter": {
+          "code": "Period",
+          "meta": true
         },
         "findInPreview": {
           "code": "KeyF",
@@ -292,6 +304,11 @@
           "shift": true
         },
         "nextWaitingSession": null,
+        "openActivity": {
+          "code": "KeyI",
+          "meta": true,
+          "shift": true
+        },
         "openChanges": {
           "code": "KeyG",
           "meta": true,
@@ -534,6 +551,18 @@
       "available": true,
       "effective": {
         "config": {
+          "alerts": {
+            "done_badge": true,
+            "done_notify": false,
+            "done_sound": false,
+            "error_badge": true,
+            "error_notify": true,
+            "error_sound": false,
+            "sound_volume": 60,
+            "waiting_badge": true,
+            "waiting_notify": true,
+            "waiting_sound": false
+          },
           "editor": {
             "command": []
           },
@@ -545,10 +574,6 @@
           "keybindings": {},
           "log": {
             "level": "info"
-          },
-          "notifications": {
-            "enabled": true,
-            "on_done": false
           },
           "preview": {
             "hover": true,
@@ -589,6 +614,10 @@
             "code": "KeyW",
             "meta": true,
             "shift": true
+          },
+          "cycleActivityFilter": {
+            "code": "Period",
+            "meta": true
           },
           "findInPreview": {
             "code": "KeyF",
@@ -675,6 +704,11 @@
             "shift": true
           },
           "nextWaitingSession": null,
+          "openActivity": {
+            "code": "KeyI",
+            "meta": true,
+            "shift": true
+          },
           "openChanges": {
             "code": "KeyG",
             "meta": true,
@@ -1066,6 +1100,7 @@
       "syntax",
       "invalid",
       "unknownKey",
+      "deprecated",
       "keybinding",
       "theme",
       "contrast",
