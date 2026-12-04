@@ -78,6 +78,21 @@
         "sound_volume"
       ]
     },
+    "Claude": {
+      "description": "What termx lets Claude Code do in its own session.",
+      "properties": {
+        "auto_title": {
+          "default": true,
+          "description": "Whether Claude Code may give its own session a short title for the task it works on, shown in the sidebar. It never renames another session, and never replaces a name you gave: rename a session yourself to keep your name, clear the name to let Claude title it again.",
+          "title": "Claude titles its session",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "auto_title"
+      ]
+    },
     "CursorStyle": {
       "description": "The shape of the cursor.",
       "oneOf": [
@@ -668,6 +683,21 @@
         }
       ]
     },
+    "Mcp": {
+      "description": "What the tools of termx for Claude (its MCP server and the `termx` command) may do to other sessions. Reading and waiting on a session are always allowed.",
+      "properties": {
+        "allow_send": {
+          "default": false,
+          "description": "Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it.",
+          "title": "Allow typing into other sessions",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "allow_send"
+      ]
+    },
     "OptionAsMeta": {
       "description": "Which Option keys are Meta, on macOS.",
       "oneOf": [
@@ -898,6 +928,13 @@
       "description": "How termx tells you about a session that needs you, is done or failed while you look elsewhere: a notification of the system, a count on the icon of the app (the Dock on macOS, the taskbar on Windows, launchers that support it on Linux), and a short sound. Each status takes any combination of them.",
       "title": "Alerts"
     },
+    "claude": {
+      "$ref": "#/$defs/Claude",
+      "default": {
+        "auto_title": true
+      },
+      "title": "Claude Code"
+    },
     "editor": {
       "$ref": "#/$defs/Editor",
       "default": {
@@ -926,6 +963,13 @@
         "level": "info"
       },
       "title": "Log"
+    },
+    "mcp": {
+      "$ref": "#/$defs/Mcp",
+      "default": {
+        "allow_send": false
+      },
+      "title": "Tools for Claude (MCP)"
     },
     "preview": {
       "$ref": "#/$defs/Preview",
@@ -1010,6 +1054,8 @@
     "keybindings",
     "log",
     "sessions",
-    "updates"
+    "updates",
+    "claude",
+    "mcp"
   ]
 }

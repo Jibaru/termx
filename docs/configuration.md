@@ -310,5 +310,17 @@ option applies at once.
 | --- | --- | --- |
 | `updates.check` | `true` | **Check for updates.** Whether termx asks GitHub, when it starts and every few hours, if a new version was released, and offers to install it. The request says nothing about you, your sessions or your files. **Check for Updates…** in the menu still works when this is off. |
 
+### Claude Code: `[claude]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `claude.auto_title` | `true` | **Claude titles its session.** Whether Claude Code may give its own session a short title for the task it works on, shown in the sidebar. It never renames another session, and never replaces a name you gave: rename a session yourself to keep your name, clear the name to let Claude title it again. |
+
+### Tools for Claude (MCP): `[mcp]`
+
+| Key | Default | Description |
+| --- | --- | --- |
+| `mcp.allow_send` | `false` | **Allow typing into other sessions.** Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it. |
+
 <!-- prettier-ignore-end -->
 <!-- END GENERATED REFERENCE -->

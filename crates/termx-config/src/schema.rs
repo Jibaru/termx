@@ -87,6 +87,10 @@ pub struct Config {
     pub sessions: Sessions,
     /// Updates.
     pub updates: Updates,
+    /// Claude Code.
+    pub claude: Claude,
+    /// Tools for Claude (MCP).
+    pub mcp: Mcp,
 }
 
 impl Default for Config {
@@ -105,6 +109,8 @@ impl Default for Config {
             log: Log::default(),
             sessions: Sessions::default(),
             updates: Updates::default(),
+            claude: Claude::default(),
+            mcp: Mcp::default(),
         }
     }
 }
@@ -478,6 +484,42 @@ impl Default for Updates {
     fn default() -> Self {
         Self { check: true }
     }
+}
+
+/// What termx lets Claude Code do in its own session.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Claude {
+    /// Claude titles its session.
+    ///
+    /// Whether Claude Code may give its own session a short title for the
+    /// task it works on, shown in the sidebar. It never renames another
+    /// session, and never replaces a name you gave: rename a session
+    /// yourself to keep your name, clear the name to let Claude title it
+    /// again.
+    pub auto_title: bool,
+}
+
+impl Default for Claude {
+    fn default() -> Self {
+        Self { auto_title: true }
+    }
+}
+
+/// What the tools of termx for Claude (its MCP server and the `termx`
+/// command) may do to other sessions. Reading and waiting on a session are
+/// always allowed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(default)]
+pub struct Mcp {
+    /// Allow typing into other sessions.
+    ///
+    /// Whether Claude may ask to type text and keys into another session
+    /// (`send_to_session`). Even when on, termx shows you the session and
+    /// the exact text first, and types nothing unless you choose Allow
+    /// within a minute. Never into the session that asks. Only you can turn
+    /// this on: tools may not change it.
+    pub allow_send: bool,
 }
 
 /// The `[keybindings]` table: action → chord. Only what differs from the

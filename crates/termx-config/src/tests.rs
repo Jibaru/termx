@@ -1342,6 +1342,7 @@ fn a_tool_cannot_set_what_runs_programs_or_belongs_to_termx() {
         ("version", json!(1)),
         ("log.level", json!("trace")),
         ("updates.check", json!(false)),
+        ("mcp.allow_send", json!(true)),
     ] {
         let op = PatchOp::Set {
             key: key.into(),
@@ -1441,7 +1442,7 @@ fn every_option_that_could_run_a_program_is_kept_from_tools() {
     assert!(requires_user("shell") && requires_user("shell.args") && !requires_user("shellx"));
     assert_eq!(
         TOOL_DENIED,
-        ["version", "shell", "editor", "log", "updates"]
+        ["version", "shell", "editor", "log", "updates", "mcp"]
     );
 }
 

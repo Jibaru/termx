@@ -1278,6 +1278,8 @@ export interface Config {
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
   sessions: { kill_grace_ms: number };
   updates: { check: boolean };
+  claude: { auto_title: boolean };
+  mcp: { allow_send: boolean };
 }
 
 /** `[alerts]` of `config.toml`: what each status of a session sets off. */

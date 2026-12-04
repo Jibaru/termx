@@ -440,6 +440,8 @@ const CONFIG_KEYS = {
   log: true,
   sessions: true,
   updates: true,
+  claude: true,
+  mcp: true,
 } satisfies Record<keyof Config, true>;
 
 const THEMES_KEYS = {

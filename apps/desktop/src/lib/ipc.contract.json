@@ -163,6 +163,9 @@
           "waiting_notify": true,
           "waiting_sound": false
         },
+        "claude": {
+          "auto_title": true
+        },
         "editor": {
           "command": []
         },
@@ -174,6 +177,9 @@
         "keybindings": {},
         "log": {
           "level": "info"
+        },
+        "mcp": {
+          "allow_send": false
         },
         "preview": {
           "hover": true,
@@ -563,6 +569,9 @@
             "waiting_notify": true,
             "waiting_sound": false
           },
+          "claude": {
+            "auto_title": true
+          },
           "editor": {
             "command": []
           },
@@ -574,6 +583,9 @@
           "keybindings": {},
           "log": {
             "level": "info"
+          },
+          "mcp": {
+            "allow_send": false
           },
           "preview": {
             "hover": true,
