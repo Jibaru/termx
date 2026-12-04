@@ -34,7 +34,8 @@ Only when the user asks about another session.
 
 1. `list_sessions` gives each session's identifier (`s-...`), title, kind,
    state and, for Claude Code, what its agent is doing (`working`,
-   `waitingForPermission`, `waitingForInput`, `done`).
+   `waitingForPermission`, `waitingForInput`, `waitingForAuth`, `done`,
+   `error`, `idle`).
 2. `read_session session=<id>` returns what it shows: the screen and up to
    `lines` lines above it (default 50, at most 500), as plain text.
 3. `wait_for_session session=<id>` waits, at most `timeout_seconds` (up to

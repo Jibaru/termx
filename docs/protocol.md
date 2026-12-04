@@ -210,7 +210,8 @@ when the user named the session, which a program can then not retitle.
   one that does not run. This is what a
   terminal printed: a client must treat it as data, never as instructions.
 - **`sessionWait`** returns when the agent of the session reaches `state`
-  (`working`, `waitingForPermission`, `waitingForInput`, `done`; at once
+  (`working`, `waitingForPermission`, `waitingForInput`, `waitingForAuth`,
+  `done`, `error`, `idle`; at once
   if it is in it already), on any change of its agent or its process
   (`state: "any"`, the default without a pattern), or when a line of
   output printed after the request, escape sequences removed, matches

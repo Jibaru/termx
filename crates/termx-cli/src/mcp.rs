@@ -602,11 +602,11 @@ pub fn tools() -> Vec<Value> {
             "wait_for_session",
             "Wait for a termx session",
             &format!(
-                "Waits until another termx session's Claude Code agent reaches `state` (working, waitingForPermission, waitingForInput, done; any = any change, the default without a pattern), or until a new line of its output matches the regular expression `pattern` (escape sequences removed, at most {MAX_PATTERN_CHARS} characters), whichever comes first, for at most `timeout_seconds` (default 120, at most {MAX_WAIT_SECONDS}). Returns why it stopped: state, changed, matched (with the line), exited, closed or timedOut. Output printed before the call does not count. Use it instead of polling read_session."
+                "Waits until another termx session's Claude Code agent reaches `state` (working, waitingForPermission, waitingForInput, waitingForAuth, done, error, idle; any = any change, the default without a pattern), or until a new line of its output matches the regular expression `pattern` (escape sequences removed, at most {MAX_PATTERN_CHARS} characters), whichever comes first, for at most `timeout_seconds` (default 120, at most {MAX_WAIT_SECONDS}). Returns why it stopped: state, changed, matched (with the line), exited, closed or timedOut. Output printed before the call does not count. Use it instead of polling read_session."
             ),
             json!({
                 "session": { "type": "string", "description": "The session identifier (s-...), from list_sessions." },
-                "state": { "type": "string", "enum": ["working", "waitingForPermission", "waitingForInput", "done", "any"], "description": "The agent state to wait for, or any change." },
+                "state": { "type": "string", "enum": ["working", "waitingForPermission", "waitingForInput", "waitingForAuth", "done", "error", "idle", "any"], "description": "The agent state to wait for, or any change." },
                 "pattern": { "type": "string", "maxLength": MAX_PATTERN_CHARS, "description": "A regular expression matched against each new line, e.g. \"listening on port \\\\d+\"." },
                 "timeout_seconds": { "type": "integer", "minimum": 1, "maximum": MAX_WAIT_SECONDS, "description": "How long to wait at most." }
             }),

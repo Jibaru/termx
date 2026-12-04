@@ -185,7 +185,8 @@ pub enum SessionCommand {
     Wait {
         /// The session.
         session: String,
-        /// working, waitingForPermission, waitingForInput, done, or any
+        /// working, waitingForPermission, waitingForInput, waitingForAuth,
+        /// done, error, idle, or any
         /// (any change; the default without --pattern).
         #[arg(long)]
         state: Option<String>,

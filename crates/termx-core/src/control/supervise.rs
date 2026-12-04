@@ -109,7 +109,15 @@ const MAX_COUNTED_SESSIONS: usize = 512;
 const KEY_DELAY: Duration = Duration::from_millis(40);
 
 /// The agent states a wait can be for, as `sessionList` names them.
-const AGENT_STATES: &[&str] = &["working", "waitingForPermission", "waitingForInput", "done"];
+const AGENT_STATES: &[&str] = &[
+    "working",
+    "waitingForPermission",
+    "waitingForInput",
+    "waitingForAuth",
+    "done",
+    "error",
+    "idle",
+];
 
 /// What a terminal printed, as the window keeps it for a frontend that
 /// attaches later (`ReplayBuffer`).
