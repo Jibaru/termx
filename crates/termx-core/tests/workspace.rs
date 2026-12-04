@@ -1750,6 +1750,30 @@ fn claude_with(workspace: &Workspace, cwd: &Path, flags: &str) -> Session {
     workspace.create_session(new).unwrap()
 }
 
+/// The command that runs Claude Code in `cwd` with `args`, as `launch`
+/// should have it: on Windows the script is encoded, so commands are
+/// compared whole rather than searched as text.
+fn claude_command(
+    cwd: &Path,
+    args: &[&str],
+    conversation: Option<&str>,
+    mode: LaunchMode,
+    launch: &Launch,
+) -> termx_core::pty::PtyCommand {
+    let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+    Launcher::new(test_shell())
+        .command(&termx_core::workspace::launch::LaunchRequest {
+            claude_args: &args,
+            kind: SessionKind::Claude,
+            cwd,
+            command: None,
+            claude_session_id: conversation,
+            mode,
+            token: launch.token.as_ref(),
+        })
+        .unwrap()
+}
+
 fn block_of(workspace: &Workspace, id: &SessionKey) -> Option<ResumeBlock> {
     workspace.session(id).unwrap().resume_block
 }
@@ -1778,22 +1802,41 @@ fn launch_flags_are_used_once_then_only_the_safe_ones() {
         let first = workspace
             .begin_launch(&session.id, LaunchMode::Fresh)
             .unwrap();
-        assert!(described(&first).contains("--dangerously-skip-permissions"));
+        let typed = [
+            "--model",
+            "opus",
+            "--dangerously-skip-permissions",
+            "--mcp-config",
+            "{\"env\":{\"T\":\"sk-1\"}}",
+            "--add-dir",
+            "../lib",
+        ];
+        let safe = ["--model", "opus", "--add-dir", "../lib"];
+        assert_eq!(
+            first.command,
+            claude_command(&app, &typed, None, LaunchMode::Fresh, &first)
+        );
         // Every later one only what is safe.
         let again = workspace
             .begin_launch(&session.id, LaunchMode::Fresh)
             .unwrap();
-        assert!(
-            !described(&again).contains("dangerously"),
-            "{}",
-            described(&again)
+        assert_eq!(
+            again.command,
+            claude_command(&app, &safe, None, LaunchMode::Fresh, &again)
         );
-        assert!(described(&again).contains("'--model' 'opus' '--add-dir' '../lib'"));
         let resumed = workspace
             .begin_launch(&session.id, LaunchMode::Resume)
             .unwrap();
-        assert!(!described(&resumed).contains("dangerously"));
-        assert!(described(&resumed).contains("--continue"));
+        assert_eq!(
+            resumed.command,
+            claude_command(&app, &safe, None, LaunchMode::Resume, &resumed)
+        );
+        if cfg!(unix) {
+            assert!(!described(&again).contains("dangerously"));
+            assert!(
+                described(&resumed).contains("'--model' 'opus' '--add-dir' '../lib' --continue")
+            );
+        }
 
         workspace.flush().unwrap();
         // Neither the flag nor the secret is in the state file.
@@ -1830,7 +1873,16 @@ fn launch_flags_are_used_once_then_only_the_safe_ones() {
             .contains(&"--dangerously-skip-permissions".to_owned())
     );
     let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
-    assert!(!described(&resumed).contains("dangerously"));
+    assert_eq!(
+        resumed.command,
+        claude_command(
+            &app,
+            &["--model", "opus"],
+            None,
+            LaunchMode::Resume,
+            &resumed
+        )
+    );
 }
 
 #[test]
@@ -1940,7 +1992,10 @@ fn a_conversation_that_is_gone_is_not_resumed_and_a_new_one_can_start() {
         std::thread::sleep(Duration::from_millis(100));
         assert_eq!(block_of(&workspace, &id), None);
         let launch = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
-        assert!(described(&launch).contains(conversation));
+        assert_eq!(
+            launch.command,
+            claude_command(&app, &[], Some(conversation), LaunchMode::Resume, &launch)
+        );
         workspace.shutdown();
     }
 
@@ -1962,7 +2017,10 @@ fn a_conversation_that_is_gone_is_not_resumed_and_a_new_one_can_start() {
     // "Start fresh in this folder": a new conversation, and the old one is
     // forgotten so that it is never tried again.
     let fresh = workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
-    assert!(!described(&fresh).contains(conversation));
+    assert_eq!(
+        fresh.command,
+        claude_command(&app, &[], None, LaunchMode::Fresh, &fresh)
+    );
     let session = workspace.session(&id).unwrap();
     assert_eq!(session.resume_block, None);
     assert_eq!(session.claude_session_id, None);
