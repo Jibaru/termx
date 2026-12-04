@@ -684,17 +684,24 @@
       ]
     },
     "Mcp": {
-      "description": "What the tools of termx for Claude (its MCP server and the `termx` command) may do to other sessions. Reading and waiting on a session are always allowed.",
+      "description": "What the tools of termx for Claude (its MCP server and the `termx` command) may do to other sessions. Only you can change these: tools may not, and a change made to the file outside Settings waits for you to confirm it in the window.",
       "properties": {
         "allow_send": {
           "default": false,
           "description": "Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it.",
           "title": "Allow typing into other sessions",
           "type": "boolean"
+        },
+        "read_scope": {
+          "$ref": "#/$defs/ReadScope",
+          "default": "project",
+          "description": "Which sessions Claude may read and wait on (`read_session`, `wait_for_session`) from a session: `project`, those of the same project (its background commands included), or `all`.",
+          "title": "Sessions Claude may read"
         }
       },
       "type": "object",
       "x-termx-order": [
+        "read_scope",
         "allow_send"
       ]
     },
@@ -741,6 +748,21 @@
       "x-termx-order": [
         "hover",
         "hover_delay_ms"
+      ]
+    },
+    "ReadScope": {
+      "description": "Which sessions a program may read and wait on.",
+      "oneOf": [
+        {
+          "const": "project",
+          "description": "The sessions of the project of the session that asks, its background commands included.",
+          "type": "string"
+        },
+        {
+          "const": "all",
+          "description": "Every session.",
+          "type": "string"
+        }
       ]
     },
     "Renderer": {
@@ -967,7 +989,8 @@
     "mcp": {
       "$ref": "#/$defs/Mcp",
       "default": {
-        "allow_send": false
+        "allow_send": false,
+        "read_scope": "project"
       },
       "title": "Tools for Claude (MCP)"
     },

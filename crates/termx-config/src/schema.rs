@@ -506,12 +506,31 @@ impl Default for Claude {
     }
 }
 
+/// Which sessions a program may read and wait on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum ReadScope {
+    /// The sessions of the project of the session that asks, its
+    /// background commands included.
+    #[default]
+    Project,
+    /// Every session.
+    All,
+}
+
 /// What the tools of termx for Claude (its MCP server and the `termx`
-/// command) may do to other sessions. Reading and waiting on a session are
-/// always allowed.
+/// command) may do to other sessions. Only you can change these: tools
+/// may not, and a change made to the file outside Settings waits for you to
+/// confirm it in the window.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(default)]
 pub struct Mcp {
+    /// Sessions Claude may read.
+    ///
+    /// Which sessions Claude may read and wait on (`read_session`,
+    /// `wait_for_session`) from a session: `project`, those of the same
+    /// project (its background commands included), or `all`.
+    pub read_scope: ReadScope,
     /// Allow typing into other sessions.
     ///
     /// Whether Claude may ask to type text and keys into another session

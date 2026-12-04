@@ -320,6 +320,7 @@ option applies at once.
 
 | Key | Default | Description |
 | --- | --- | --- |
+| `mcp.read_scope` | `"project"` | **Sessions Claude may read.** Which sessions Claude may read and wait on (`read_session`, `wait_for_session`) from a session: `project`, those of the same project (its background commands included), or `all`. One of `"project"`: The sessions of the project of the session that asks, its background commands included; `"all"`: Every session. |
 | `mcp.allow_send` | `false` | **Allow typing into other sessions.** Whether Claude may ask to type text and keys into another session (`send_to_session`). Even when on, termx shows you the session and the exact text first, and types nothing unless you choose Allow within a minute. Never into the session that asks. Only you can turn this on: tools may not change it. |
 
 <!-- prettier-ignore-end -->
