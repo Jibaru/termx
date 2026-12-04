@@ -2,3 +2,9 @@ packages:
   - apps/*
   - e2e
   - scripts/readme-assets
+
+# pdf.js offers a native canvas for Node.js as an optional dependency. The
+# frontend draws PDFs in the webview's own canvas and never needs it: it is
+# not installed, so that nothing native or platform-specific is bundled.
+ignoredOptionalDependencies:
+  - "@napi-rs/canvas"
