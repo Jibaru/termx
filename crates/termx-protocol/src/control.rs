@@ -54,8 +54,13 @@ pub const DEFAULT_WAIT_SECONDS: u32 = 120;
 pub const MAX_PATTERN_CHARS: usize = 256;
 
 /// The longest text of [`Op::SessionSend`](crate::Op::SessionSend), in
-/// characters.
-pub const MAX_SEND_CHARS: usize = 2000;
+/// characters: short enough for the user to read it whole before allowing
+/// it.
+pub const MAX_SEND_CHARS: usize = 300;
+
+/// The longest run of spaces in the text of a send: more could push the
+/// rest out of the user's sight.
+pub const MAX_SEND_SPACES: usize = 8;
 
 /// The most keys of one [`Op::SessionSend`](crate::Op::SessionSend).
 pub const MAX_SEND_KEYS: usize = 16;

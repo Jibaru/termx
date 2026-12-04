@@ -15,6 +15,13 @@
 
 use std::num::NonZeroU16;
 
+/// The widest terminal [`screen`] emulates; a wider one is read as this
+/// wide.
+pub const MAX_COLS: u16 = 1000;
+
+/// The tallest terminal [`screen`] emulates.
+pub const MAX_ROWS: u16 = 500;
+
 /// What [`screen`] read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Screen {
@@ -30,8 +37,8 @@ pub struct Screen {
 #[must_use]
 pub fn screen(output: &[u8], cols: u16, rows: u16, lines: usize) -> Screen {
     let one = NonZeroU16::MIN;
-    let rows = NonZeroU16::new(rows).unwrap_or(one).min(NonZeroU16::MAX);
-    let cols = NonZeroU16::new(cols).unwrap_or(one);
+    let rows = NonZeroU16::new(rows.min(MAX_ROWS)).unwrap_or(one);
+    let cols = NonZeroU16::new(cols.min(MAX_COLS)).unwrap_or(one);
     let mut parser = vt100::Parser::new(rows, cols, lines);
     parser.process(output);
     let width = cols.get();
@@ -162,6 +169,12 @@ mod tests {
         let output = b"shell\r\n\x1b[?1049h\x1b[H\x1b[2Jframe 1\x1b[H\x1b[2Jframe 2";
         let read = screen(output, 20, 3, 10);
         assert_eq!(read.screen, ["frame 2"]);
+    }
+
+    #[test]
+    fn huge_terminals_are_read_at_a_bounded_size() {
+        let read = screen(b"x", u16::MAX, u16::MAX, 10);
+        assert_eq!(read.screen, ["x"]);
     }
 
     #[test]

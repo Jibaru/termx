@@ -4,46 +4,62 @@
 //! (`sessionWait`) and typing into it (`sessionSend`). See "Sessions" in
 //! `docs/protocol.md`.
 //!
-//! # Who a caller is
+//! # Who asks
 //!
 //! A request names the session it comes from (`caller`, from
-//! `TERMX_SESSION_ID`), which only the ticket vouches for. Where the
-//! system tells which process connected (always on macOS, Linux and
-//! Windows: [`Incoming::peer`](crate::socket::Incoming::peer)), termx
-//! checks the claim: a program runs in a session when its process descends
-//! from the process of that session's terminal. So:
+//! `TERMX_SESSION_ID`), which only the ticket vouches for. termx does not
+//! take its word for these operations: the system tells which process
+//! connected ([`Incoming::peer`](crate::socket::Incoming::peer)), and the
+//! session it runs in is the one whose terminal process is its nearest
+//! ancestor ([`Who`]). A claim that names another session is refused
+//! (`unauthorized`). A program termx cannot place (no process told, or one
+//! that runs in no session) is "unverified":
 //!
-//! - `sessionRename` titles the caller's session only, and only when the
-//!   process that asks runs in it.
-//! - `sessionSend` never types into the session the process that asks runs
-//!   in, whatever session it names as its caller.
+//! - it may not title a session, nor read or wait on one;
+//! - its sends are shown to the user as from an unverified program, and
+//!   all unverified programs share one count.
+//!
+//! # Reading
+//!
+//! Only from a session, and by default only the sessions of its own
+//! project (`mcp.read_scope = "project"`); `"all"` reads every one.
 //!
 //! # Typing into a session
 //!
 //! Off unless the user turned `mcp.allow_send` on (a key tools may not
 //! change). Even then every send waits for the user to allow it in the
-//! window ([`Ui::confirm_send`]), which shows the session and the exact
-//! text; no answer within [`SEND_CONFIRM_SECONDS`] is a no. Every send is
-//! logged: who asked, which session, how many characters and keys, and the
-//! answer; never the text.
+//! window ([`Ui::confirm_send`]), which shows the session and the whole
+//! text; no answer within [`SEND_CONFIRM_SECONDS`], or the client going
+//! away, is a no. Every send is logged: who asked, which session, how many
+//! characters and keys, and the answer; never the text.
+//!
+//! # Settings changed outside Settings
+//!
+//! `mcp.*` turns on more than a tool should have: a value written to
+//! `config.toml` by anything but the settings of the window (a program, an
+//! editor driven by Claude) only counts once the user confirmed it in the
+//! window ([`McpApproval`]).
 
 use std::collections::HashMap;
+use std::sync::Mutex;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
 use termx_protocol::control::{
     DEFAULT_READ_LINES, DEFAULT_WAIT_SECONDS, MAX_PATTERN_CHARS, MAX_READ_LINES, MAX_SEND_CHARS,
-    MAX_SEND_KEYS, MAX_SESSION_TITLE_CHARS, MAX_WAIT_SECONDS, RetryAfter, SEND_CONFIRM_SECONDS,
-    SEND_KEYS, SessionCapture, SessionRenamed, SessionSent, SessionWaited, WaitOutcome, send_key,
+    MAX_SEND_KEYS, MAX_SEND_SPACES, MAX_SESSION_TITLE_CHARS, MAX_WAIT_SECONDS, RequiresUserKeys,
+    RetryAfter, SEND_CONFIRM_SECONDS, SEND_KEYS, SessionCapture, SessionRenamed, SessionSent,
+    SessionWaited, WaitOutcome, send_key,
 };
 use termx_protocol::{ErrorKind, Response};
 
-use super::{Controller, RateLimiter, Refusal, is_invisible};
+use super::{Controller, RateLimiter, Refusal, is_blank, is_invisible};
 use crate::diagnostics::tracing::info;
 use crate::pty::lock;
 use crate::session::capture;
-use crate::workspace::{Session, SessionKey, SessionState, Workspace};
+use crate::socket::Hangup;
+use crate::workspace::{Session, SessionKey, SessionKind, SessionState, Workspace};
 
 /// How many titles one session may give itself at once.
 pub const RENAME_BURST: u32 = 3;
@@ -51,20 +67,33 @@ pub const RENAME_BURST: u32 = 3;
 /// How often a session may give itself a title after its burst.
 pub const RENAME_INTERVAL: Duration = Duration::from_secs(20);
 
-/// How many sends one session may ask for at once.
+/// How many sends one session (or all unverified programs) may ask for at
+/// once.
 pub const SEND_BURST: u32 = 2;
 
-/// How often a session may ask for a send after its burst.
+/// How often after its burst.
 pub const SEND_INTERVAL: Duration = Duration::from_secs(15);
 
 /// The most sends waiting for the user at once, all sessions together.
 pub const MAX_PENDING_SENDS: usize = 3;
 
+/// How many reads one session may ask for at once.
+pub const READ_BURST: u32 = 10;
+
+/// How often after its burst.
+pub const READ_INTERVAL: Duration = Duration::from_millis(500);
+
 /// The most waits at once, all sessions together.
 pub const MAX_WAITS: usize = 16;
 
+/// The most waits of one session at once.
+pub const MAX_WAITS_PER_CALLER: usize = 4;
+
 /// How often a wait looks at the session.
 pub const WAIT_POLL: Duration = Duration::from_millis(200);
+
+/// How a send is told apart from the others while it waits.
+const UNVERIFIED: &str = "unverified";
 
 /// The most output a wait keeps to look for its pattern in; older output
 /// is dropped.
@@ -104,7 +133,12 @@ pub struct SendRequest {
     pub session: SessionKey,
     /// Its title, as the sidebar shows it.
     pub session_title: String,
-    /// The session that asks, when it said.
+    /// The name of its project.
+    pub session_project: String,
+    /// What it runs: `claude`, `shell` or `background`.
+    pub session_kind: String,
+    /// The session the program that asks runs in, as termx found it from
+    /// its process; `None` for an unverified program.
     pub caller: Option<SessionKey>,
     /// Its title.
     pub caller_title: Option<String>,
@@ -123,8 +157,64 @@ pub enum Confirmation {
     Denied,
     /// No answer in time: do not.
     TimedOut,
+    /// The program that asked went away while the user was asked: do not.
+    Cancelled,
     /// The user could not be asked (no window): do not.
     Unavailable(String),
+}
+
+/// What the user confirmed of `mcp.*`, in the window: the settings, or a
+/// prompt about a change made to `config.toml` outside them. A value of
+/// the file only counts once confirmed. Kept for the run only.
+#[derive(Debug, Default)]
+pub struct McpApproval {
+    approved: Mutex<McpApproved>,
+}
+
+/// The values of `mcp.*` the user confirmed.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct McpApproved {
+    /// `mcp.allow_send = true`.
+    pub allow_send: bool,
+    /// `mcp.read_scope = "all"`.
+    pub read_all: bool,
+}
+
+impl McpApproval {
+    /// What the user confirmed.
+    #[must_use]
+    pub fn get(&self) -> McpApproved {
+        *lock(&self.approved)
+    }
+
+    /// Records what the user confirmed.
+    pub fn set(&self, approved: McpApproved) {
+        *lock(&self.approved) = approved;
+    }
+
+    /// Records the value the user gave `key` in the settings (`None`: the
+    /// default). Other keys are ignored.
+    pub fn user_set(&self, key: &str, value: Option<&Value>) {
+        let mut approved = lock(&self.approved);
+        let key = key.trim();
+        if key == "mcp.allow_send" || key == "mcp" {
+            let value = if key == "mcp" {
+                value.and_then(|table| table.get("allow_send"))
+            } else {
+                value
+            };
+            approved.allow_send = value == Some(&Value::Bool(true));
+        }
+        if key == "mcp.read_scope" || key == "mcp" {
+            let value = if key == "mcp" {
+                value.and_then(|table| table.get("read_scope"))
+            } else {
+                value
+            };
+            approved.read_all = value.and_then(Value::as_str) == Some("all");
+        }
+    }
 }
 
 /// The counts of [`Controller`] for these operations.
@@ -132,6 +222,54 @@ pub enum Confirmation {
 pub(super) struct Limits {
     renames: HashMap<String, RateLimiter>,
     sends: HashMap<String, RateLimiter>,
+    reads: HashMap<String, RateLimiter>,
+    waits: HashMap<String, usize>,
+}
+
+/// Who asks, as termx found it from the process that connected.
+#[derive(Debug, Clone)]
+// Made once per request: its size does not matter.
+#[allow(clippy::large_enum_variant)]
+pub(super) enum Who {
+    /// A program that runs in this session.
+    Session(Session),
+    /// A program termx cannot place.
+    Unverified,
+}
+
+impl Who {
+    /// What its counts are kept under.
+    fn key(&self) -> String {
+        match self {
+            Self::Session(session) => session.id.to_string(),
+            Self::Unverified => UNVERIFIED.to_owned(),
+        }
+    }
+
+    fn session(&self) -> Option<&Session> {
+        match self {
+            Self::Session(session) => Some(session),
+            Self::Unverified => None,
+        }
+    }
+}
+
+/// One wait of one caller, given back when dropped.
+struct CallerWait<'a> {
+    limits: &'a Mutex<Limits>,
+    who: String,
+}
+
+impl Drop for CallerWait<'_> {
+    fn drop(&mut self) {
+        let mut limits = lock(self.limits);
+        if let Some(count) = limits.waits.get_mut(&self.who) {
+            *count = count.saturating_sub(1);
+            if *count == 0 {
+                limits.waits.remove(&self.who);
+            }
+        }
+    }
 }
 
 /// One more of something counted at once, given back when dropped.
@@ -224,20 +362,77 @@ impl Controller {
             .ok_or_else(|| Refusal::new(ErrorKind::UnknownSession, format!("no session {id}")))
     }
 
-    /// Whether the process `peer` runs in `session`: it descends from the
-    /// process of its terminal. `None` when that cannot be told: the
-    /// system did not say who connected, or does not tell the parents of
-    /// processes.
-    fn runs_in(&self, peer: Option<u32>, session: &Session) -> Option<bool> {
-        let peer = peer?;
-        let Some(process) = session
-            .terminal_id
-            .and_then(|terminal| self.ui.terminal_process(terminal))
+    /// Who asks: the session the process `peer` runs in, the one whose
+    /// terminal process is its nearest ancestor (the session it names when
+    /// several are as near). Refused when it names another session as its
+    /// caller.
+    pub(super) fn who(
+        &self,
+        workspace: &Workspace,
+        claimed: Option<&Session>,
+        peer: Option<u32>,
+    ) -> Result<Who, Refusal> {
+        let Some(line) = peer
+            .filter(|peer| *peer > 0)
+            .and_then(termx_protocol::parent::ancestry)
         else {
-            // No process: nothing runs in it.
-            return Some(false);
+            return Ok(Who::Unverified);
         };
-        termx_protocol::parent::descends_from(peer, process)
+        let mut found: Option<(usize, Session)> = None;
+        for session in workspace.snapshot().sessions {
+            let Some(process) = session
+                .terminal_id
+                .and_then(|terminal| self.ui.terminal_process(terminal))
+            else {
+                continue;
+            };
+            let Some(depth) = line.iter().position(|pid| *pid == process) else {
+                continue;
+            };
+            let nearer = match &found {
+                None => true,
+                Some((best, _)) if depth < *best => true,
+                Some((best, _)) => {
+                    depth == *best && claimed.is_some_and(|claimed| claimed.id == session.id)
+                }
+            };
+            if nearer {
+                found = Some((depth, session));
+            }
+        }
+        match (found, claimed) {
+            (Some((_, session)), Some(claimed)) if session.id != claimed.id => {
+                info!(
+                    claimed = %claimed.id,
+                    runs_in = %session.id,
+                    "a program claimed to run in another session: refused"
+                );
+                Err(Refusal::new(
+                    ErrorKind::Unauthorized,
+                    format!(
+                        "this program runs in {}, not in {}: TERMX_SESSION_ID does not match",
+                        session.id, claimed.id
+                    ),
+                ))
+            }
+            (Some((_, session)), _) => Ok(Who::Session(session)),
+            (None, Some(claimed)) => {
+                info!(claimed = %claimed.id, "a program claimed a session it does not run in: refused");
+                Err(Refusal::new(
+                    ErrorKind::Unauthorized,
+                    format!("this program does not run in {}", claimed.id),
+                ))
+            }
+            (None, None) => Ok(Who::Unverified),
+        }
+    }
+
+    /// The value of `key` in the configuration, `None` without one.
+    fn setting(&self, key: &str) -> Option<Value> {
+        self.config
+            .as_ref()
+            .and_then(|config| config.get(Some(key)).ok())
+            .map(|(value, _)| value)
     }
 
     /// `sessionRename`: titles the caller's own session.
@@ -248,28 +443,13 @@ impl Controller {
         caller: Option<&Session>,
         peer: Option<u32>,
     ) -> Result<Response, Refusal> {
-        let caller = caller.ok_or_else(|| {
-            Refusal::new(
-                ErrorKind::Invalid,
-                "rename_session titles the session it runs in: TERMX_SESSION_ID names no session of termx",
-            )
-        })?;
-        if self.runs_in(peer, caller) == Some(false) {
-            info!(
-                session = %caller.id,
-                "a program that does not run in a session asked to title it: refused"
-            );
+        let Who::Session(caller) = self.who(workspace, caller, peer)? else {
             return Err(Refusal::new(
                 ErrorKind::Unauthorized,
-                format!(
-                    "this program does not run in {}: a program may only title the session it runs in",
-                    caller.id
-                ),
+                "rename_session titles the session this program runs in, and termx cannot tell which one that is",
             ));
-        }
-        if let Some(config) = &self.config
-            && let Ok((Value::Bool(false), _)) = config.get(Some("claude.auto_title"))
-        {
+        };
+        if self.setting("claude.auto_title") == Some(Value::Bool(false)) {
             return Err(Refusal::new(
                 ErrorKind::Unavailable,
                 "the user turned titles off in termx (claude.auto_title): the session keeps its title",
@@ -310,8 +490,47 @@ impl Controller {
         }
         let shown = self.shown_sessions(workspace);
         Ok(Response::with_result(&SessionRenamed {
-            session: self.info(&session, &shown, Some(caller)),
+            session: self.info(&session, &shown, Some(&caller)),
         }))
+    }
+
+    /// The session `id`, if the program that asks may read it: it runs in
+    /// a session, and `id` is of the same project unless the user allows
+    /// every session (`mcp.read_scope`).
+    fn readable(
+        &self,
+        workspace: &Workspace,
+        id: &str,
+        caller: Option<&Session>,
+        peer: Option<u32>,
+    ) -> Result<(Session, Session), Refusal> {
+        let Who::Session(reader) = self.who(workspace, caller, peer)? else {
+            return Err(Refusal::new(
+                ErrorKind::Unauthorized,
+                "only a program that runs in a session of termx may read or wait on sessions, and termx cannot tell which session this one runs in",
+            ));
+        };
+        let target = Self::target(workspace, id)?;
+        let all = self
+            .setting("mcp.read_scope")
+            .as_ref()
+            .and_then(Value::as_str)
+            == Some("all")
+            && self.approval.get().read_all;
+        if !all && target.project.key != reader.project.key {
+            return Err(Refusal {
+                kind: ErrorKind::RequiresUser,
+                message: format!(
+                    "{id} is in another project ({}) than this session ({}): only sessions of the same project may be read. The user can allow every session in termx Settings (Tools for Claude > Sessions Claude may read, mcp.read_scope)",
+                    target.project.name, reader.project.name
+                ),
+                details: serde_json::to_value(RequiresUserKeys {
+                    keys: vec!["mcp.read_scope".to_owned()],
+                })
+                .ok(),
+            });
+        }
+        Ok((reader, target))
     }
 
     /// `sessionRead`: the screen of a session, and lines above it.
@@ -321,8 +540,17 @@ impl Controller {
         id: &str,
         lines: Option<u32>,
         caller: Option<&Session>,
+        peer: Option<u32>,
     ) -> Result<Response, Refusal> {
-        let session = Self::target(workspace, id)?;
+        let (reader, session) = self.readable(workspace, id, caller, peer)?;
+        if let Err(wait) = take(
+            &mut lock(&self.limits).reads,
+            reader.id.as_str(),
+            READ_BURST,
+            READ_INTERVAL,
+        ) {
+            return Err(rate_limited("reads", wait));
+        }
         let lines = lines.unwrap_or(DEFAULT_READ_LINES).min(MAX_READ_LINES);
         let output = session
             .terminal_id
@@ -341,7 +569,7 @@ impl Controller {
         );
         let shown = self.shown_sessions(workspace);
         Ok(Response::with_result(&SessionCapture {
-            session: self.info(&session, &shown, caller),
+            session: self.info(&session, &shown, Some(&reader)),
             screen: read.screen.join("\n"),
             scrollback_lines: u32::try_from(read.scrollback.len()).unwrap_or(u32::MAX),
             scrollback: read.scrollback.join("\n"),
@@ -351,7 +579,8 @@ impl Controller {
     }
 
     /// `sessionWait`: waits for an agent state, a change, or a pattern in
-    /// new output.
+    /// new output, until the client goes away at the latest.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn wait(
         &self,
         id: &str,
@@ -359,9 +588,11 @@ impl Controller {
         pattern: Option<&str>,
         timeout_seconds: Option<u32>,
         caller: Option<&Session>,
+        peer: Option<u32>,
+        hangup: &Hangup,
     ) -> Result<Response, Refusal> {
         let workspace = self.workspace()?;
-        let start = Self::target(&workspace, id)?;
+        let (reader, start) = self.readable(&workspace, id, caller, peer)?;
         let state = state.map(str::trim).filter(|state| !state.is_empty());
         let target = match state {
             None if pattern.is_some() => None,
@@ -410,12 +641,29 @@ impl Controller {
                 format!("{MAX_WAITS} waits already run: try again when one ends"),
             ));
         };
+        let _own = {
+            let mut limits = lock(&self.limits);
+            let count = limits.waits.entry(reader.id.to_string()).or_insert(0);
+            if *count >= MAX_WAITS_PER_CALLER {
+                return Err(Refusal::new(
+                    ErrorKind::RateLimited,
+                    format!(
+                        "this session already runs {MAX_WAITS_PER_CALLER} waits: try again when one ends"
+                    ),
+                ));
+            }
+            *count += 1;
+            CallerWait {
+                limits: &self.limits,
+                who: reader.id.to_string(),
+            }
+        };
         let started = Instant::now();
         let deadline = started + self.wait_second * seconds;
         let initial_agent = agent_of(&start);
         let initial_life = life_of(&start);
         let done = |outcome: WaitOutcome, session: Option<&Session>, matched: Option<String>| {
-            let session = session.map(|session| self.info(session, &[], caller));
+            let session = session.map(|session| self.info(session, &[], Some(&reader)));
             Response::with_result(&SessionWaited {
                 outcome,
                 session,
@@ -443,6 +691,9 @@ impl Controller {
                 self.wait_poll
                     .min(deadline.saturating_duration_since(Instant::now())),
             );
+            if hangup.is_set() {
+                return Err(gone_away());
+            }
             // Not held while sleeping: termx must be able to quit.
             let workspace = self.workspace()?;
             let Some(session) = workspace.session(&start.id) else {
@@ -492,6 +743,27 @@ impl Controller {
         }
     }
 
+    /// Whether typing into other sessions is on: in the file, and confirmed
+    /// by the user in the window.
+    fn send_allowed(&self) -> Result<(), Refusal> {
+        let in_file = self.setting("mcp.allow_send") == Some(Value::Bool(true));
+        let message = if !in_file {
+            "nothing was typed: typing into other sessions is off. Only the user can turn it on, in termx Settings (Tools for Claude > Allow typing into other sessions, mcp.allow_send); even then termx asks them to allow every send"
+        } else if !self.approval.get().allow_send {
+            "nothing was typed: config.toml turns typing into other sessions on, but the user has not confirmed it in the termx window yet"
+        } else {
+            return Ok(());
+        };
+        Err(Refusal {
+            kind: ErrorKind::RequiresUser,
+            message: message.to_owned(),
+            details: serde_json::to_value(RequiresUserKeys {
+                keys: vec!["mcp.allow_send".to_owned()],
+            })
+            .ok(),
+        })
+    }
+
     /// `sessionSend`: types into another session once the user allows it.
     pub(super) fn send(
         &self,
@@ -500,44 +772,20 @@ impl Controller {
         keys: &[String],
         caller: Option<&Session>,
         peer: Option<u32>,
+        hangup: &Hangup,
     ) -> Result<Response, Refusal> {
         // Off unless the user turned it on; without a configuration, off.
-        let allowed = self
-            .config
-            .as_ref()
-            .and_then(|config| config.get(Some("mcp.allow_send")).ok())
-            .is_some_and(|(value, _)| value == Value::Bool(true));
-        if !allowed {
+        if let Err(refusal) = self.send_allowed() {
             info!(
                 caller = caller
                     .map(|caller| caller.id.to_string())
                     .unwrap_or_default(),
-                "a send to a session was refused: the user has not turned mcp.allow_send on"
+                "a send to a session was refused: mcp.allow_send is not on"
             );
-            return Err(Refusal {
-                kind: ErrorKind::RequiresUser,
-                message: "nothing was typed: typing into other sessions is off. Only the user can turn it on, in termx Settings (Tools for Claude > Allow typing into other sessions, mcp.allow_send); even then termx asks them to allow every send".to_owned(),
-                details: serde_json::to_value(termx_protocol::control::RequiresUserKeys {
-                    keys: vec!["mcp.allow_send".to_owned()],
-                })
-                .ok(),
-            });
+            return Err(refusal);
         }
         let text = text.unwrap_or("");
-        if text.chars().count() > MAX_SEND_CHARS {
-            return Err(Refusal::new(
-                ErrorKind::Invalid,
-                format!("a text is at most {MAX_SEND_CHARS} characters"),
-            ));
-        }
-        // What the user is shown is exactly what is typed: nothing that
-        // would not show, or would move or hide the rest.
-        if text.chars().any(|c| c.is_control() || is_invisible(c)) {
-            return Err(Refusal::new(
-                ErrorKind::Invalid,
-                "a text is one line without control or invisible characters: press keys (enter, tab...) with `keys`",
-            ));
-        }
+        check_text(text)?;
         if keys.len() > MAX_SEND_KEYS {
             return Err(Refusal::new(
                 ErrorKind::Invalid,
@@ -562,6 +810,7 @@ impl Controller {
             ));
         }
         let workspace = self.workspace()?;
+        let who = self.who(&workspace, caller, peer)?;
         let target = Self::target(&workspace, id)?;
         let terminal = match (&target.state, target.terminal_id) {
             (SessionState::Running | SessionState::Starting, Some(terminal)) => terminal,
@@ -572,8 +821,12 @@ impl Controller {
                 ));
             }
         };
-        let own = caller.is_some_and(|caller| caller.id == target.id)
-            || self.runs_in(peer, &target) == Some(true);
+        // Its own session, as found from its process, or as it says when it
+        // cannot be found.
+        let own = match &who {
+            Who::Session(session) => session.id == target.id,
+            Who::Unverified => caller.is_some_and(|caller| caller.id == target.id),
+        };
         if own {
             info!(session = %target.id, "a send into the session that asked was refused");
             return Err(Refusal::new(
@@ -581,18 +834,10 @@ impl Controller {
                 "a session cannot type into itself: send_to_session is for other sessions",
             ));
         }
-        if caller.is_none() && peer.is_none() {
-            return Err(Refusal::new(
-                ErrorKind::Invalid,
-                "send_to_session works from a session of termx: TERMX_SESSION_ID names none",
-            ));
-        }
-        let who = caller
-            .map(|caller| caller.id.to_string())
-            .unwrap_or_default();
+        let key = who.key();
         if let Err(wait) = take(
             &mut lock(&self.limits).sends,
-            &who,
+            &key,
             SEND_BURST,
             SEND_INTERVAL,
         ) {
@@ -607,25 +852,30 @@ impl Controller {
         let request = SendRequest {
             session: target.id.clone(),
             session_title: self.info(&target, &[], None).title,
-            caller: caller.map(|caller| caller.id.clone()),
-            caller_title: caller.map(|caller| self.info(caller, &[], None).title),
+            session_project: target.project.name.clone(),
+            session_kind: kind_name(target.kind).to_owned(),
+            caller: who.session().map(|session| session.id.clone()),
+            caller_title: who
+                .session()
+                .map(|session| self.info(session, &[], None).title),
             text: text.to_owned(),
             keys: keys
                 .iter()
                 .map(|key| key.trim().to_ascii_lowercase())
                 .collect(),
         };
+        let asked_agent = agent_of(&target);
         drop(workspace);
         info!(
-            caller = %who,
+            caller = %key,
             session = %target.id,
             chars = text.chars().count(),
             keys = keys.len(),
             "a send to a session waits for the user"
         );
-        let answer = self.ui.confirm_send(&request, self.confirm_timeout);
+        let answer = self.ui.confirm_send(&request, self.confirm_timeout, hangup);
         let refused = |kind, outcome: &str, message: String| {
-            info!(caller = %who, session = %target.id, outcome, "a send to a session was not typed");
+            info!(caller = %key, session = %target.id, outcome, "a send to a session was not typed");
             Err(Refusal::new(kind, message))
         };
         match answer {
@@ -646,6 +896,13 @@ impl Controller {
                     ),
                 );
             }
+            Confirmation::Cancelled => {
+                return refused(
+                    ErrorKind::Denied,
+                    "cancelled",
+                    "the request went away before the user answered: nothing was typed".to_owned(),
+                );
+            }
             Confirmation::Unavailable(why) => {
                 return refused(
                     ErrorKind::Unavailable,
@@ -654,8 +911,15 @@ impl Controller {
                 );
             }
         }
-        // The session must still be the one the user allowed: running the
-        // same terminal.
+        if hangup.is_set() {
+            return refused(
+                ErrorKind::Denied,
+                "cancelled",
+                "the request went away before it was typed: nothing was typed".to_owned(),
+            );
+        }
+        // The session must still be as the user saw it: running the same
+        // terminal, its agent doing the same.
         let workspace = self.workspace()?;
         let now = workspace.session(&target.id);
         let same = now.as_ref().is_some_and(|session| {
@@ -672,6 +936,17 @@ impl Controller {
                 format!("{id} ended or restarted while the user was asked: nothing was typed"),
             );
         };
+        if agent_of(&now) != asked_agent {
+            return refused(
+                ErrorKind::Unavailable,
+                "changed",
+                format!(
+                    "what {id} does changed while the user was asked ({} then, {} now): nothing was typed",
+                    asked_agent.as_deref().unwrap_or("unknown"),
+                    agent_of(&now).as_deref().unwrap_or("unknown")
+                ),
+            );
+        }
         drop(workspace);
         let mut typing = Vec::with_capacity(1 + typed_keys.len());
         if !text.is_empty() {
@@ -683,18 +958,18 @@ impl Controller {
                 std::thread::sleep(KEY_DELAY);
             }
             self.ui.type_into(terminal, bytes).map_err(|error| {
-                info!(caller = %who, session = %target.id, "a send to a session failed");
+                info!(caller = %key, session = %target.id, "a send to a session failed");
                 Refusal::new(ErrorKind::Internal, error.to_string())
             })?;
         }
-        info!(caller = %who, session = %target.id, outcome = "allowed", "a send to a session was typed");
+        info!(caller = %key, session = %target.id, outcome = "allowed", "a send to a session was typed");
         let shown = self
             .workspace
             .upgrade()
             .map(|workspace| self.shown_sessions(&workspace))
             .unwrap_or_default();
         Ok(Response::with_result(&SessionSent {
-            session: self.info(&now, &shown, caller),
+            session: self.info(&now, &shown, who.session()),
         }))
     }
 
@@ -707,6 +982,52 @@ impl Controller {
             .filter_map(|(_, session)| session.cloned())
             .collect()
     }
+}
+
+/// What the client of a request that went away is told (nobody reads it).
+fn gone_away() -> Refusal {
+    Refusal::new(ErrorKind::Unavailable, "the client went away")
+}
+
+/// `kind` as the protocol names it.
+fn kind_name(kind: SessionKind) -> &'static str {
+    match kind {
+        SessionKind::Claude => "claude",
+        SessionKind::Shell => "shell",
+        SessionKind::Background => "background",
+    }
+}
+
+/// Whether the user, shown `text`, sees all of it: short, one line,
+/// nothing invisible, no blank but the plain space, and no long run of
+/// spaces that would push the rest out of sight.
+fn check_text(text: &str) -> Result<(), Refusal> {
+    if text.chars().count() > MAX_SEND_CHARS {
+        return Err(Refusal::new(
+            ErrorKind::Invalid,
+            format!("a text is at most {MAX_SEND_CHARS} characters"),
+        ));
+    }
+    if text
+        .chars()
+        .any(|c| c.is_control() || is_invisible(c) || (c != ' ' && is_blank(c)))
+    {
+        return Err(Refusal::new(
+            ErrorKind::Invalid,
+            "a text is one line of visible characters and plain spaces, without control, invisible or other blank characters: press keys (enter, tab...) with `keys`",
+        ));
+    }
+    let mut run = 0usize;
+    for c in text.chars() {
+        run = if c == ' ' { run + 1 } else { 0 };
+        if run > MAX_SEND_SPACES {
+            return Err(Refusal::new(
+                ErrorKind::Invalid,
+                format!("a text has at most {MAX_SEND_SPACES} spaces in a row"),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

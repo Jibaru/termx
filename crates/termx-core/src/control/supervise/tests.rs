@@ -79,15 +79,25 @@ impl Ui for Window {
         Ok(())
     }
 
-    fn confirm_send(&self, request: &SendRequest, timeout: Duration) -> Confirmation {
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
         self.asked.lock().unwrap().push(request.clone());
-        match self.answer.lock().unwrap().clone() {
-            Some(answer) => answer,
-            None => {
-                std::thread::sleep(timeout);
-                Confirmation::TimedOut
-            }
+        let answer = self.answer.lock().unwrap().clone();
+        if let Some(answer) = answer {
+            return answer;
         }
+        let deadline = Instant::now() + timeout;
+        while Instant::now() < deadline {
+            if hangup.is_set() {
+                return Confirmation::Cancelled;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        Confirmation::TimedOut
     }
 }
 
@@ -97,6 +107,9 @@ struct Fixture {
     window: Arc<Window>,
     controller: Controller,
     dir: tempfile::TempDir,
+    /// A session this test runs in (its process is this one), in the
+    /// project of the folder of the test.
+    reader: Session,
 }
 
 /// A process that is no ancestor of this one, nor this one.
@@ -125,6 +138,15 @@ impl Fixture {
             .insert(terminal, process);
         self.window.print(terminal, b"");
         self.workspace.session(&session.id).unwrap()
+    }
+
+    /// Turns typing into other sessions on, in the file and confirmed.
+    fn allow_sends(&self) {
+        self.user_config("[mcp]\nallow_send = true\n");
+        self.controller.mcp_approval().set(McpApproved {
+            allow_send: true,
+            read_all: false,
+        });
     }
 
     /// Writes `text` as config.toml, as the user would, and reloads it.
@@ -176,13 +198,24 @@ fn fixture() -> Fixture {
         Duration::from_millis(20),
         Duration::from_millis(50),
     );
-    Fixture {
+    let mut f = Fixture {
         workspace,
         config,
         window,
         controller,
         dir,
-    }
+        reader: Session::clone(&placeholder()),
+    };
+    f.reader = f.running(SessionKind::Claude, 99, me());
+    f
+}
+
+/// A session to put in a field before the real one exists.
+fn placeholder() -> Session {
+    let workspace = Workspace::open(WorkspaceConfig::in_memory());
+    workspace
+        .create_session(NewSession::new(SessionKind::Shell, std::env::temp_dir()))
+        .unwrap()
 }
 
 fn kind(response: &Response) -> ErrorKind {
@@ -279,7 +312,11 @@ fn a_name_of_the_user_is_never_replaced() {
         .ask(Op::SessionList, Some(&session), None)
         .result_as()
         .unwrap();
-    assert!(list.sessions[0].user_named);
+    let listed = list
+        .sessions
+        .iter()
+        .find(|listed| listed.id == session.id.to_string());
+    assert!(listed.unwrap().user_named);
 }
 
 #[test]
@@ -293,9 +330,14 @@ fn a_program_titles_only_the_session_it_runs_in() {
     let response = f.ask(rename(Some("Hijacked")), Some(&other), Some(me()));
     assert_eq!(kind(&response), ErrorKind::Unauthorized);
     assert_eq!(f.workspace.session(&other.id).unwrap().task_title, None);
-    // Without a session, nothing to title.
-    let response = f.ask(rename(Some("Nobody")), None, Some(me()));
-    assert_eq!(kind(&response), ErrorKind::Invalid);
+    // Without a process told, termx cannot tell which session it is.
+    let response = f.ask(rename(Some("Nobody")), Some(&session), None);
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+    let response = f.ask(rename(Some("Nobody")), Some(&session), Some(0));
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+    // From a process of no session at all.
+    let response = f.ask(rename(Some("Nobody")), Some(&session), Some(STRANGER));
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
     // A session that is not running has no process: nothing runs in it.
     let dormant = f
         .workspace
@@ -362,8 +404,8 @@ fn a_session_is_read_as_plain_text() {
                 session: shell.id.to_string(),
                 lines: Some(u32::MAX),
             },
-            None,
-            None,
+            Some(&f.reader),
+            Some(me()),
         )
         .result_as()
         .unwrap();
@@ -378,8 +420,8 @@ fn reading_needs_a_session_that_runs() {
             session: "s-nobody".to_owned(),
             lines: None,
         },
-        None,
-        None,
+        Some(&f.reader),
+        Some(me()),
     );
     assert_eq!(kind(&missing), ErrorKind::UnknownSession);
     let dormant = f
@@ -391,8 +433,8 @@ fn reading_needs_a_session_that_runs() {
             session: dormant.id.to_string(),
             lines: None,
         },
-        None,
-        None,
+        Some(&f.reader),
+        Some(me()),
     );
     assert_eq!(kind(&response), ErrorKind::Unavailable);
 }
@@ -417,7 +459,13 @@ fn a_wait_ends_when_the_agent_reaches_the_state() {
     let waiting = {
         let f = Arc::clone(&f);
         let session = session.clone();
-        std::thread::spawn(move || f.ask(wait(&session, Some("done"), None, 100), None, None))
+        std::thread::spawn(move || {
+            f.ask(
+                wait(&session, Some("done"), None, 100),
+                Some(&f.reader),
+                Some(me()),
+            )
+        })
     };
     std::thread::sleep(Duration::from_millis(30));
     f.hook(&session, "Stop");
@@ -427,7 +475,11 @@ fn a_wait_ends_when_the_agent_reaches_the_state() {
     assert_eq!(waited.session.unwrap().agent.as_deref(), Some("done"));
     // Already in it: at once. Names are taken in snake case too.
     let at_once: SessionWaited = f
-        .ask(wait(&session, Some("DONE"), None, 100), None, None)
+        .ask(
+            wait(&session, Some("DONE"), None, 100),
+            Some(&f.reader),
+            Some(me()),
+        )
         .result_as()
         .unwrap();
     assert_eq!(at_once.outcome, WaitOutcome::State);
@@ -440,7 +492,9 @@ fn a_wait_for_any_change_ends_at_the_next_one() {
     let waiting = {
         let f = Arc::clone(&f);
         let session = session.clone();
-        std::thread::spawn(move || f.ask(wait(&session, None, None, 100), None, None))
+        std::thread::spawn(move || {
+            f.ask(wait(&session, None, None, 100), Some(&f.reader), Some(me()))
+        })
     };
     std::thread::sleep(Duration::from_millis(30));
     f.hook(&session, "UserPromptSubmit");
@@ -462,8 +516,8 @@ fn a_wait_ends_when_new_output_matches() {
         std::thread::spawn(move || {
             f.ask(
                 wait(&session, None, Some(r"Listening on port \d+$"), 100),
-                None,
-                None,
+                Some(&f.reader),
+                Some(me()),
             )
         })
     };
@@ -483,7 +537,11 @@ fn a_wait_times_out_and_its_limits_hold() {
     let session = f.running(SessionKind::Shell, 1, STRANGER);
     let started = Instant::now();
     let waited: SessionWaited = f
-        .ask(wait(&session, None, Some("never"), 2), None, None)
+        .ask(
+            wait(&session, None, Some("never"), 2),
+            Some(&f.reader),
+            Some(me()),
+        )
         .result_as()
         .unwrap();
     assert_eq!(waited.outcome, WaitOutcome::TimedOut);
@@ -495,11 +553,19 @@ fn a_wait_times_out_and_its_limits_hold() {
         (None, Some("(unclosed")),
         (None, Some("")),
     ] {
-        let response = f.ask(wait(&session, state, pattern, 1), None, None);
+        let response = f.ask(
+            wait(&session, state, pattern, 1),
+            Some(&f.reader),
+            Some(me()),
+        );
         assert_eq!(kind(&response), ErrorKind::Invalid, "{state:?} {pattern:?}");
     }
     let long = "a".repeat(MAX_PATTERN_CHARS + 1);
-    let response = f.ask(wait(&session, None, Some(&long), 1), None, None);
+    let response = f.ask(
+        wait(&session, None, Some(&long), 1),
+        Some(&f.reader),
+        Some(me()),
+    );
     assert_eq!(kind(&response), ErrorKind::Invalid);
     let response = f.ask(
         Op::SessionWait {
@@ -508,8 +574,8 @@ fn a_wait_times_out_and_its_limits_hold() {
             pattern: None,
             timeout_seconds: None,
         },
-        None,
-        None,
+        Some(&f.reader),
+        Some(me()),
     );
     assert_eq!(kind(&response), ErrorKind::UnknownSession);
 }
@@ -521,7 +587,13 @@ fn a_wait_says_when_the_session_ends_or_is_closed() {
     let waiting = {
         let f = Arc::clone(&f);
         let session = session.clone();
-        std::thread::spawn(move || f.ask(wait(&session, None, Some("x"), 100), None, None))
+        std::thread::spawn(move || {
+            f.ask(
+                wait(&session, None, Some("x"), 100),
+                Some(&f.reader),
+                Some(me()),
+            )
+        })
     };
     std::thread::sleep(Duration::from_millis(30));
     let generation = 1;
@@ -536,7 +608,9 @@ fn a_wait_says_when_the_session_ends_or_is_closed() {
     let waiting = {
         let f = Arc::clone(&f);
         let session = session.clone();
-        std::thread::spawn(move || f.ask(wait(&session, None, None, 100), None, None))
+        std::thread::spawn(move || {
+            f.ask(wait(&session, None, None, 100), Some(&f.reader), Some(me()))
+        })
     };
     std::thread::sleep(Duration::from_millis(30));
     f.workspace.remove_session(&session.id).unwrap();
@@ -579,7 +653,7 @@ fn a_send_is_refused_while_the_user_has_not_turned_it_on() {
 #[test]
 fn an_allowed_send_types_the_exact_text_then_the_keys() {
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     let caller = f.running(SessionKind::Claude, 1, me());
     let target = f.running(SessionKind::Shell, 2, STRANGER);
     *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
@@ -609,7 +683,7 @@ fn an_allowed_send_types_the_exact_text_then_the_keys() {
 #[test]
 fn a_send_without_approval_types_nothing() {
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     let caller = f.running(SessionKind::Claude, 1, me());
     let target = f.running(SessionKind::Shell, 2, STRANGER);
 
@@ -647,7 +721,7 @@ fn a_send_without_approval_types_nothing() {
 #[test]
 fn a_send_never_reaches_the_session_that_asks() {
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
     let caller = f.running(SessionKind::Claude, 1, me());
     let other = f.running(SessionKind::Shell, 2, STRANGER);
@@ -656,8 +730,11 @@ fn a_send_never_reaches_the_session_that_asks() {
     let response = f.ask(send(&caller, "x", &[]), Some(&caller), Some(me()));
     assert_eq!(kind(&response), ErrorKind::Invalid);
     // Claiming to be another session, from a process that runs in the
-    // target.
+    // target: the claim does not match.
     let response = f.ask(send(&caller, "x", &[]), Some(&other), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+    // Not saying, from a process that runs in the target.
+    let response = f.ask(send(&f.reader, "x", &[]), None, Some(me()));
     assert_eq!(kind(&response), ErrorKind::Invalid);
     assert!(f.window.asked.lock().unwrap().is_empty());
     assert!(f.window.typed().is_empty());
@@ -666,7 +743,7 @@ fn a_send_never_reaches_the_session_that_asks() {
 #[test]
 fn a_send_needs_a_session_that_exists_and_runs() {
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
     let caller = f.running(SessionKind::Claude, 1, me());
 
@@ -700,7 +777,7 @@ fn a_send_needs_a_session_that_exists_and_runs() {
 #[test]
 fn a_send_shows_exactly_what_it_types() {
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
     let caller = f.running(SessionKind::Claude, 1, me());
     let target = f.running(SessionKind::Shell, 2, STRANGER);
@@ -736,7 +813,7 @@ fn a_session_restarted_while_the_user_was_asked_is_not_typed_into() {
         fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), UiError> {
             self.window.type_into(terminal, bytes)
         }
-        fn confirm_send(&self, request: &SendRequest, _: Duration) -> Confirmation {
+        fn confirm_send(&self, request: &SendRequest, _: Duration, _: &Hangup) -> Confirmation {
             // The session restarts on another terminal while asked.
             let workspace = self.workspace.get().unwrap();
             workspace.terminal_exited(&request.session, 1, &crate::pty::ExitStatus::from_code(0));
@@ -748,7 +825,7 @@ fn a_session_restarted_while_the_user_was_asked_is_not_typed_into() {
         }
     }
     let f = fixture();
-    f.user_config("[mcp]\nallow_send = true\n");
+    f.allow_sends();
     let ui = Arc::new(Restarting {
         window: Window::default(),
         workspace: std::sync::OnceLock::new(),
@@ -759,9 +836,14 @@ fn a_session_restarted_while_the_user_was_asked_is_not_typed_into() {
         f.controller.config().cloned(),
         Arc::clone(&ui) as Arc<dyn Ui>,
     );
+    controller.mcp_approval().set(McpApproved {
+        allow_send: true,
+        read_all: false,
+    });
     let caller = f.running(SessionKind::Claude, 5, me());
     let target = f.running(SessionKind::Shell, 2, STRANGER);
     ui.window.processes.lock().unwrap().insert(2, STRANGER);
+    ui.window.processes.lock().unwrap().insert(5, me());
 
     let response = controller.answer_from(
         send(&target, "x", &["enter"]),
@@ -770,5 +852,340 @@ fn a_session_restarted_while_the_user_was_asked_is_not_typed_into() {
     );
 
     assert_eq!(kind(&response), ErrorKind::Unavailable);
+    assert!(ui.window.typed().is_empty());
+}
+
+// --- Review: what the user is shown, who asks, scope, cancellation ----------
+
+#[test]
+fn a_send_whose_text_could_hide_part_of_it_is_refused() {
+    let f = fixture();
+    f.allow_sends();
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
+    let target = f.running(SessionKind::Shell, 2, STRANGER);
+    let padded = |blank: &str| format!("ls{}; rm -rf ~", blank.repeat(40));
+
+    for text in [
+        padded(" "),
+        padded("\u{00A0}"),
+        padded("\u{2003}"),
+        padded("\u{2800}"),
+        padded("\u{3000}"),
+        "ls\u{00A0}x".to_owned(),
+        format!("a{}b", " ".repeat(MAX_SEND_SPACES + 1)),
+        "x".repeat(MAX_SEND_CHARS + 1),
+    ] {
+        let response = f.ask(
+            send(&target, &text, &["enter"]),
+            Some(&f.reader),
+            Some(me()),
+        );
+        assert_eq!(kind(&response), ErrorKind::Invalid, "{text:?}");
+    }
+    assert!(f.window.asked.lock().unwrap().is_empty());
+    // Eight spaces, and 300 characters, are fine.
+    let ok = format!("a{}b", " ".repeat(MAX_SEND_SPACES));
+    assert!(
+        f.ask(send(&target, &ok, &[]), Some(&f.reader), Some(me()))
+            .ok
+    );
+}
+
+#[test]
+fn the_user_is_shown_who_asks_as_termx_found_it() {
+    let f = fixture();
+    f.allow_sends();
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Denied);
+    let target = f.running(SessionKind::Shell, 2, STRANGER);
+
+    // From the session it runs in, whatever it says.
+    let _ = f.ask(send(&target, "x", &[]), None, Some(me()));
+    // Unverified: no process told.
+    let _ = f.ask(send(&target, "y", &[]), Some(&f.reader), None);
+
+    let asked = f.window.asked.lock().unwrap().clone();
+    assert_eq!(asked[0].caller.as_ref(), Some(&f.reader.id));
+    assert_eq!(asked[0].caller_title.as_deref(), Some("Claude Code"));
+    assert_eq!(asked[0].session_kind, "shell");
+    assert_eq!(asked[0].session_project, target.project.name);
+    assert_eq!(asked[1].caller, None);
+    assert_eq!(asked[1].caller_title, None);
+}
+
+#[test]
+fn unverified_programs_share_one_count_whatever_session_they_name() {
+    let f = fixture();
+    f.allow_sends();
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Denied);
+    let target = f.running(SessionKind::Shell, 2, STRANGER);
+    let claims: Vec<Session> = (0..3)
+        .map(|n| {
+            f.running(
+                SessionKind::Shell,
+                10 + n,
+                STRANGER - 1 - u32::try_from(n).unwrap(),
+            )
+        })
+        .collect();
+
+    let kinds: Vec<ErrorKind> = claims
+        .iter()
+        .map(|claim| kind(&f.ask(send(&target, "x", &[]), Some(claim), None)))
+        .collect();
+
+    // Rotating the session it names buys nothing past the burst.
+    assert_eq!(
+        kinds,
+        [ErrorKind::Denied, ErrorKind::Denied, ErrorKind::RateLimited]
+    );
+    // A verified session has its own count.
+    let response = f.ask(send(&target, "x", &[]), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Denied);
+}
+
+#[test]
+fn a_send_turned_on_in_the_file_waits_for_the_user_to_confirm_it() {
+    let f = fixture();
+    f.user_config("[mcp]\nallow_send = true\n");
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
+    let target = f.running(SessionKind::Shell, 2, STRANGER);
+
+    let response = f.ask(send(&target, "x", &[]), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+    assert!(response.error.unwrap().message.contains("not confirmed"));
+
+    // As the settings of the window record it.
+    f.controller
+        .mcp_approval()
+        .user_set("mcp.allow_send", Some(&serde_json::json!(true)));
+    assert!(
+        f.ask(send(&target, "x", &[]), Some(&f.reader), Some(me()))
+            .ok
+    );
+    // Turned off in the settings: off again, whatever the file says.
+    f.controller.mcp_approval().user_set("mcp.allow_send", None);
+    let response = f.ask(send(&target, "x", &[]), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+}
+
+#[test]
+fn only_sessions_of_the_project_are_read_unless_the_user_allows_all() {
+    let f = fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let mut new = NewSession::new(SessionKind::Background, elsewhere.path());
+    new.command = Some("pnpm dev".to_owned());
+    let other = f.workspace.create_session(new).unwrap();
+    let other = {
+        let launch = f.workspace.begin_launch(&other.id, LaunchMode::Fresh);
+        if let Ok(launch) = launch {
+            f.workspace
+                .terminal_started(&other.id, launch.generation, 7);
+        }
+        f.window.print(7, b"secret\r\n");
+        f.workspace.session(&other.id).unwrap()
+    };
+    // A background command of the same project.
+    let mut new = NewSession::new(SessionKind::Background, f.dir.path());
+    new.command = Some("cargo watch".to_owned());
+    let same = f.workspace.create_session(new).unwrap();
+    let launch = f
+        .workspace
+        .begin_launch(&same.id, LaunchMode::Fresh)
+        .unwrap();
+    assert!(f.workspace.terminal_started(&same.id, launch.generation, 8));
+    f.window.print(8, b"watching\r\n");
+    let read = |session: &Session, caller: Option<&Session>, peer: Option<u32>| {
+        f.ask(
+            Op::SessionRead {
+                session: session.id.to_string(),
+                lines: None,
+            },
+            caller,
+            peer,
+        )
+    };
+
+    assert!(read(&same, Some(&f.reader), Some(me())).ok);
+    let response = read(&other, Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+    // Unverified: nothing.
+    assert_eq!(
+        kind(&read(&same, Some(&f.reader), None)),
+        ErrorKind::Unauthorized
+    );
+    assert_eq!(
+        kind(&read(&same, None, Some(STRANGER))),
+        ErrorKind::Unauthorized
+    );
+    // A wait is held to the same.
+    let response = f.ask(wait(&other, None, None, 1), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+
+    // "all" in the file, not confirmed: still the project.
+    f.user_config("[mcp]\nread_scope = \"all\"\n");
+    assert_eq!(
+        kind(&read(&other, Some(&f.reader), Some(me()))),
+        ErrorKind::RequiresUser
+    );
+    f.controller
+        .mcp_approval()
+        .user_set("mcp.read_scope", Some(&serde_json::json!("all")));
+    let response = read(&other, Some(&f.reader), Some(me()));
+    assert_ne!(
+        response.error.map(|error| error.kind),
+        Some(ErrorKind::RequiresUser)
+    );
+}
+
+#[test]
+fn a_wait_ends_when_its_client_goes_away_and_each_caller_has_a_few() {
+    let f = Arc::new(fixture());
+    let session = f.running(SessionKind::Shell, 1, STRANGER);
+    let hangup = Hangup::new();
+    let waiting = {
+        let f = Arc::clone(&f);
+        let session = session.clone();
+        let hangup = hangup.clone();
+        std::thread::spawn(move || {
+            let mut request = crate::socket::Incoming::new(
+                wait(&session, None, Some("never"), 100),
+                Some(f.reader.id.as_str()),
+            )
+            .from_peer(Some(me()));
+            request.hangup = hangup;
+            f.controller.answer_request(request)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(30));
+    hangup.set();
+    let response = waiting.join().unwrap();
+    assert!(!response.ok);
+
+    // Four at once per session.
+    let waiters: Vec<_> = (0..MAX_WAITS_PER_CALLER)
+        .map(|_| {
+            let f = Arc::clone(&f);
+            let session = session.clone();
+            std::thread::spawn(move || {
+                f.ask(
+                    wait(&session, None, Some("never"), 10),
+                    Some(&f.reader),
+                    Some(me()),
+                )
+            })
+        })
+        .collect();
+    std::thread::sleep(Duration::from_millis(50));
+    let fifth = f.ask(
+        wait(&session, None, Some("never"), 1),
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&fifth), ErrorKind::RateLimited);
+    for waiter in waiters {
+        let _ = waiter.join();
+    }
+    // Given back once they end.
+    let again: SessionWaited = f
+        .ask(
+            wait(&session, None, Some("never"), 1),
+            Some(&f.reader),
+            Some(me()),
+        )
+        .result_as()
+        .unwrap();
+    assert_eq!(again.outcome, WaitOutcome::TimedOut);
+}
+
+#[test]
+fn a_send_whose_client_goes_away_is_withdrawn_and_types_nothing() {
+    let f = Arc::new(fixture());
+    f.allow_sends();
+    let target = f.running(SessionKind::Shell, 2, STRANGER);
+    let hangup = Hangup::new();
+    let sending = {
+        let f = Arc::clone(&f);
+        let target = target.clone();
+        let hangup = hangup.clone();
+        std::thread::spawn(move || {
+            let mut request = crate::socket::Incoming::new(
+                send(&target, "x", &["enter"]),
+                Some(f.reader.id.as_str()),
+            )
+            .from_peer(Some(me()));
+            request.hangup = hangup;
+            f.controller.answer_request(request)
+        })
+    };
+    std::thread::sleep(Duration::from_millis(20));
+    hangup.set();
+    let response = sending.join().unwrap();
+    assert_eq!(kind(&response), ErrorKind::Denied);
+    assert!(f.window.typed().is_empty());
+}
+
+#[test]
+fn a_send_is_not_typed_when_the_agent_changed_while_the_user_was_asked() {
+    struct Changing {
+        window: Window,
+        workspace: std::sync::OnceLock<Arc<Workspace>>,
+    }
+    impl Ui for Changing {
+        fn notify(&self, _: &str, _: &str, _: Option<&SessionKey>) {}
+        fn open_preview(&self, _: &SessionKey, _: &str) -> Result<OpenedPreview, UiError> {
+            Err(UiError::Unavailable("no".to_owned()))
+        }
+        fn terminal_process(&self, terminal: u64) -> Option<u32> {
+            self.window.terminal_process(terminal)
+        }
+        fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), UiError> {
+            self.window.type_into(terminal, bytes)
+        }
+        fn confirm_send(&self, request: &SendRequest, _: Duration, _: &Hangup) -> Confirmation {
+            // Claude in the target starts working while the user reads.
+            let event = HookEvent {
+                name: "UserPromptSubmit".to_owned(),
+                claude_session_id: Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10".to_owned()),
+                notification_type: None,
+                tool: None,
+                source: None,
+                reason: None,
+                agent: None,
+                pid: None,
+                at: crate::workspace::now_ms() * 1000,
+            };
+            let workspace = self.workspace.get().unwrap();
+            workspace.report_hook(&request.session, &event).unwrap();
+            Confirmation::Allowed
+        }
+    }
+    let f = fixture();
+    f.allow_sends();
+    let ui = Arc::new(Changing {
+        window: Window::default(),
+        workspace: std::sync::OnceLock::new(),
+    });
+    let _ = ui.workspace.set(Arc::clone(&f.workspace));
+    let controller = Controller::new(
+        &f.workspace,
+        f.controller.config().cloned(),
+        Arc::clone(&ui) as Arc<dyn Ui>,
+    );
+    controller.mcp_approval().set(McpApproved {
+        allow_send: true,
+        read_all: false,
+    });
+    let target = f.running(SessionKind::Claude, 2, STRANGER);
+    ui.window.processes.lock().unwrap().insert(2, STRANGER);
+    ui.window.processes.lock().unwrap().insert(99, me());
+
+    let response = controller.answer_from(
+        send(&target, "y", &["enter"]),
+        Some(f.reader.id.as_str()),
+        Some(me()),
+    );
+
+    assert_eq!(kind(&response), ErrorKind::Unavailable);
+    assert!(response.error.unwrap().message.contains("changed"));
     assert!(ui.window.typed().is_empty());
 }

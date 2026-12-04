@@ -12,22 +12,25 @@
 //! configuration, open a session or show a notification gives it nothing
 //! the session could not do. A program without the ticket gets nothing.
 //!
-//! What is answered never includes what a terminal printed, what was typed
-//! in it, the command line of a session or the content of a file.
+//! What is answered never includes what was typed in a terminal, the
+//! command line of a session or the content of a file. Only `sessionRead`
+//! and `sessionWait` answer what a terminal printed, and not to anyone
+//! ([`supervise`]): a program termx finds running in a session, about the
+//! sessions of that session's project (every session only when the user
+//! set `mcp.read_scope = "all"`).
 //!
 //! The `caller` of a request is only as good as the ticket: any program
 //! with the ticket can name any session. For most operations it only
 //! chooses defaults (the folder of a new session, where `open` looks,
 //! which session a notification names), and never allows anything: see
-//! "What `caller` is worth" in `docs/protocol.md`. The two that act on a
-//! session because it is the caller's, or because it is not, check it
-//! against the process that connected: `sessionRename` and `sessionSend`
-//! ([`supervise`]).
+//! "What `caller` is worth" in `docs/protocol.md`. The operations on
+//! sessions of [`supervise`] do not take its word: they find the session
+//! from the process that connected, and refuse a caller that names
+//! another one.
 //!
-//! `sessionRead` and `sessionWait` answer what a terminal printed, as
-//! plain text: a program in a session can read every session, as the user
-//! can. `sessionSend` types into another session, only when the user
-//! turned it on (`mcp.allow_send`) and allowed that send in the window.
+//! `sessionSend` types into another session only when the user turned it
+//! on (`mcp.allow_send`, confirmed in the window) and allowed that send in
+//! the window.
 //!
 //! # Limits
 //!
@@ -39,8 +42,11 @@
 //! - `configSet`: at most [`MAX_PATCHES`] patches, applied all or none.
 //! - `sessionRename`: [`supervise::RENAME_BURST`] at once per session, then
 //!   one every [`supervise::RENAME_INTERVAL`].
-//! - `sessionWait`: [`supervise::MAX_WAITS`] at once, each at most
-//!   `MAX_WAIT_SECONDS`.
+//! - `sessionRead`: [`supervise::READ_BURST`] at once per session, then one
+//!   every [`supervise::READ_INTERVAL`].
+//! - `sessionWait`: [`supervise::MAX_WAITS`] at once, at most
+//!   [`supervise::MAX_WAITS_PER_CALLER`] per session, each at most
+//!   `MAX_WAIT_SECONDS`, and none past the client going away.
 //! - `sessionSend`: [`supervise::SEND_BURST`] at once per session, then one
 //!   every [`supervise::SEND_INTERVAL`]; [`supervise::MAX_PENDING_SENDS`]
 //!   waiting for the user at once.
@@ -68,9 +74,10 @@ use termx_protocol::control::{
 use termx_protocol::{ErrorKind, Op, Response};
 
 pub use self::rate::RateLimiter;
-pub use self::supervise::{Confirmation, SendRequest, TerminalOutput};
+pub use self::supervise::{Confirmation, McpApproval, McpApproved, SendRequest, TerminalOutput};
 use crate::diagnostics::tracing::{debug, info};
 use crate::pty::lock;
+use crate::socket::Hangup;
 use crate::socket::{Handler, Incoming};
 use crate::workspace::{
     NewSession, Session, SessionKey, SessionKind, SessionState, Workspace, WorkspaceError,
@@ -156,10 +163,17 @@ pub trait Ui: Send + Sync + 'static {
     }
 
     /// Asks the user, in the window, whether to type `request`, and waits
-    /// for the answer at most `timeout`. Must not block the window: the
-    /// user may go on working, and answer when they like.
-    fn confirm_send(&self, request: &SendRequest, timeout: std::time::Duration) -> Confirmation {
-        let _ = (request, timeout);
+    /// for the answer at most `timeout`, and no longer than the client
+    /// stays (`hangup`): the question is withdrawn then, and
+    /// [`Confirmation::Cancelled`] answered. Must not block the window:
+    /// the user may go on working, and answer when they like.
+    fn confirm_send(
+        &self,
+        request: &SendRequest,
+        timeout: std::time::Duration,
+        hangup: &Hangup,
+    ) -> Confirmation {
+        let _ = (request, timeout, hangup);
         Confirmation::Unavailable("this termx has no window to ask the user in".to_owned())
     }
 }
@@ -218,8 +232,10 @@ pub struct Controller {
     /// One second of a preview; shorter in tests.
     preview_second: Duration,
     previews: AtomicU64,
-    /// The counts of titles and sends, per session.
+    /// The counts of titles, reads, waits and sends, per session.
     limits: Mutex<supervise::Limits>,
+    /// What the user confirmed of `mcp.*`.
+    approval: Arc<McpApproval>,
     /// The waits running.
     waits: std::sync::atomic::AtomicUsize,
     /// The sends waiting for the user.
@@ -261,6 +277,7 @@ impl Controller {
             preview_second: Duration::from_secs(1),
             previews: AtomicU64::new(0),
             limits: Mutex::new(supervise::Limits::default()),
+            approval: Arc::default(),
             waits: std::sync::atomic::AtomicUsize::new(0),
             pending_sends: std::sync::atomic::AtomicUsize::new(0),
             wait_poll: supervise::WAIT_POLL,
@@ -309,6 +326,14 @@ impl Controller {
         self
     }
 
+    /// What the user confirmed of `mcp.*`: the settings record what the
+    /// user sets there, and the window what the user confirms of a change
+    /// made to the file elsewhere.
+    #[must_use]
+    pub fn mcp_approval(&self) -> &Arc<McpApproval> {
+        &self.approval
+    }
+
     /// The configuration, when this termx has one.
     #[must_use]
     pub fn config(&self) -> Option<&Arc<dyn ConfigService>> {
@@ -326,6 +351,27 @@ impl Controller {
     /// ([`Incoming::peer`]).
     #[must_use]
     pub fn answer_from(&self, op: Op, caller: Option<&str>, peer: Option<u32>) -> Response {
+        self.answer_until(op, caller, peer, &Hangup::new())
+    }
+
+    /// Answers `request`, as long as its client stays.
+    #[must_use]
+    pub fn answer_request(&self, request: Incoming) -> Response {
+        self.answer_until(
+            request.op,
+            request.caller.as_deref(),
+            request.peer,
+            &request.hangup,
+        )
+    }
+
+    fn answer_until(
+        &self,
+        op: Op,
+        caller: Option<&str>,
+        peer: Option<u32>,
+        hangup: &Hangup,
+    ) -> Response {
         let Some(workspace) = self.workspace.upgrade() else {
             return Response::error(ErrorKind::Internal, "termx is quitting");
         };
@@ -356,6 +402,8 @@ impl Controller {
                 pattern.as_deref(),
                 timeout_seconds,
                 caller.as_ref(),
+                peer,
+                hangup,
             ),
             (
                 Op::SessionSend {
@@ -364,7 +412,14 @@ impl Controller {
                     keys,
                 },
                 _,
-            ) => self.send(&session, text.as_deref(), &keys, caller.as_ref(), peer),
+            ) => self.send(
+                &session,
+                text.as_deref(),
+                &keys,
+                caller.as_ref(),
+                peer,
+                hangup,
+            ),
             (op, Some(workspace)) => self.carry_out(&workspace, op, caller.as_ref(), peer),
             (_, None) => Err(Refusal::new(ErrorKind::Internal, "termx is quitting")),
         };
@@ -524,7 +579,9 @@ impl Controller {
             }
             Op::Notify { title, body } => self.notify(&title, body.as_deref(), caller),
             Op::SessionRename { title } => self.rename(workspace, title.as_deref(), caller, peer),
-            Op::SessionRead { session, lines } => self.read(workspace, &session, lines, caller),
+            Op::SessionRead { session, lines } => {
+                self.read(workspace, &session, lines, caller, peer)
+            }
             Op::SessionWait {
                 session,
                 state,
@@ -536,12 +593,21 @@ impl Controller {
                 pattern.as_deref(),
                 timeout_seconds,
                 caller,
+                peer,
+                &Hangup::new(),
             ),
             Op::SessionSend {
                 session,
                 text,
                 keys,
-            } => self.send(&session, text.as_deref(), &keys, caller, peer),
+            } => self.send(
+                &session,
+                text.as_deref(),
+                &keys,
+                caller,
+                peer,
+                &Hangup::new(),
+            ),
         }
     }
 
@@ -936,7 +1002,7 @@ impl Handler for Controller {
     }
 
     fn handle_request(&self, request: Incoming) -> Response {
-        self.answer_from(request.op, request.caller.as_deref(), request.peer)
+        self.answer_request(request)
     }
 }
 

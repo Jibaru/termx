@@ -105,6 +105,40 @@ pub struct Incoming {
     /// of a Unix socket, the client of a named pipe): what it says cannot
     /// change it. `None` when the system does not tell.
     pub peer: Option<u32>,
+    /// Set when the client goes away before it is answered: an operation
+    /// that waits stops then.
+    pub hangup: Hangup,
+}
+
+/// Whether the client of a request went away: it closed the connection, or
+/// its process ended. Shared between the connection, which sets it, and
+/// the handler, which looks.
+#[derive(Debug, Clone, Default)]
+pub struct Hangup(Arc<std::sync::atomic::AtomicBool>);
+
+impl Hangup {
+    /// A client that has not gone away.
+    #[must_use]
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Whether the client went away.
+    #[must_use]
+    pub fn is_set(&self) -> bool {
+        self.0.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// Records that the client went away.
+    pub fn set(&self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release);
+    }
+}
+
+impl PartialEq for Hangup {
+    fn eq(&self, other: &Self) -> bool {
+        self.is_set() == other.is_set()
+    }
 }
 
 impl Incoming {
@@ -117,6 +151,7 @@ impl Incoming {
             op,
             caller: caller.map(str::to_owned),
             peer: None,
+            hangup: Hangup::new(),
         }
     }
 
@@ -318,7 +353,27 @@ async fn serve_connection(
             Ok(Ok(Line::Complete)) => {
                 let request = std::mem::take(&mut line);
                 let shared = Arc::clone(shared);
-                match tokio::task::spawn_blocking(move || answer(&request, &shared, peer)).await {
+                let hangup = Hangup::new();
+                let task = {
+                    let hangup = hangup.clone();
+                    tokio::task::spawn_blocking(move || answer(&request, &shared, peer, &hangup))
+                };
+                tokio::pin!(task);
+                // Meanwhile, the end of the connection means the client went
+                // away; more input (a next request) means it is still there.
+                let mut watching = true;
+                let answered = loop {
+                    tokio::select! {
+                        answered = &mut task => break answered,
+                        more = reader.fill_buf(), if watching => {
+                            watching = false;
+                            if more.map_or(true, |more| more.is_empty()) {
+                                hangup.set();
+                            }
+                        }
+                    }
+                };
+                match answered {
                     Ok(answered) => answered,
                     Err(_) => (
                         Response::error(ErrorKind::Internal, "termx could not carry it out"),
@@ -412,7 +467,7 @@ fn is_power_of_ten(mut n: u64) -> bool {
 
 /// The response to one line, and whether to close the connection after
 /// it.
-fn answer(line: &[u8], shared: &Shared, peer: Option<u32>) -> (Response, bool) {
+fn answer(line: &[u8], shared: &Shared, peer: Option<u32>, hangup: &Hangup) -> (Response, bool) {
     let refuse = |kind, message: &str| (Response::error(kind, message), true);
     let Ok(serde_json::Value::Object(mut request)) = serde_json::from_slice(line) else {
         debug!(
@@ -480,6 +535,7 @@ fn answer(line: &[u8], shared: &Shared, peer: Option<u32>) -> (Response, bool) {
                 version,
                 caller,
                 peer,
+                hangup: hangup.clone(),
             };
             // A panic in the handler is a bug; it must not take the
             // server down with it.
@@ -514,7 +570,7 @@ mod tests {
 
     fn answer_to(line: &str) -> (serde_json::Value, bool) {
         let shared = shared(|_| Response::ok());
-        let (response, close) = answer(line.as_bytes(), &shared, None);
+        let (response, close) = answer(line.as_bytes(), &shared, None, &Hangup::new());
         (serde_json::to_value(response).unwrap(), close)
     }
 
@@ -588,7 +644,7 @@ mod tests {
         let shared = shared(Recorder(Arc::clone(&seen)));
         let line = format!(r#"{{"v":2,"ticket":"{TICKET}","caller":"s-1","op":"sessionList"}}"#);
 
-        let (response, close) = answer(line.as_bytes(), &shared, Some(7));
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
 
         assert!(!close);
         assert_eq!(response.v, 2);
@@ -606,7 +662,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, _) = answer(line.as_bytes(), &shared, Some(7));
+        let (response, _) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
         assert_eq!(response.v, 1);
     }
 
@@ -623,7 +679,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, close) = answer(line.as_bytes(), &shared, Some(7));
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
         assert_eq!(response.error.unwrap().kind, ErrorKind::Internal);
         assert!(!close);
     }
