@@ -218,6 +218,10 @@
         "version": 1
       },
       "keybindings": {
+        "clearScrollback": {
+          "code": "KeyK",
+          "meta": true
+        },
         "closePane": {
           "code": "KeyW",
           "meta": true
@@ -335,8 +339,9 @@
           "shift": true
         },
         "openCommandPalette": {
-          "code": "KeyK",
-          "meta": true
+          "code": "KeyP",
+          "meta": true,
+          "shift": true
         },
         "openSettings": {
           "code": "Comma",
@@ -370,9 +375,9 @@
           "meta": true
         },
         "togglePreview": {
+          "alt": true,
           "code": "KeyP",
-          "meta": true,
-          "shift": true
+          "meta": true
         },
         "toggleSidebar": {
           "code": "KeyB",
@@ -639,6 +644,10 @@
           "version": 1
         },
         "keybindings": {
+          "clearScrollback": {
+            "code": "KeyK",
+            "meta": true
+          },
           "closePane": {
             "code": "KeyW",
             "meta": true
@@ -756,8 +765,9 @@
             "shift": true
           },
           "openCommandPalette": {
-            "code": "KeyK",
-            "meta": true
+            "code": "KeyP",
+            "meta": true,
+            "shift": true
           },
           "openSettings": {
             "code": "Comma",
@@ -791,9 +801,9 @@
             "meta": true
           },
           "togglePreview": {
+            "alt": true,
             "code": "KeyP",
-            "meta": true,
-            "shift": true
+            "meta": true
           },
           "toggleSidebar": {
             "code": "KeyB",

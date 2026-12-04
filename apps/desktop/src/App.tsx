@@ -248,6 +248,9 @@ function Window() {
         case "openCommandPalette":
           workbench.openPalette();
           return;
+        case "clearScrollback":
+          workbench.clearScrollback();
+          return;
         case "toggleSidebar":
           showSidebar(!sidebarVisible);
           return;

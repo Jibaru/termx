@@ -563,6 +563,15 @@ export class TerminalController implements WebglHolder {
     this.container = null;
   }
 
+  /**
+   * Clears the screen and the scrollback, as Cmd+K does in Terminal.app
+   * and iTerm2: the line of the cursor (the prompt) stays, at the top.
+   * Nothing is sent to the program.
+   */
+  clearScrollback(): void {
+    this.terminal.clear();
+  }
+
   /** Gives the keyboard to the terminal. */
   focus(): void {
     this.terminal.focus();

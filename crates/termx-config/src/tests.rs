@@ -1734,3 +1734,103 @@ fn a_truncated_file_written_again_late_never_shows_the_defaults() {
         sizes.lock().unwrap()
     );
 }
+
+/// A file that was valid before a default took one of its chords: it stays
+/// valid, its chord wins, and the action of the default is left without a
+/// key, with a warning.
+#[test]
+fn a_file_valid_before_new_defaults_stays_valid() {
+    let cases: &[(Platform, &str, &str, &str, &str)] = &[
+        // (platform, action, chord, its command, the command left without a key)
+        (
+            MAC,
+            "toggle_sidebar",
+            "cmd+k",
+            "toggleSidebar",
+            "clearScrollback",
+        ),
+        (
+            Platform::Linux,
+            "toggle_sidebar",
+            "ctrl+shift+k",
+            "toggleSidebar",
+            "clearScrollback",
+        ),
+        (MAC, "next_session", "cmd+]", "nextSession", "focusForward"),
+        (
+            Platform::Linux,
+            "new_session",
+            "mod+shift+z",
+            "newSession",
+            "reopenClosedSession",
+        ),
+        (
+            MAC,
+            "split_right",
+            "cmd+shift+p",
+            "splitRight",
+            "openCommandPalette",
+        ),
+        (
+            Platform::Windows,
+            "toggle_sidebar",
+            "ctrl+shift+p",
+            "toggleSidebar",
+            "openCommandPalette",
+        ),
+        (
+            MAC,
+            "new_session",
+            "alt+cmd+p",
+            "newSession",
+            "togglePreview",
+        ),
+        (
+            Platform::Linux,
+            "split_right",
+            "ctrl+shift+y",
+            "splitRight",
+            "togglePreview",
+        ),
+        (
+            Platform::Linux,
+            "previous_session",
+            "alt+shift+left",
+            "previousSession",
+            "focusBack",
+        ),
+    ];
+    for &(platform, action, chord, command, freed) in cases {
+        let (_dir, paths) = folder();
+        write(
+            &paths.file(),
+            &format!("[font]\nsize = 20\n\n[keybindings]\n{action} = \"{chord}\"\n"),
+        );
+        let outcome = load(&paths, platform);
+        let errors: Vec<_> = outcome
+            .diagnostics
+            .iter()
+            .filter(|d| d.is_error())
+            .collect();
+        assert!(errors.is_empty(), "{action} = {chord}: {errors:?}");
+        let effective = outcome.effective.unwrap();
+        assert!(
+            (effective.config.font.size - 20.0).abs() < f64::EPSILON,
+            "{action} = {chord}"
+        );
+        assert_eq!(
+            effective.keybindings[command],
+            Some(keys::parse_chord_on(chord, platform).unwrap()),
+            "{action} = {chord}"
+        );
+        assert_eq!(effective.keybindings[freed], None, "{action} = {chord}");
+        assert!(
+            outcome
+                .diagnostics
+                .iter()
+                .any(|d| !d.is_error() && d.message.contains(action)),
+            "{action} = {chord}: {:?}",
+            outcome.diagnostics
+        );
+    }
+}

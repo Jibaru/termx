@@ -583,12 +583,12 @@ describe("the keys of the preview", () => {
     const app = await renderApp(workspace([running]), { platform: "linux" });
     expect(screen.queryByTestId("preview-pane")).toBeNull();
 
-    key(document.body, { code: "KeyP", key: "P", ctrlKey: true, shiftKey: true });
+    key(document.body, { code: "KeyY", key: "Y", ctrlKey: true, shiftKey: true });
     expect(screen.getByTestId("preview-pane")).toBeInTheDocument();
     expect(screen.getByTestId("preview-empty")).toHaveTextContent("Ctrl+click a file path");
 
     const focusesBefore = app.of("s-1")?.focus.mock.calls.length ?? 0;
-    key(document.body, { code: "KeyP", key: "P", ctrlKey: true, shiftKey: true });
+    key(document.body, { code: "KeyY", key: "Y", ctrlKey: true, shiftKey: true });
     expect(screen.queryByTestId("preview-pane")).toBeNull();
     expect(app.of("s-1")?.focus.mock.calls.length).toBeGreaterThan(focusesBefore);
   });

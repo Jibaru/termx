@@ -286,10 +286,11 @@ Closing a session ends its process. For a minute, a toast at the bottom of the
 window offers **Undo**, and <kbd>Option</kbd>+<kbd>Cmd</kbd>+<kbd>T</kbd>
 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Z</kbd>) reopens the sessions closed
 last, up to ten, one at a time. Undo does not bring the process back: the
-session returns to its place in the sidebar with its name, folder and kind, and
-starts again the way a restored session resumes, under the same rules. Claude
-Code carries on with its conversation, a shell starts in the same folder, a
-command runs again, and an elevated command does not.
+session returns to its place in the sidebar with its name, folder and kind.
+Claude Code starts again at once and carries on with its conversation, and a
+shell starts in the same folder, under the rules of a restored session. A
+background command comes back waiting for <kbd>Enter</kbd>, as after a restart,
+and an elevated one is never run again.
 
 <kbd>Cmd</kbd>+<kbd>[</kbd> and <kbd>Cmd</kbd>+<kbd>]</kbd>
 (<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>Left</kbd> and
@@ -297,8 +298,8 @@ command runs again, and an elevated command does not.
 the sessions you focused, as in a browser, skipping those closed since.
 Alt+Left and Alt+Right stay with the terminal: shells move by words with them.
 
-<kbd>Cmd</kbd>+<kbd>K</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>)
-opens the command palette: type a few letters to find any command, with its
+<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>P</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>P</kbd>) opens the command palette: type a few letters to find any command, with its
 shortcut, or any session to go to it. <kbd>Cmd</kbd>+<kbd>Enter</kbd>
 (<kbd>Ctrl</kbd>+<kbd>Enter</kbd>) on a command records a new shortcut for it:
 press the keys, and if another command has them, choose **Swap** or
@@ -323,13 +324,14 @@ press the keys, and if another command has them, choose **Swap** or
 | Back and forward (sessions focused)    | Cmd+[ and ]       | Alt+Shift+Left and Right |
 | Go to session 1 to 9                   | Cmd+1 to 9        | Ctrl+Shift+1 to 9        |
 | Show or hide the sidebar               | Cmd+B             | Ctrl+Shift+B             |
-| Command palette                        | Cmd+K             | Ctrl+Shift+K             |
+| Command palette                        | Shift+Cmd+P       | Ctrl+Shift+P             |
+| Clear the screen and the scrollback    | Cmd+K             | Ctrl+Shift+K             |
 | Settings                               | Cmd+,             | Ctrl+,                   |
 | Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0             |
 | Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A             |
 | Filter the sidebar by activity         | Cmd+.             | Ctrl+Shift+.             |
 | Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L             |
-| Show or hide the preview               | Shift+Cmd+P       | Ctrl+Shift+P             |
+| Show or hide the preview               | Option+Cmd+P      | Ctrl+Shift+Y             |
 | Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G             |
 | Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O             |
 | Rename the session (in the sidebar)    | F2                | F2                       |
@@ -381,7 +383,7 @@ lists every option.
 
 With the Claude Code integration installed, any Claude Code session in termx can
 change termx when you ask: "make the font bigger", "use a light theme", "bind
-Cmd+Shift+K to clear the terminal". The plugin gives Claude a
+Cmd+Shift+X to clear the terminal". The plugin gives Claude a
 **`termx-config` skill**, a **`termx` MCP server** and the **`termx`
 command**; **Configure**, next to "Claude Code" at the bottom of the sidebar,
 opens a session for it. Every change is checked against the schema before it is

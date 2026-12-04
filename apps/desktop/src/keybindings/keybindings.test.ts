@@ -145,7 +145,14 @@ describe("the bindings of the preview", () => {
     const bindings = defaultBindings(platform);
     const mac = platform === "macos";
     const primary = mac ? { meta: true, shift: true } : { ctrl: true, shift: true };
-    expect(chordOf(bindings, "togglePreview")).toEqual({ code: "KeyP", ...primary });
+    // Shift+Cmd+P and Ctrl+Shift+P are the command palette.
+    expect(chordOf(bindings, "togglePreview")).toEqual(
+      mac ? { code: "KeyP", meta: true, alt: true } : { code: "KeyY", ctrl: true, shift: true },
+    );
+    expect(chordOf(bindings, "openCommandPalette")).toEqual({ code: "KeyP", ...primary });
+    expect(chordOf(bindings, "clearScrollback")).toEqual(
+      mac ? { code: "KeyK", meta: true } : { code: "KeyK", ctrl: true, shift: true },
+    );
     expect(chordOf(bindings, "openChanges")).toEqual({ code: "KeyG", ...primary });
     expect(chordOf(bindings, "previewLastPath")).toEqual({ code: "KeyO", ...primary });
   });
@@ -165,7 +172,7 @@ describe("the bindings of the preview", () => {
     const shortcuts = new Map(
       menuShortcuts(defaultBindings("macos")).map((each) => [each.command, each.accelerator]),
     );
-    expect(shortcuts.get("togglePreview")).toBe("Shift+Cmd+KeyP");
+    expect(shortcuts.get("togglePreview")).toBe("Alt+Cmd+KeyP");
     expect(shortcuts.get("openChanges")).toBe("Shift+Cmd+KeyG");
     expect(shortcuts.get("previewLastPath")).toBe("Shift+Cmd+KeyO");
     expect(shortcuts.has("findInPreview")).toBe(false);

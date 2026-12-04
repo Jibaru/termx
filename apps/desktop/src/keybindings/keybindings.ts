@@ -63,7 +63,8 @@ export type CommandId =
   | "openChanges"
   | "previewLastPath"
   | "findInPreview"
-  | "openCommandPalette";
+  | "openCommandPalette"
+  | "clearScrollback";
 
 /** Where a binding applies. */
 export type BindingScope = "global" | "outside-terminal" | "preview";
@@ -126,6 +127,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   previewLastPath: "Preview the last file path printed",
   findInPreview: "Find in the preview",
   openCommandPalette: "Command palette",
+  clearScrollback: "Clear the screen and the scrollback",
 };
 
 const JUMPS = [1, 2, 3, 4, 5, 6, 7, 8, 9] as const;
@@ -200,15 +202,21 @@ export function defaultBindings(platform: Platform): Binding[] {
     // Cmd+, as in every Mac application; Ctrl+, elsewhere, which no
     // terminal program reads.
     global("openSettings", mac ? { code: "Comma", meta: true } : { code: "Comma", ctrl: true }),
-    // P for preview, G for Git, O for open. Ctrl+Shift+P, G and O are
-    // free in the terminals of Windows and Linux, and take nothing from a
-    // program: it never receives Ctrl with Shift as anything but Ctrl.
-    global("togglePreview", chord("KeyP", mac ? { shift: true } : {})),
+    // G for Git, O for open. Ctrl+Shift+G and O are free in the terminals
+    // of Windows and Linux, and take nothing from a program: it never
+    // receives Ctrl with Shift as anything but Ctrl. The preview is
+    // Option+Cmd+P on macOS (Shift+Cmd+P is the command palette) and
+    // Ctrl+Shift+Y elsewhere, a letter no termx shortcut and no GTK or IBus
+    // input method takes: not Ctrl+Shift+Alt+P, which AltGr+Shift+P types
+    // on some layouts of Windows.
+    global("togglePreview", mac ? chord("KeyP", { alt: true }) : chord("KeyY")),
     global("openChanges", chord("KeyG", mac ? { shift: true } : {})),
     global("previewLastPath", chord("KeyO", mac ? { shift: true } : {})),
-    // K for commands, as in many applications: Cmd+K, Ctrl+Shift+K. Not
-    // Shift+Cmd+P or Ctrl+Shift+P: they show or hide the preview.
-    global("openCommandPalette", chord("KeyK")),
+    // As in Visual Studio Code and Windows Terminal: Shift+Cmd+P,
+    // Ctrl+Shift+P.
+    global("openCommandPalette", chord("KeyP", mac ? { shift: true } : {})),
+    // As in Terminal.app and iTerm2 (Cmd+K), and Konsole (Ctrl+Shift+K).
+    global("clearScrollback", chord("KeyK")),
     // Only in the preview pane: in a terminal, Ctrl+F is the program's.
     {
       command: "findInPreview",

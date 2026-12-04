@@ -54,7 +54,7 @@ describe("undo close and the command palette", () => {
     fixture.app.driver.execute<boolean>(PRESS, key, modifiers);
   const openPalette = async () => {
     // From wherever the keyboard is: after a split, an empty pane has it.
-    await press(letter("k"), primary());
+    await press(letter("p"), primary(mac ? { shift: true } : {}));
     await waitFor(() => sidebar().has('[data-testid="command-palette"]'), {
       what: "the command palette to open",
     });
@@ -120,6 +120,17 @@ describe("undo close and the command palette", () => {
     await terminal.waitForPrompt();
   });
 
+  it("clears the scrollback of the terminal with its shortcut", async () => {
+    const { terminal } = fixture;
+    const token = terminal.token("clear");
+    await terminal.submit(`echo ${token}`);
+    await terminal.waitForExactLine(token);
+    await terminal.keys(chord(letter("k"), primary()));
+    await waitFor(async () => !(await terminal.lines(2_000)).some((line) => line === token), {
+      what: "the output to be cleared",
+    });
+  });
+
   it("runs a command found by a few letters", async () => {
     await openPalette();
     await typeInPalette("splt rgt");
@@ -135,12 +146,12 @@ describe("undo close and the command palette", () => {
     await waitFor(() => sidebar().has('[data-testid="palette-recording"]'), {
       what: "the palette to wait for the new shortcut",
     });
-    await press(letter("y"), primary({ shift: true }));
+    await press(letter("m"), primary({ shift: true }));
     const file = join(configDir(fixture.app.home), "config.toml");
     await waitFor(
       () => {
         try {
-          return readFileSync(file, "utf8").includes('split_down = "shift+mod+y"');
+          return readFileSync(file, "utf8").includes('split_down = "shift+mod+m"');
         } catch {
           return false;
         }
@@ -154,7 +165,7 @@ describe("undo close and the command palette", () => {
 
     // The new chord splits the focused pane.
     const panes = (await sidebar().panes()).length;
-    await press(letter("y"), primary({ shift: true }));
+    await press(letter("m"), primary({ shift: true }));
     await sidebar().waitForPanes("one more pane", (list) => list.length === panes + 1);
   });
 });

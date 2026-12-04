@@ -199,6 +199,18 @@
     },
     "Keybindings": {
       "properties": {
+        "clear_scrollback": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Clear the screen and the scrollback of the terminal. Default: cmd+k on macOS, ctrl+shift+k on Windows and Linux.",
+          "title": "Clear the screen and the scrollback of the terminal",
+          "x-termx-command": "clearScrollback",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+k",
+            "macos": "cmd+k",
+            "windows": "ctrl+shift+k"
+          },
+          "x-termx-scope": "global"
+        },
         "close_pane": {
           "$ref": "#/$defs/KeyBinding",
           "description": "Close pane. Default: cmd+w on macOS, ctrl+shift+alt+w on Windows and Linux.",
@@ -525,13 +537,13 @@
         },
         "open_command_palette": {
           "$ref": "#/$defs/KeyBinding",
-          "description": "Command palette: run a command, go to a session, change a shortcut. Default: cmd+k on macOS, ctrl+shift+k on Windows and Linux.",
+          "description": "Command palette: run a command, go to a session, change a shortcut. Default: cmd+shift+p on macOS, ctrl+shift+p on Windows and Linux.",
           "title": "Command palette: run a command, go to a session, change a shortcut",
           "x-termx-command": "openCommandPalette",
           "x-termx-defaults": {
-            "linux": "ctrl+shift+k",
-            "macos": "cmd+k",
-            "windows": "ctrl+shift+k"
+            "linux": "ctrl+shift+p",
+            "macos": "cmd+shift+p",
+            "windows": "ctrl+shift+p"
           },
           "x-termx-scope": "global"
         },
@@ -621,13 +633,13 @@
         },
         "toggle_preview": {
           "$ref": "#/$defs/KeyBinding",
-          "description": "Show or hide the preview. Default: cmd+shift+p on macOS, ctrl+shift+p on Windows and Linux.",
+          "description": "Show or hide the preview. Default: alt+cmd+p on macOS, ctrl+shift+y on Windows and Linux.",
           "title": "Show or hide the preview",
           "x-termx-command": "togglePreview",
           "x-termx-defaults": {
-            "linux": "ctrl+shift+p",
-            "macos": "cmd+shift+p",
-            "windows": "ctrl+shift+p"
+            "linux": "ctrl+shift+y",
+            "macos": "alt+cmd+p",
+            "windows": "ctrl+shift+y"
           },
           "x-termx-scope": "global"
         },
@@ -682,7 +694,8 @@
         "open_changes",
         "preview_last_path",
         "find_in_preview",
-        "open_command_palette"
+        "open_command_palette",
+        "clear_scrollback"
       ]
     },
     "Log": {
