@@ -65,6 +65,22 @@ The state of each Claude Code agent (working, waiting...) is never saved.
 - **Nothing that was typed.**
 - **No environment variables.**
 
+## Sessions you close
+
+Closing a session ends its process for good. termx keeps what it needs to
+reopen it (the same fields as above) **in memory only**, for 60 seconds and for
+the last ten sessions closed: **Undo** in the toast, or the shortcut of
+`reopen_closed_session`, puts it back where it was. It is never written to the
+state file, and is forgotten when termx quits.
+
+Reopening does not bring the process back. The session returns dormant and is
+resumed at once, the way a session restored from the last run is resumed, with
+the same rules: Claude Code carries on with its conversation and replays only
+the safe launch flags, a shell starts anew in the same folder, a background
+command runs again unless it is elevated, and nothing listed under
+[What is never resumed](#what-is-never-resumed) is resumed. Whatever it printed
+before is gone.
+
 ## What happens when termx starts again
 
 Programs are not kept running while termx is closed. Each session comes back
