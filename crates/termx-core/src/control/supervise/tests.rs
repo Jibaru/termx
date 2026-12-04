@@ -29,6 +29,9 @@ struct Window {
     asked: Mutex<Vec<SendRequest>>,
     /// `None`: the user never answers.
     answer: Mutex<Option<Confirmation>>,
+    /// How many times the whole output of a terminal was asked for: a wait
+    /// asks once, when it starts.
+    looked: std::sync::atomic::AtomicUsize,
 }
 
 impl Window {
@@ -54,6 +57,8 @@ impl Ui for Window {
     }
 
     fn terminal_output(&self, terminal: u64) -> Option<TerminalOutput> {
+        self.looked
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         let outputs = self.outputs.lock().unwrap();
         let buffer = outputs.get(&terminal)?;
         Some(TerminalOutput {
@@ -238,6 +243,24 @@ fn send(session: &Session, text: &str, keys: &[&str]) -> Op {
         text: Some(text.to_owned()),
         keys: keys.iter().map(|key| (*key).to_owned()).collect(),
     }
+}
+
+/// Runs `wait` on a thread of its own, and returns once it has started:
+/// what happens next is new to it.
+fn start_wait(f: &Arc<Fixture>, op: Op) -> std::thread::JoinHandle<Response> {
+    let before = f.window.looked.load(std::sync::atomic::Ordering::SeqCst);
+    let thread = {
+        let f = Arc::clone(f);
+        std::thread::spawn(move || f.ask(op, Some(&f.reader), Some(me())))
+    };
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.window.looked.load(std::sync::atomic::Ordering::SeqCst) == before
+        && !thread.is_finished()
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
+    thread
 }
 
 fn me() -> u32 {
@@ -456,18 +479,7 @@ fn a_wait_ends_when_the_agent_reaches_the_state() {
     let session = f.running(SessionKind::Claude, 1, STRANGER);
     f.hook(&session, "UserPromptSubmit");
 
-    let waiting = {
-        let f = Arc::clone(&f);
-        let session = session.clone();
-        std::thread::spawn(move || {
-            f.ask(
-                wait(&session, Some("done"), None, 100),
-                Some(&f.reader),
-                Some(me()),
-            )
-        })
-    };
-    std::thread::sleep(Duration::from_millis(30));
+    let waiting = start_wait(&f, wait(&session, Some("done"), None, 100));
     f.hook(&session, "Stop");
 
     let waited: SessionWaited = waiting.join().unwrap().result_as().unwrap();
@@ -489,14 +501,7 @@ fn a_wait_ends_when_the_agent_reaches_the_state() {
 fn a_wait_for_any_change_ends_at_the_next_one() {
     let f = Arc::new(fixture());
     let session = f.running(SessionKind::Claude, 1, STRANGER);
-    let waiting = {
-        let f = Arc::clone(&f);
-        let session = session.clone();
-        std::thread::spawn(move || {
-            f.ask(wait(&session, None, None, 100), Some(&f.reader), Some(me()))
-        })
-    };
-    std::thread::sleep(Duration::from_millis(30));
+    let waiting = start_wait(&f, wait(&session, None, None, 100));
     f.hook(&session, "UserPromptSubmit");
 
     let waited: SessionWaited = waiting.join().unwrap().result_as().unwrap();
@@ -510,18 +515,10 @@ fn a_wait_ends_when_new_output_matches() {
     let session = f.running(SessionKind::Shell, 1, STRANGER);
     // Printed before the wait: not new.
     f.window.print(1, b"Listening on port 3000 (old)\r\n");
-    let waiting = {
-        let f = Arc::clone(&f);
-        let session = session.clone();
-        std::thread::spawn(move || {
-            f.ask(
-                wait(&session, None, Some(r"Listening on port \d+$"), 100),
-                Some(&f.reader),
-                Some(me()),
-            )
-        })
-    };
-    std::thread::sleep(Duration::from_millis(30));
+    let waiting = start_wait(
+        &f,
+        wait(&session, None, Some(r"Listening on port \d+$"), 100),
+    );
     f.window.print(1, b"compiling...\r\n\x1b[32mListening on ");
     std::thread::sleep(Duration::from_millis(20));
     f.window.print(1, b"port 8080\x1b[0m\r\n");
@@ -584,18 +581,7 @@ fn a_wait_times_out_and_its_limits_hold() {
 fn a_wait_says_when_the_session_ends_or_is_closed() {
     let f = Arc::new(fixture());
     let session = f.running(SessionKind::Shell, 1, STRANGER);
-    let waiting = {
-        let f = Arc::clone(&f);
-        let session = session.clone();
-        std::thread::spawn(move || {
-            f.ask(
-                wait(&session, None, Some("x"), 100),
-                Some(&f.reader),
-                Some(me()),
-            )
-        })
-    };
-    std::thread::sleep(Duration::from_millis(30));
+    let waiting = start_wait(&f, wait(&session, None, Some("x"), 100));
     let generation = 1;
     f.workspace.terminal_exited(
         &session.id,
@@ -605,14 +591,19 @@ fn a_wait_says_when_the_session_ends_or_is_closed() {
     let waited: SessionWaited = waiting.join().unwrap().result_as().unwrap();
     assert_eq!(waited.outcome, WaitOutcome::Exited);
 
+    // It no longer runs a terminal: given time to start instead.
     let waiting = {
         let f = Arc::clone(&f);
         let session = session.clone();
         std::thread::spawn(move || {
-            f.ask(wait(&session, None, None, 100), Some(&f.reader), Some(me()))
+            f.ask(
+                wait(&session, None, None, 1000),
+                Some(&f.reader),
+                Some(me()),
+            )
         })
     };
-    std::thread::sleep(Duration::from_millis(30));
+    std::thread::sleep(Duration::from_millis(500));
     f.workspace.remove_session(&session.id).unwrap();
     let waited: SessionWaited = waiting.join().unwrap().result_as().unwrap();
     assert_eq!(waited.outcome, WaitOutcome::Closed);
@@ -1062,6 +1053,7 @@ fn a_wait_ends_when_its_client_goes_away_and_each_caller_has_a_few() {
     assert!(!response.ok);
 
     // Four at once per session.
+    let before = f.window.looked.load(std::sync::atomic::Ordering::SeqCst);
     let waiters: Vec<_> = (0..MAX_WAITS_PER_CALLER)
         .map(|_| {
             let f = Arc::clone(&f);
@@ -1075,7 +1067,13 @@ fn a_wait_ends_when_its_client_goes_away_and_each_caller_has_a_few() {
             })
         })
         .collect();
-    std::thread::sleep(Duration::from_millis(50));
+    // All four have started.
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while f.window.looked.load(std::sync::atomic::Ordering::SeqCst) < before + MAX_WAITS_PER_CALLER
+        && Instant::now() < deadline
+    {
+        std::thread::sleep(Duration::from_millis(2));
+    }
     let fifth = f.ask(
         wait(&session, None, Some("never"), 1),
         Some(&f.reader),
