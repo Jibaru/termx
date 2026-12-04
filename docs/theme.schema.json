@@ -217,7 +217,7 @@
           ]
         },
         "attention": {
-          "title": "It cannot go on without the user: the loudest colour",
+          "title": "It cannot go on without the user (a permission, a sign-in, an\nanswer): the loudest colour",
           "type": [
             "string",
             "null"
@@ -259,7 +259,7 @@
           ]
         },
         "danger": {
-          "title": "It went wrong: an error code, a failure",
+          "title": "It went wrong: an error code, a failure, a program that reported\nan error",
           "type": [
             "string",
             "null"
@@ -336,7 +336,7 @@
           ]
         },
         "info": {
-          "title": "Something is on its way: starting, working",
+          "title": "Something is on its way: starting, working, the progress a\nprogram reports",
           "type": [
             "string",
             "null"
