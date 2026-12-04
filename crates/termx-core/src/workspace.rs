@@ -141,9 +141,9 @@ pub use project::{GitInfo, Project, ProjectKind};
 pub use resume::{FilteredArgs, InvalidArguments, ResumeBlock};
 pub use service::{
     ACTIVITY_COALESCE, ActivityHandle, AgentChannel, Delta, GIT_DETECT_BUDGET, GIT_POLL_INTERVAL,
-    HookOutcome, LAUNCH_CONFIRM_TIMEOUT, Launch, MAX_CLOSED, NewSession, REOPEN_WINDOW,
-    SAVE_DEBOUNCE, SAVE_MAX_WAIT, SAVE_RETRY, SHUTDOWN_WAIT, Snapshot, Workspace, WorkspaceConfig,
-    WorkspaceError, parse_reported_cwd,
+    HookOutcome, LAUNCH_CONFIRM_TIMEOUT, Launch, MAX_CLOSED, NewSession, REOPEN_WAIT,
+    REOPEN_WINDOW, SAVE_DEBOUNCE, SAVE_MAX_WAIT, SAVE_RETRY, SHUTDOWN_WAIT, Snapshot, Workspace,
+    WorkspaceConfig, WorkspaceError, parse_reported_cwd,
 };
 pub use store::{PersistenceMode, WindowGeometry};
 

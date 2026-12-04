@@ -314,6 +314,8 @@ pub fn session_close(
         match state.workspace().close_session(&id) {
             Ok(Some(terminal)) => {
                 terminals.close(SessionId::from_raw(terminal));
+                // Its process is gone: it may be reopened at once.
+                state.workspace().closed_terminal_ended(&id);
             }
             Ok(None) | Err(WorkspaceError::UnknownSession(_)) => {}
             Err(error) => return Err(error),
@@ -330,16 +332,20 @@ pub fn session_close(
 /// [`termx_core::workspace::resume`]). Resolves with the session, or `null`
 /// when there is none to reopen.
 ///
+/// Runs on a thread that may wait: a session whose process is still being
+/// ended (it was closed a moment ago) is reopened once it is gone.
+///
 /// # Errors
 ///
-/// Only fails if reopening the session panicked.
-#[tauri::command]
+/// Fails with `sessionRunning` when the process of the session is still
+/// not gone after a few seconds; the session can be reopened later.
+#[tauri::command(async)]
 pub fn session_reopen_closed(
     state: State<'_, WorkspaceState>,
     id: Option<SessionKey>,
 ) -> CommandResult<Option<Session>> {
     logged("session_reopen_closed", || {
-        Ok::<_, Failure>(state.workspace().reopen_closed(id.as_ref()))
+        state.workspace().reopen_closed(id.as_ref())
     })
 }
 

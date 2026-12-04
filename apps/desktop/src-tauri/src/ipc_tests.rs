@@ -380,6 +380,11 @@ fn a_session_is_started_driven_and_closed() {
     app.ok("session_close", json!({ "id": id }));
     app.ok("session_write", json!({ "id": terminal, "data": "x" }));
     app.ok("session_ack", json!({ "id": terminal, "bytes": 1 }));
+    // Reopened at once: its process is gone, and it comes back dormant.
+    let reopened = app.ok("session_reopen_closed", json!({ "id": null }));
+    assert_eq!(reopened["id"], id);
+    assert_eq!(reopened["state"]["status"], "dormant");
+    assert_eq!(reopened["terminalId"], Value::Null);
 }
 
 #[test]

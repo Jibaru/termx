@@ -2125,9 +2125,10 @@ fn a_closed_session_comes_back_where_it_was_with_its_name() {
 
     // Its process ends: the terminal is handed back to be closed.
     assert_eq!(workspace.close_session(&b), Ok(Some(41)));
+    workspace.closed_terminal_ended(&b);
     assert_eq!(keys(&workspace), [a.clone(), c.clone()]);
 
-    let reopened = workspace.reopen_closed(None).unwrap();
+    let reopened = workspace.reopen_closed(None).unwrap().unwrap();
     assert_eq!(reopened.id, b);
     assert_eq!(reopened.name.as_deref(), Some("dev server"));
     assert_eq!(reopened.kind, SessionKind::Background);
@@ -2146,8 +2147,8 @@ fn a_closed_session_comes_back_where_it_was_with_its_name() {
     assert_eq!(workspace.session(&b).unwrap().state, SessionState::Dormant);
 
     // Once: it is no longer closed.
-    assert_eq!(workspace.reopen_closed(None), None);
-    assert_eq!(workspace.reopen_closed(Some(&b)), None);
+    assert_eq!(workspace.reopen_closed(None).unwrap(), None);
+    assert_eq!(workspace.reopen_closed(Some(&b)).unwrap(), None);
 }
 
 #[test]
@@ -2164,12 +2165,12 @@ fn the_session_asked_for_or_the_one_closed_last_is_reopened() {
     workspace.remove_session(&c).unwrap();
     assert_eq!(keys(&workspace), std::slice::from_ref(&b));
 
-    assert_eq!(workspace.reopen_closed(Some(&a)).unwrap().id, a);
+    assert_eq!(workspace.reopen_closed(Some(&a)).unwrap().unwrap().id, a);
     assert_eq!(keys(&workspace), [a.clone(), b.clone()]);
-    assert_eq!(workspace.reopen_closed(None).unwrap().id, c);
+    assert_eq!(workspace.reopen_closed(None).unwrap().unwrap().id, c);
     assert_eq!(keys(&workspace), [a, b, c]);
     let ghost = SessionKey::from_raw("s-ghost").unwrap();
-    assert_eq!(workspace.reopen_closed(Some(&ghost)), None);
+    assert_eq!(workspace.reopen_closed(Some(&ghost)).unwrap(), None);
 }
 
 #[test]
@@ -2188,7 +2189,7 @@ fn a_reopened_session_takes_back_its_pane_when_it_is_still_empty() {
 
     workspace.close_session(&b).unwrap();
     assert_eq!(workspace.layout().session_of(right), Ok(None));
-    workspace.reopen_closed(None).unwrap();
+    workspace.reopen_closed(None).unwrap().unwrap();
     let layout = workspace.layout();
     assert_eq!(layout.pane_of(&b), Some(right));
     assert_eq!(layout.focused(), right);
@@ -2198,7 +2199,7 @@ fn a_reopened_session_takes_back_its_pane_when_it_is_still_empty() {
     workspace.close_session(&b).unwrap();
     workspace.show_session(right, Some(a.clone())).unwrap();
     workspace.focus_pane(left).unwrap();
-    workspace.reopen_closed(None).unwrap();
+    workspace.reopen_closed(None).unwrap().unwrap();
     let layout = workspace.layout();
     assert_eq!(layout.pane_of(&b), Some(left));
     assert_eq!(layout.pane_of(&a), Some(right));
@@ -2217,10 +2218,10 @@ fn closed_sessions_are_kept_for_a_while_and_only_the_last_ten() {
     }
     // The most recent first, down to the tenth.
     for key in made[2..].iter().rev() {
-        assert_eq!(workspace.reopen_closed(None).unwrap().id, *key);
+        assert_eq!(workspace.reopen_closed(None).unwrap().unwrap().id, *key);
     }
-    assert_eq!(workspace.reopen_closed(None), None);
-    assert_eq!(workspace.reopen_closed(Some(&made[0])), None);
+    assert_eq!(workspace.reopen_closed(None).unwrap(), None);
+    assert_eq!(workspace.reopen_closed(Some(&made[0])).unwrap(), None);
     assert_eq!(keys(&workspace), made[2..]);
 
     // Past the window, nothing comes back.
@@ -2230,7 +2231,7 @@ fn closed_sessions_are_kept_for_a_while_and_only_the_last_ten() {
     let key = create(&workspace, SessionKind::Shell, &folder).id;
     workspace.close_session(&key).unwrap();
     std::thread::sleep(Duration::from_millis(100));
-    assert_eq!(workspace.reopen_closed(None), None);
+    assert_eq!(workspace.reopen_closed(None).unwrap(), None);
     assert_eq!(keys(&workspace), []);
 }
 
@@ -2248,7 +2249,7 @@ fn a_reopened_claude_session_resumes_its_conversation_with_the_safe_flags_only()
     // Closed before it was ever started: the flags typed for its first
     // start are not used when it comes back.
     workspace.close_session(&id).unwrap();
-    workspace.reopen_closed(None).unwrap();
+    workspace.reopen_closed(None).unwrap().unwrap();
     let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
     assert_eq!(
         resumed.command,
@@ -2268,7 +2269,8 @@ fn a_reopened_claude_session_resumes_its_conversation_with_the_safe_flags_only()
         .unwrap();
     assert!(workspace.terminal_started(&id, resumed.generation, 7));
     assert_eq!(workspace.close_session(&id), Ok(Some(7)));
-    let reopened = workspace.reopen_closed(Some(&id)).unwrap();
+    workspace.closed_terminal_ended(&id);
+    let reopened = workspace.reopen_closed(Some(&id)).unwrap().unwrap();
     assert_eq!(reopened.claude_session_id.as_deref(), Some(conversation));
     assert_eq!(reopened.resume_args, ["--model", "opus"]);
     let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
@@ -2298,7 +2300,7 @@ fn a_reopened_elevated_command_is_not_run_again() {
         workspace.close_session(id).unwrap();
     }
 
-    workspace.reopen_closed(Some(&elevated)).unwrap();
+    workspace.reopen_closed(Some(&elevated)).unwrap().unwrap();
     assert!(matches!(
         workspace.begin_launch(&elevated, LaunchMode::Resume),
         Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { .. }))
@@ -2308,7 +2310,7 @@ fn a_reopened_elevated_command_is_not_run_again() {
         SessionState::Dormant
     );
     // One that is not elevated runs its command again.
-    workspace.reopen_closed(Some(&plain)).unwrap();
+    workspace.reopen_closed(Some(&plain)).unwrap().unwrap();
     workspace.begin_launch(&plain, LaunchMode::Resume).unwrap();
     assert_eq!(block_of(&workspace, &plain), None);
 }
@@ -2323,12 +2325,102 @@ fn a_reopened_session_is_saved_and_the_closed_ones_are_not() {
         let gone = create(&workspace, SessionKind::Shell, &folder).id;
         workspace.close_session(&kept).unwrap();
         workspace.close_session(&gone).unwrap();
-        workspace.reopen_closed(Some(&kept)).unwrap();
+        workspace.reopen_closed(Some(&kept)).unwrap().unwrap();
         workspace.shutdown();
         (kept, gone)
     };
     let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
     assert_eq!(keys(&workspace), [kept]);
     // What was closed is forgotten when termx quits.
-    assert_eq!(workspace.reopen_closed(Some(&gone)), None);
+    assert_eq!(workspace.reopen_closed(Some(&gone)).unwrap(), None);
+}
+
+#[test]
+fn a_session_is_reopened_only_once_its_process_is_gone() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let workspace = std::sync::Arc::new(Workspace::open(quiet(None)));
+    let id = create(&workspace, SessionKind::Shell, &folder).id;
+    let launch = workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    assert!(workspace.terminal_started(&id, launch.generation, 41));
+
+    // Reopened at once after closing: it waits for the terminal to close.
+    assert_eq!(workspace.close_session(&id), Ok(Some(41)));
+    let closer = std::thread::spawn({
+        let workspace = std::sync::Arc::clone(&workspace);
+        let id = id.clone();
+        move || {
+            std::thread::sleep(Duration::from_millis(150));
+            workspace.closed_terminal_ended(&id);
+        }
+    });
+    let started = Instant::now();
+    let reopened = workspace.reopen_closed(None).unwrap().unwrap();
+    assert!(started.elapsed() >= Duration::from_millis(100));
+    assert_eq!(reopened.id, id);
+    assert_eq!(reopened.state, SessionState::Dormant);
+    closer.join().unwrap();
+}
+
+#[test]
+fn a_session_whose_process_does_not_end_is_not_reopened() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let mut config = quiet(None);
+    config.reopen_wait = Duration::from_millis(50);
+    let workspace = Workspace::open(config);
+    let id = create(&workspace, SessionKind::Shell, &folder).id;
+    let launch = workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    assert!(workspace.terminal_started(&id, launch.generation, 41));
+    workspace.close_session(&id).unwrap();
+
+    assert_eq!(
+        workspace.reopen_closed(None),
+        Err(WorkspaceError::SessionClosing(id.clone()))
+    );
+    assert_eq!(keys(&workspace), []);
+    // Once it is gone, it can be.
+    workspace.closed_terminal_ended(&id);
+    assert_eq!(workspace.reopen_closed(None).unwrap().unwrap().id, id);
+}
+
+#[test]
+fn a_resume_that_fails_while_its_session_is_closed_is_not_tried_again() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    workspace.set_hooks_installed(true);
+    workspace.set_agent_channel(Some(termx_core::workspace::AgentChannel {
+        socket: "socket".to_owned(),
+        ticket: "ticket".to_owned(),
+    }));
+    let id = create(&workspace, SessionKind::Claude, &app).id;
+    workspace
+        .set_claude_session_id(&id, Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10"))
+        .unwrap();
+    workspace.begin_launch(&id, LaunchMode::Fresh).unwrap();
+    workspace.stop_session(&id).unwrap();
+    let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert!(workspace.terminal_started(&id, resumed.generation, 9));
+    // Its script got to the command.
+    let mut filter = workspace.output_filter(&id, &resumed).unwrap();
+    filter.filter(marker(resumed.token.as_ref().unwrap(), LaunchMarker::Exec).into_bytes());
+
+    // Closed, and its exit, an error at once without a word, is reported
+    // while its terminal is being closed.
+    workspace.close_session(&id).unwrap();
+    workspace.terminal_exited(&id, resumed.generation, &ExitStatus::from_code(1));
+    workspace.closed_terminal_ended(&id);
+
+    let reopened = workspace.reopen_closed(None).unwrap().unwrap();
+    assert!(matches!(
+        reopened.resume_block,
+        Some(ResumeBlock::ResumeFailed { .. })
+    ));
+    assert!(matches!(
+        workspace.begin_launch(&id, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(
+            ResumeBlock::ResumeFailed { .. }
+        ))
+    ));
 }
