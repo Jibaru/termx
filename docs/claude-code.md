@@ -124,7 +124,8 @@ above it, as plain text) and wait for it (`wait_for_session`,
 `termx session wait`: until its agent is done or waits for you, until it
 changes, or until a new line matches a pattern, for at most ten minutes).
 They only work from a session of termx that termx can tell the program
-runs in, and by default only on the sessions of the same project, its
+runs in, and by default only on the sessions started in the same project
+(where a session was started, not where it has `cd`'d to), its
 background commands included; **Sessions Claude may read**
 (`mcp.read_scope = "all"`) in Settings opens every session. Nothing is
 reachable over the network. What Claude reads there is another program's

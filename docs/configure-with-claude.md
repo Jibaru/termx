@@ -137,7 +137,10 @@ the plugin's `bin/termx` runs its copy of it.
 
 The server speaks MCP over standard input and output, with the
 `initialize` handshake (versions 2024-11-05 to 2025-11-25) and with
-per-request metadata (2026-07-28). Outside termx its tools are listed but
+per-request metadata (2026-07-28). Tool calls run side by side, up to
+eight at once (more are answered as busy), so a long wait holds up no
+other tool; `notifications/cancelled` stops a call, closes its request to
+termx and sends no answer. Outside termx its tools are listed but
 each answers that it only works inside termx. Only `read_session` and
 `wait_for_session` return what a terminal printed, marked as data for
 Claude; no tool returns the content of a file or a secret.

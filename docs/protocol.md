@@ -134,7 +134,8 @@ termx closes the connection; after other errors the connection stays open.
 | `sessionSend`     | `session`, `text?`, `keys?: [name]`                                     | `{session: SessionInfo}`                                                |
 
 A request that waits (`sessionWait`, `sessionSend`) ends as soon as its
-client closes the connection: the wait stops, and a send waiting for the
+client closes the connection (`termx` and the MCP server close it when the
+call is cancelled, on every platform): the wait stops, and a send waiting for the
 user is withdrawn from the window (a later Allow types nothing).
 
 `SessionInfo` is `{id, title, kind, status, agent?, folder, project, shown,
@@ -203,7 +204,9 @@ when the user named the session, which a program can then not retitle.
   blanks and blank rows at the bottom removed), `scrollback` the lines
   above it, oldest first, at most `lines`; the terminal is read at most
   1000 columns by 500 rows. Only from a session (see above), and only
-  sessions of its project, its background commands included, unless the
+  sessions of its project, its background commands included (the
+  projects of the folders the two sessions were started in, which a
+  program cannot move with OSC 7 or `cd`), unless the
   user set `mcp.read_scope = "all"` (`requiresUser` with `details:
 {"keys": ["mcp.read_scope"]}` otherwise). Ten at once per session, then
   two a second. `unknownSession` for no such session, `unavailable` for
