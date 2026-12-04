@@ -2547,6 +2547,75 @@ body {
   background-size: 16px 16px;
 }
 
+/* PDF documents: a page at a time, with the way to the others and a zoom. */
+
+.pdf-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.pdf-toolbar {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-bottom: 1px solid var(--color-border);
+  font-size: 12px;
+}
+
+.pdf-page {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-text-muted);
+}
+
+.pdf-page-input {
+  width: 3.5em;
+  padding: 1px 4px;
+  font-size: 12px;
+  text-align: right;
+}
+
+.pdf-zoom {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: auto;
+}
+
+.pdf-zoom-level {
+  min-width: 3.5em;
+  padding: 1px 4px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: none;
+  color: var(--color-text);
+  font: inherit;
+  cursor: pointer;
+}
+
+.pdf-zoom-level:hover {
+  border-color: var(--color-border-strong);
+}
+
+.pdf-frame {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 12px;
+  text-align: center;
+}
+
+.pdf-page-canvas {
+  display: inline-block;
+  border: 1px solid var(--color-border);
+  background-color: #ffffff;
+}
+
 /* Folders, and the changes of a repository: lists to go through. */
 
 .directory-view,

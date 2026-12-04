@@ -50,6 +50,10 @@ export interface FakePreviewOptions {
   files?: Record<string, ResolvedPath>;
   /** What `readPreview` returns for a token, or throws. */
   contents?: Record<string, FilePreview | CommandError>;
+  /** What `peekPreview` returns for a token, or throws; `contents` when absent. */
+  peeks?: Record<string, FilePreview | CommandError>;
+  /** The bytes `readPdf` returns for a token, or what it throws. */
+  pdfs?: Record<string, ArrayBuffer | CommandError>;
   diffs?: Record<string, GitFileDiff | CommandError>;
   changes?: GitRepoChanges | CommandError;
 }
@@ -58,6 +62,8 @@ export function fakePreview(options: FakePreviewOptions = {}) {
   const state = {
     files: { ...options.files },
     contents: { ...options.contents },
+    peeks: { ...options.peeks },
+    pdfs: { ...options.pdfs },
     diffs: { ...options.diffs },
     changes: options.changes,
   };
@@ -91,6 +97,17 @@ export function fakePreview(options: FakePreviewOptions = {}) {
     readPreview: (request) => {
       calls.push({ command: "readPreview", args: request });
       return answer(state.contents[request.token], `content for ${request.token}`);
+    },
+    peekPreview: (request) => {
+      calls.push({ command: "peekPreview", args: request });
+      return answer(
+        state.peeks[request.token] ?? state.contents[request.token],
+        `peek for ${request.token}`,
+      );
+    },
+    readPdf: (request) => {
+      calls.push({ command: "readPdf", args: request });
+      return answer(state.pdfs[request.token], `pdf for ${request.token}`);
     },
     gitFileDiff: (request) => {
       calls.push({ command: "gitFileDiff", args: request });
