@@ -181,6 +181,8 @@ export class Workbench {
   readonly updates: UpdateStore;
   /** The sessions the user focused, to go back and forward through them. */
   readonly history = new FocusHistory();
+  /** The sessions closed here lately, the last one last: see `reopenClosed`. */
+  private recentlyClosed: SessionId[] = [];
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -548,6 +550,7 @@ export class Workbench {
       return true;
     });
     if (closed && session) {
+      this.recentlyClosed = [...this.recentlyClosed.filter((each) => each !== id), id].slice(-10);
       this.setUi({ closed: { id: this.nextMessage++, session: id, title: session.title } });
     }
   };
@@ -565,9 +568,15 @@ export class Workbench {
    * that is gone), in which case its pane says why.
    */
   reopenClosed = async (id?: SessionId): Promise<void> => {
+    // The session closed last here is likely the one to come back: its
+    // terminal, made when it is shown, resumes it at once.
+    const likely = id ?? this.recentlyClosed.at(-1);
+    if (likely !== undefined) this.terminals.expectResume(likely);
     const session = await this.run("reopen-session", () =>
       this.backend.reopenClosedSession(id ?? null),
     );
+    if (likely !== undefined && session?.id !== likely) this.terminals.expectResume(likely, false);
+    if (session) this.recentlyClosed = this.recentlyClosed.filter((each) => each !== session.id);
     if (session === undefined) return;
     const toast = this.ui.closed;
     if (toast && (session === null || toast.session === session.id || toast.session === id)) {

@@ -28,6 +28,25 @@ describe("SessionStore", () => {
     expect(seen).toEqual(["#ffffff"]);
   });
 
+  it("resumes at once a reopened session it was told to expect, once", () => {
+    const { store, of } = fakeTerminals();
+    const dormant = { status: "dormant" } as const;
+    store.expectResume("s-1");
+    store.expectResume("s-2");
+    store.expectResume("s-3");
+    store.expectResume("s-3", false);
+    store.controllerFor(session("s-1", { state: dormant }));
+    store.controllerFor(
+      session("s-2", { state: dormant, resumeBlock: { kind: "elevated", message: "sudo" } }),
+    );
+    store.controllerFor(session("s-3", { state: dormant }));
+
+    expect(of("s-1")?.autoStart).toBe("resume");
+    // One termx does not resume says why instead.
+    expect(of("s-2")?.autoStart).toBe("dormant");
+    expect(of("s-3")?.autoStart).toBe("dormant");
+  });
+
   it("starts empty", () => {
     const { store } = fakeTerminals();
 

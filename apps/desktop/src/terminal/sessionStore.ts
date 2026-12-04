@@ -93,6 +93,8 @@ export class SessionStore {
   private readonly configListeners = new Set<() => void>();
   /** Where the file paths of the terminals open; given to those made from now on. */
   private links: LinkHost | undefined;
+  /** Sessions about to come back to be resumed: see `expectResume`. */
+  private readonly expected = new Set<SessionId>();
 
   constructor(private readonly createController: ControllerFactory = DEFAULT_FACTORY) {}
 
@@ -119,9 +121,16 @@ export class SessionStore {
   controllerFor(session: Session): TerminalController {
     const existing = this.controllers.get(session.id);
     if (existing) return existing;
+    // A session reopened to be resumed starts at once, rather than saying
+    // first that it waits for the user.
+    // Not one termx does not resume: its pane says why instead.
+    const resumeNow =
+      this.expected.delete(session.id) &&
+      session.state.status === "dormant" &&
+      (session.resumeBlock === null || session.resumeBlock.kind === "folderMissing");
     const controller = this.createController(
       session.id,
-      autoStartFor(session),
+      resumeNow ? "resume" : autoStartFor(session),
       this.sizeHint(),
       this.config,
       this.links,
@@ -152,6 +161,16 @@ export class SessionStore {
     const status = controller.getStatus().kind;
     if (status === "starting" || status === "running") return;
     controller.startDetached("resume");
+  }
+
+  /**
+   * Says that `key` is about to come back to be resumed (a closed session
+   * being reopened): its terminal, if one is made for it before `resume`
+   * is called, resumes it as soon as it is shown. `false` takes that back.
+   */
+  expectResume(key: SessionId, expected = true): void {
+    if (expected) this.expected.add(key);
+    else this.expected.delete(key);
   }
 
   /** Starts a session again from scratch. */
