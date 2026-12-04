@@ -13,6 +13,8 @@
 //!   their layout and what is remembered of them between two runs.
 //! - [`preview`]: links to files in the output of a session, and their
 //!   read-only preview: reading, Git diffs, the external editor, watching.
+//! - [`program_status`]: what programs say they are doing, in their output
+//!   (the Program Status Protocol, `OSC 7501`).
 //! - [`claude`]: the termx plugin of Claude Code: installing and removing it.
 //! - [`socket`]: the local socket that the hooks of Claude Code, the `termx`
 //!   command and its MCP server talk to.
@@ -27,6 +29,7 @@ pub use termx_config as config;
 pub mod control;
 pub mod diagnostics;
 pub mod preview;
+pub mod program_status;
 pub mod pty;
 pub mod session;
 pub mod socket;
