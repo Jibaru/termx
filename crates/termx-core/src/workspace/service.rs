@@ -87,6 +87,10 @@ pub const LAUNCH_CONFIRM_TIMEOUT: Duration = Duration::from_secs(15);
 /// resumed, and exits with an error for other reasons.
 pub const RESUME_FAILURE_WINDOW: Duration = Duration::from_secs(30);
 
+/// The coarsest precision of the times of files: FAT keeps them to two
+/// seconds. See [`Workspace::terminal_exited`].
+const MTIME_PRECISION: Duration = Duration::from_secs(2);
+
 /// How many project keys are remembered for their order.
 const MAX_PROJECT_ORDER: usize = 200;
 
@@ -433,6 +437,9 @@ struct Entry {
     /// The user asked to resume despite a reason not to
     /// ([`Workspace::retry_resume`]): the next resume is tried once.
     force_resume: bool,
+    /// The program of this session reported its status (`OSC 7501`) in
+    /// this run: its Claude Code speaks the protocol.
+    speaks_status: bool,
 }
 
 impl Entry {
@@ -446,6 +453,7 @@ impl Entry {
             launch_args: None,
             elevated: false,
             force_resume: false,
+            speaks_status: false,
         }
     }
 
@@ -731,9 +739,6 @@ struct Shared {
     /// Whether the hooks of the termx plugin are installed and enabled in
     /// Claude Code. See [`Workspace::set_hooks_installed`].
     hooks_installed: AtomicBool,
-    /// Whether a terminal reported a program status (`OSC 7501`) in this
-    /// run: the Claude Code that runs speaks it.
-    status_seen: AtomicBool,
     /// The configuration directory of Claude Code, once asked: see
     /// [`WorkspaceConfig::claude_dir_from_shell`].
     claude_dir: OnceLock<Option<PathBuf>>,
@@ -921,9 +926,14 @@ impl Shared {
             if entry.generation != generation || !entry.session.state.is_active() {
                 return;
             }
-            // The program reported in: a resume it was asked for worked.
-            if !events.is_empty() {
-                self.status_seen.store(true, Ordering::Release);
+            // The program of this session reported its status: a resume it
+            // was asked for worked, and it speaks the protocol. Shell
+            // prompts, resets and refused sequences say neither.
+            if events
+                .iter()
+                .any(|event| matches!(event, Event::Status(Ok(_), _)))
+            {
+                entry.speaks_status = true;
                 if let Some(launch) = &mut entry.launch {
                     launch.heard = true;
                 }
@@ -1307,7 +1317,6 @@ impl Workspace {
             detecting: Mutex::default(),
             channel: Mutex::default(),
             hooks_installed: AtomicBool::new(false),
-            status_seen: AtomicBool::new(false),
             claude_dir: OnceLock::new(),
         });
 
@@ -2059,10 +2068,13 @@ impl Workspace {
                         resume: entry.session.kind == SessionKind::Claude
                             && mode == LaunchMode::Resume,
                         // The hooks only report when the plugin is
-                        // installed; a socket alone is not enough.
+                        // installed; a socket alone is not enough. Or the
+                        // Claude Code of this very session reported its
+                        // status in an earlier start: it does again. What
+                        // other terminals report says nothing about it.
                         signal_expected: channel.is_some()
                             && self.shared.hooks_installed.load(Ordering::Acquire)
-                            || self.shared.status_seen.load(Ordering::Acquire),
+                            || entry.speaks_status,
                         started_at: std::time::SystemTime::now(),
                         heard: false,
                     });
@@ -2330,9 +2342,15 @@ impl Workspace {
         let block = match resume::find_conversation(&dir, cwd, id) {
             resume::Conversation::Missing => ResumeBlock::conversation_not_found(),
             resume::Conversation::Found(path) => {
+                // Some file systems keep times to the second or two (FAT,
+                // some network drives): only a file older than that before
+                // the start counts as untouched.
+                let before = started_at
+                    .checked_sub(MTIME_PRECISION)
+                    .unwrap_or(started_at);
                 let untouched = std::fs::metadata(&path)
                     .and_then(|metadata| metadata.modified())
-                    .is_ok_and(|modified| modified < started_at);
+                    .is_ok_and(|modified| modified < before);
                 if !untouched {
                     return;
                 }

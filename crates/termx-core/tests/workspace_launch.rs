@@ -1034,5 +1034,86 @@ fn without_hooks_only_the_file_of_the_conversation_tells_a_failed_resume() {
             ))
         ));
         workspace.shutdown();
+
+        // Claude Code wrote to it after the start: it resumed, and exited
+        // with an error for reasons of its own.
+        let written_dir = setup.dir.path().join("claude-written");
+        let written = written_dir
+            .join("projects")
+            .join("-somewhere")
+            .join(format!("{conversation}.jsonl"));
+        std::fs::create_dir_all(written.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(&written).unwrap();
+        file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60))
+            .unwrap();
+        drop(file);
+        let (workspace, key) = workspace_with(Some(written_dir));
+        run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+        workspace.shutdown();
+
+        // Claude Code keeps the conversations of the folder, and not this
+        // one: it is gone.
+        let missing_dir = setup.dir.path().join("claude-missing");
+        std::fs::create_dir_all(missing_dir.join("projects").join(
+            termx_core::workspace::resume::claude_project_folder(&setup.project()),
+        ))
+        .unwrap();
+        let (workspace, key) = workspace_with(Some(missing_dir));
+        // Seen before the start already...
+        assert!(matches!(
+            workspace.begin_launch(&key, LaunchMode::Resume),
+            Err(WorkspaceError::ResumeBlocked(
+                ResumeBlock::ConversationNotFound { .. }
+            ))
+        ));
+        // ...and after the exit, when the user tried anyway.
+        assert!(workspace.retry_resume(&key).unwrap());
+        run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert!(matches!(
+            workspace.session(&key).unwrap().resume_block,
+            Some(ResumeBlock::ConversationNotFound { .. })
+        ));
+        workspace.shutdown();
+    });
+}
+
+#[test]
+fn a_status_reported_by_another_terminal_does_not_arm_the_failure_of_a_resume() {
+    guarded(|| {
+        let setup = Setup::new();
+        setup.install_stand_in();
+        let shell = shells().remove(0);
+        let workspace = workspace_for(shell, Setup::STAND_IN);
+        // A socket, but no plugin: the hooks will not report.
+        workspace.set_agent_channel(Some(termx_core::workspace::AgentChannel {
+            socket: "unused".to_owned(),
+            ticket: "unused".to_owned(),
+        }));
+
+        // Some other program, in another session, speaks the protocol.
+        let printer = if cfg!(windows) {
+            "[Console]::Write(\"$([char]27)]7501;state=working:app=brew$([char]7)\")"
+        } else {
+            "printf '\\033]7501;state=working:app=brew\\007'"
+        };
+        let (_, exit, _) = run_session(&workspace, &setup, SessionKind::Background, Some(printer));
+        assert_eq!(exit.code(), Some(0));
+
+        let key = workspace
+            .create_session(NewSession::new(SessionKind::Claude, setup.project()))
+            .unwrap()
+            .id;
+        run_again(&workspace, &setup, &key, LaunchMode::Fresh);
+        workspace
+            .set_claude_session_id(&key, Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10"))
+            .unwrap();
+        // It exits with an error at once, as the stand-in always does:
+        // nothing said that this Claude Code would report in.
+        let (_, exit) = run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert_eq!(exit.code(), Some(7));
+        assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+        workspace.begin_launch(&key, LaunchMode::Resume).unwrap();
+        workspace.shutdown();
     });
 }
