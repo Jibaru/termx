@@ -1035,6 +1035,38 @@ mod windows_acl {
         result
     }
 
+    /// The SID, as text, of a trustee of SDDL: a SID or an alias.
+    #[cfg(test)]
+    pub(super) fn sid_of(trustee: &str) -> String {
+        use windows_sys::Win32::Security::Authorization::{
+            ConvertSidToStringSidW, ConvertStringSidToSidW,
+        };
+        use windows_sys::Win32::Security::PSID;
+
+        let wide: Vec<u16> = trustee.encode_utf16().chain(Some(0)).collect();
+        let mut sid: PSID = std::ptr::null_mut();
+        // SAFETY: a terminated string; the SID is freed below.
+        if unsafe { ConvertStringSidToSidW(wide.as_ptr(), &raw mut sid) } == 0 {
+            return String::new();
+        }
+        let mut text: *mut u16 = std::ptr::null_mut();
+        // SAFETY: a valid SID; the text is freed below.
+        let converted = unsafe { ConvertSidToStringSidW(sid, &raw mut text) };
+        // SAFETY: a terminated string allocated by the system, and the SID.
+        unsafe {
+            let string = if converted == 0 {
+                String::new()
+            } else {
+                let length = (0..).take_while(|&i| *text.add(i) != 0).count();
+                let string = String::from_utf16_lossy(std::slice::from_raw_parts(text, length));
+                LocalFree(text.cast());
+                string
+            };
+            LocalFree(sid);
+            string
+        }
+    }
+
     /// The access list of `path`, in SDDL.
     #[cfg(test)]
     pub(super) fn dacl_of(path: &Path) -> String {
@@ -1447,12 +1479,20 @@ mod tests {
         let sid = crate::socket::current_user_sid().unwrap();
         // Protected (nothing inherited from the folder), one entry: full
         // control for the user. The system may add flags of its own to
-        // the list, such as `AI`.
+        // the list, such as `AI`, and names a well-known user by its alias
+        // (`LA` for the built-in administrator).
         let private = |path: &Path| {
             let dacl = windows_acl::dacl_of(path);
+            let ace = dacl
+                .strip_suffix(')')
+                .and_then(|rest| rest.split_once('('))
+                .map(|(_, ace)| ace.to_owned());
             dacl.starts_with("D:P")
                 && dacl.matches('(').count() == 1
-                && dacl.contains(&format!("(A;;FA;;;{sid})"))
+                && ace.is_some_and(|ace| {
+                    ace.strip_prefix("A;;FA;;;")
+                        .is_some_and(|trustee| windows_acl::sid_of(trustee) == sid)
+                })
         };
         let path = dir.path().join(STATE_FILE);
         assert!(private(&path), "{}", windows_acl::dacl_of(&path));
