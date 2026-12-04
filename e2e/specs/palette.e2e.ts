@@ -23,7 +23,6 @@ const letter = (key: string) => ({
 });
 
 const CLOSE_SESSION = chord(letter("w"), primary(mac ? { shift: true } : {}));
-const PALETTE = chord(letter("k"), primary());
 
 /** Runs in the page: types `arguments[0]` into the field of the palette, as React sees typing. */
 const TYPE_IN_PALETTE = `
@@ -54,7 +53,8 @@ describe("undo close and the command palette", () => {
   const press = (key: { key: string; code: string }, modifiers: Modifiers = {}) =>
     fixture.app.driver.execute<boolean>(PRESS, key, modifiers);
   const openPalette = async () => {
-    await fixture.terminal.keys(PALETTE);
+    // From wherever the keyboard is: after a split, an empty pane has it.
+    await press(letter("k"), primary());
     await waitFor(() => sidebar().has('[data-testid="command-palette"]'), {
       what: "the command palette to open",
     });
