@@ -1,4 +1,5 @@
 import type { NotificationSettings } from "../attention/notificationPrefs";
+import { DEFAULT_HOVER_SETTINGS, type HoverSettings } from "../filePreview/hoverStore";
 import {
   type Binding,
   COMMAND_LABELS,
@@ -110,6 +111,16 @@ export function bindingsOf(
 /** When to notify. */
 export function notificationSettingsOf(config: Config): NotificationSettings {
   return { waiting: config.notifications.enabled, done: config.notifications.on_done };
+}
+
+/** The card shown when the pointer rests on a path: `[preview]` of `config.toml`. */
+export function hoverSettingsOf(config: Config): HoverSettings {
+  // A configuration from an older Rust side has no `[preview]`: the defaults.
+  const preview = (config as Partial<Config>).preview;
+  return {
+    enabled: preview?.hover ?? DEFAULT_HOVER_SETTINGS.enabled,
+    delayMs: preview?.hover_delay_ms ?? DEFAULT_HOVER_SETTINGS.delayMs,
+  };
 }
 
 /** The sidebar at start, and its width. */

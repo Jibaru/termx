@@ -27,6 +27,7 @@ import {
   ConfirmRestartDialog,
 } from "./components/ConfirmCloseDialog";
 import { EdgeResizer } from "./components/EdgeResizer";
+import { HoverCard } from "./filePreview/HoverCard";
 import { PreviewPane } from "./filePreview/PreviewPane";
 import { usePreview } from "./filePreview/usePreview";
 import { PlusIcon, SidebarIcon } from "./icons/glyphs";
@@ -429,6 +430,7 @@ function Window() {
         </>
       )}
       <LiveRegion />
+      <HoverCard />
       {ui.dialog.kind === "newSession" && <NewSessionDialog />}
       {ui.dialog.kind === "confirmClose" && <ConfirmCloseDialog session={ui.dialog.session} />}
       {ui.dialog.kind === "confirmRestart" && <ConfirmRestartDialog session={ui.dialog.session} />}

@@ -190,6 +190,11 @@ export class FakeTerminal {
     this.data.fire(data);
   }
 
+  /** The viewport scrolled to `top`. */
+  scroll(top: number): void {
+    this.scrolled.fire(top);
+  }
+
   /** xterm.js reports input that is not text. */
   typeBinary(data: string): void {
     this.binary.fire(data);

@@ -1,5 +1,6 @@
 import type { IBufferRange, ILink, ILinkProvider } from "@xterm/xterm";
 
+import type { LinkHover } from "../filePreview/hoverStore";
 import type { ResolvedPath, SessionId } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import {
@@ -37,6 +38,8 @@ export interface LinkHost {
   readonly resolver: PathResolver;
   /** Opens a path; `target.line` is where the text pointed, if it said. */
   openPath(sessionId: SessionId, target: ResolvedPath, action: LinkAction): void;
+  /** The card shown when the pointer rests on a path, if the window has one. */
+  readonly hover?: LinkHover;
 }
 
 export interface TerminalLike {
@@ -145,9 +148,19 @@ export class FileLinkProvider implements ILinkProvider {
       },
       hover: (event) => {
         this.showTooltip(event, tooltipText(target, this.platform));
+        // The card, once shown, says what the tooltip said.
+        this.host.hover?.enter(
+          this.sessionId,
+          target,
+          { x: event.clientX, y: event.clientY },
+          () => {
+            this.hideTooltip();
+          },
+        );
       },
       leave: () => {
         this.hideTooltip();
+        this.host.hover?.leave();
       },
     };
   }
@@ -232,6 +245,7 @@ export class FileLinkProvider implements ILinkProvider {
 
   dispose(): void {
     this.disposed = true;
+    this.host.hover?.dismiss();
     if (this.scanTimer !== null) clearTimeout(this.scanTimer);
     this.scanTimer = null;
     this.hideTooltip();

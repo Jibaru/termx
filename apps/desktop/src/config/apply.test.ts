@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import { defaultBindings } from "../keybindings/keybindings";
 import contract from "../lib/ipc.contract.json";
-import type { ConfigView } from "../lib/ipc";
+import { DEFAULT_HOVER_SETTINGS } from "../filePreview/hoverStore";
+import type { Config, ConfigView } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import { DEFAULT_TERMINAL_CONFIG, DEFAULT_TERMINAL_THEME } from "../terminal/config";
 import { DEFAULT_PALETTE } from "../theme/palette";
@@ -10,6 +11,7 @@ import {
   activeTheme,
   bindingsOf,
   fontStack,
+  hoverSettingsOf,
   notificationSettingsOf,
   paletteOf,
   sidebarOf,
@@ -182,6 +184,7 @@ describe("the configuration of the window", () => {
       "terminal",
       "shell",
       "editor",
+      "preview",
       "notifications",
       "sidebar",
       "keybindings",
@@ -202,5 +205,32 @@ describe("the configuration of the window", () => {
       .find((field) => field.path === "terminal.renderer");
     expect(renderer?.choices.map((choice) => choice.value)).toEqual(["auto", "webgl", "dom"]);
     expect(renderer?.default).toBe("auto");
+  });
+
+  it("draws the preview on hover in the settings, as the schema says", () => {
+    const preview = sections().find((section) => section.key === "preview");
+    expect(
+      preview?.fields.map((field) => [
+        field.path,
+        field.kind,
+        field.minimum,
+        field.maximum,
+        field.default,
+      ]),
+    ).toEqual([
+      ["preview.hover", "boolean", undefined, undefined, true],
+      ["preview.hover_delay_ms", "integer", 100, 3000, 350],
+    ]);
+  });
+
+  it("takes the preview on hover from the configuration, with defaults for an older one", () => {
+    expect(hoverSettingsOf(config)).toEqual({ enabled: true, delayMs: 350 });
+    expect(hoverSettingsOf({ ...config, preview: { hover: false, hover_delay_ms: 900 } })).toEqual({
+      enabled: false,
+      delayMs: 900,
+    });
+    const older: Partial<Config> = { ...config };
+    delete older.preview;
+    expect(hoverSettingsOf(older as Config)).toEqual(DEFAULT_HOVER_SETTINGS);
   });
 });

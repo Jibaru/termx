@@ -1,6 +1,7 @@
 import type { ILink } from "@xterm/xterm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import type { LinkHover } from "../filePreview/hoverStore";
 import type { ResolvedPath } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import { fakeBuffer, type FakeRow, wrap } from "../test/fakeBuffer";
@@ -18,7 +19,7 @@ import { PathResolver } from "./pathResolver";
 
 function setup(
   rows: (string | FakeRow)[],
-  options: { cols?: number; files?: string[]; platform?: Platform } = {},
+  options: { cols?: number; files?: string[]; platform?: Platform; hover?: LinkHover } = {},
 ) {
   const cols = options.cols ?? 80;
   const buffer = fakeBuffer(rows, cols);
@@ -35,6 +36,7 @@ function setup(
     openPath: (_session, target, action) => {
       opened.push({ target, action });
     },
+    ...(options.hover ? { hover: options.hover } : {}),
   };
   const rate = new OutputRate();
   const provider = new FileLinkProvider(terminal, "s1", host, options.platform ?? "linux", rate);
@@ -132,6 +134,32 @@ describe("file links in the terminal", () => {
     expect(tooltipText(resolved("src", { kind: "directory" }), "linux")).toBe(
       "Show the folder (Ctrl+click) · Open in the editor (Ctrl+Shift+click)",
     );
+  });
+
+  it("tell the card shown on hover where the pointer rests, and when it leaves", async () => {
+    const hover = { enter: vi.fn(), leave: vi.fn(), dismiss: vi.fn() };
+    const { provider, element } = setup(["src/a.ts:7"], { files: ["src/a.ts"], hover });
+    const found = links(provider, 1);
+    await vi.runAllTimersAsync();
+    const [link] = (await found) ?? [];
+
+    link?.hover?.(click({ clientX: 30, clientY: 40 }), "src/a.ts:7");
+    expect(hover.enter).toHaveBeenCalledWith(
+      "s1",
+      { ...resolved("src/a.ts"), line: 7 },
+      { x: 30, y: 40 },
+      expect.any(Function),
+    );
+    // Once the card shows, the tooltip goes: the card says what it said.
+    expect(element.querySelector('[role="tooltip"]')).not.toBeNull();
+    const onShow = hover.enter.mock.calls[0]?.[3] as () => void;
+    onShow();
+    expect(element.querySelector('[role="tooltip"]')).toBeNull();
+
+    link?.leave?.(click({}), "src/a.ts:7");
+    expect(hover.leave).toHaveBeenCalledOnce();
+    provider.dispose();
+    expect(hover.dismiss).toHaveBeenCalledOnce();
   });
 
   it("check the rows on screen ahead, in one batch, once output is quiet", async () => {

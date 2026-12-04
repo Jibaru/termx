@@ -9,7 +9,9 @@ import { type ConfigBackend, NO_CONFIG } from "../config/backend";
 import { ConfigStore } from "../config/configStore";
 import { ClaudeIntegrationStore } from "../claude/integration";
 import { NO_PREVIEW, type PreviewBackend } from "../filePreview/backend";
+import { HoverStore } from "../filePreview/hoverStore";
 import { PreviewStore } from "../filePreview/previewStore";
+import { hoverSettingsOf } from "../config/apply";
 import type { LinkAction, LinkHost } from "../links/fileLinkProvider";
 import { PathResolver } from "../links/pathResolver";
 import { reportError } from "../lib/errorReporting";
@@ -147,6 +149,8 @@ export class Workbench {
   readonly focus: FocusSource;
   /** What the preview pane shows. */
   readonly preview: PreviewStore;
+  /** The card shown when the pointer rests on a path in a terminal. */
+  readonly hover: HoverStore;
   private readonly previewBackend: PreviewBackend;
   /** What the file paths of the terminals open. */
   readonly links: LinkHost;
@@ -177,7 +181,18 @@ export class Workbench {
       hint: this.hint,
       platform: options.platform ?? detectPlatform(),
     });
-    this.links = { resolver, openPath: this.openPath };
+    this.hover = new HoverStore(previewBackend, resolver, {
+      openInPane: (sessionId, target) => {
+        this.preview.open(sessionId, target);
+      },
+    });
+    const followHover = () => {
+      const view = this.config.getView();
+      if (view) this.hover.configure(hoverSettingsOf(view.effective.config));
+    };
+    this.config.subscribe(followHover);
+    followHover();
+    this.links = { resolver, openPath: this.openPath, hover: this.hover };
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     terminals.setLinkHost(this.links);
   }
@@ -604,6 +619,7 @@ export class Workbench {
 
   /** A path of a terminal was clicked: preview it, or open it in the editor. */
   openPath = (sessionId: SessionId, target: ResolvedPath, action: LinkAction): void => {
+    this.hover.dismiss();
     if (action === "external") void this.preview.openExternally(target, sessionId);
     else this.preview.open(sessionId, target);
   };
