@@ -209,13 +209,13 @@ pub struct Session {
     pub warning: Option<LaunchFailure>,
 }
 
-/// What the agent of a session is doing, as the hooks of Claude Code
-/// report it: see [`agent`](super::agent) for where it comes from and when
-/// termx stops vouching for it.
+/// What the agent of a session is doing, as the hooks of Claude Code or
+/// the program itself (`OSC 7501`) report it: see [`agent`](super::agent)
+/// for where it comes from, how the two combine, and how long it lasts.
 ///
-/// [`Session::agent`] is `None` while no Claude Code in the session has
-/// reported anything: no Claude Code runs, the termx plugin of Claude Code
-/// is not installed, or the session was just restored. It is never saved.
+/// [`Session::agent`] is `None` while nothing in the session has reported
+/// anything: no Claude Code runs and no program speaks the Program Status
+/// Protocol, or the session was just restored. It is never saved.
 ///
 /// A frontend shows nothing about the agent while it is `null`. A status it
 /// does not know is shown as unknown: neutral, neither busy nor asking for
@@ -227,17 +227,46 @@ pub struct Session {
 pub struct AgentState {
     /// What the agent does.
     pub status: AgentStatus,
-    /// Since when it waits for the user, while its status is
-    /// `WaitingForPermission`, `WaitingForInput` or `Done`. Kept while it
-    /// goes from one of them to another; `None` otherwise. Milliseconds
-    /// since 1970.
+    /// Since when it waits for the user, while its status is one where it
+    /// waits ([`AgentStatus::is_waiting`]). Kept while it goes from one of
+    /// them to another; `None` otherwise. Milliseconds since 1970.
     pub waiting_since: Option<u64>,
     /// Since when it has this status. Milliseconds since 1970.
     pub since: u64,
     /// termx can no longer vouch for what the agent does: its process is
     /// gone without saying so, or it was working and has been silent for
-    /// too long. The status is then `Unknown`.
+    /// too long. The status is then `Unknown`. Only a state that comes from
+    /// the hooks alone goes stale.
     pub stale: bool,
+    /// Where the state comes from.
+    pub source: AgentSource,
+    /// How far along the work is, from 0 to 100, when the program said so
+    /// (`OSC 7501` only).
+    pub progress: Option<u8>,
+    /// What the program says it does, one line of plain text: without
+    /// control characters or characters that reorder text, and cut to
+    /// [`MAX_AGENT_MESSAGE_CHARS`]. Untrusted: show it as text, never as
+    /// markup.
+    pub message: Option<String>,
+    /// The program that reported it (`app`), when it said so.
+    pub app: Option<String>,
+    /// The user has seen this `done` or `error` since it was reported: it
+    /// is shown dimmed, and asks for nothing.
+    pub seen: bool,
+}
+
+/// Longest [`AgentState::message`], in characters.
+pub const MAX_AGENT_MESSAGE_CHARS: usize = 200;
+
+/// Where an [`AgentState`] comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+#[serde(rename_all = "camelCase")]
+#[non_exhaustive]
+pub enum AgentSource {
+    /// The hooks of the Claude Code plugin of termx.
+    Hooks,
+    /// The program, in its output: the Program Status Protocol (`OSC 7501`).
+    ProgramStatus,
 }
 
 /// What the agent of a session does. See [`AgentState`].
@@ -254,20 +283,45 @@ pub enum AgentStatus {
     /// It waits for the user to allow something it wants to do (a
     /// command, an edit). The session cannot go on without them.
     WaitingForPermission,
+    /// It waits for the user to sign in or to type a password (`OSC 7501`
+    /// `blocked` with `kind=auth`). As loud as a permission.
+    WaitingForAuth,
     /// It needs the user to go on: an answer to a question, a plan to
     /// approve, a turn that failed (a rate limit, an error of the API).
     WaitingForInput,
     /// It finished what it was asked (its turn ended) and waits for the
     /// next message.
     Done,
+    /// It failed (`OSC 7501` `error`). Lasts until the user has seen it.
+    Error,
+    /// It runs and does nothing in particular (`OSC 7501` `idle`): it was
+    /// interrupted, or waits at its prompt with nothing asked. Neutral.
+    Idle,
     /// Claude Code runs, and termx does not know what it does: it has not
     /// been asked anything yet, or termx lost track
     /// ([`stale`](AgentState::stale)). Shown as neutral.
     Unknown,
 }
 
+impl AgentStatus {
+    /// Whether the agent waits for the user in this status: for a
+    /// permission, a sign-in or an answer, or after it finished or failed.
+    #[must_use]
+    pub fn is_waiting(self) -> bool {
+        matches!(
+            self,
+            Self::WaitingForPermission
+                | Self::WaitingForAuth
+                | Self::WaitingForInput
+                | Self::Done
+                | Self::Error
+        )
+    }
+}
+
 impl AgentState {
-    /// An agent in `status` since `since`, waiting since `waiting_since`.
+    /// An agent in `status` since `since`, waiting since `waiting_since`,
+    /// as the hooks report it.
     #[must_use]
     pub fn new(status: AgentStatus, waiting_since: Option<u64>, since: u64) -> Self {
         Self {
@@ -275,6 +329,11 @@ impl AgentState {
             waiting_since,
             since,
             stale: false,
+            source: AgentSource::Hooks,
+            progress: None,
+            message: None,
+            app: None,
+            seen: false,
         }
     }
 
@@ -285,6 +344,30 @@ impl AgentState {
             stale: true,
             ..self
         }
+    }
+
+    /// The same state, as the program reported it (`OSC 7501`), with its
+    /// progress, message and program.
+    #[must_use]
+    pub fn from_program(
+        self,
+        progress: Option<u8>,
+        message: Option<String>,
+        app: Option<String>,
+    ) -> Self {
+        Self {
+            source: AgentSource::ProgramStatus,
+            progress,
+            message,
+            app,
+            ..self
+        }
+    }
+
+    /// The same state, [`seen`](Self::seen) or not.
+    #[must_use]
+    pub fn seen(self, seen: bool) -> Self {
+        Self { seen, ..self }
     }
 }
 
@@ -494,7 +577,17 @@ mod tests {
 
         assert_eq!(
             json(AgentStatus::WaitingForPermission),
-            serde_json::json!({ "status": "waitingForPermission", "waitingSince": 5, "since": 4, "stale": false })
+            serde_json::json!({
+                "status": "waitingForPermission",
+                "waitingSince": 5,
+                "since": 4,
+                "stale": false,
+                "source": "hooks",
+                "progress": null,
+                "message": null,
+                "app": null,
+                "seen": false
+            })
         );
         assert_eq!(json(AgentStatus::Unknown)["status"], "unknown");
         assert_eq!(
@@ -503,6 +596,22 @@ mod tests {
         );
         assert_eq!(json(AgentStatus::Working)["status"], "working");
         assert_eq!(json(AgentStatus::Done)["status"], "done");
+        assert_eq!(
+            json(AgentStatus::WaitingForAuth)["status"],
+            "waitingForAuth"
+        );
+        assert_eq!(json(AgentStatus::Error)["status"], "error");
+        assert_eq!(json(AgentStatus::Idle)["status"], "idle");
+        let reported = AgentState::new(AgentStatus::Working, None, 1).from_program(
+            Some(40),
+            Some("Pushing".to_owned()),
+            Some("deploy".to_owned()),
+        );
+        let json = serde_json::to_value(reported).unwrap();
+        assert_eq!(json["source"], "programStatus");
+        assert_eq!(json["progress"], 40);
+        assert_eq!(json["message"], "Pushing");
+        assert_eq!(json["app"], "deploy");
     }
 
     #[test]

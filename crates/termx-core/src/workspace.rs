@@ -15,8 +15,8 @@
 //! - [`Session`], [`SessionKind`], [`SessionState`]: the model of a
 //!   session.
 //! - [`project`]: which project a folder belongs to, and its Git branch.
-//! - [`agent`]: what the agent of Claude Code in a session does, from the
-//!   hooks of Claude Code.
+//! - [`agent`]: what the agent of a session does, from the hooks of Claude
+//!   Code and from what programs report in their output (`OSC 7501`).
 //! - [`launch`]: what to run for each kind of session, through the user's
 //!   shell so that it has the user's environment.
 //! - [`layout`]: the split tree of panes of the main area.
@@ -120,9 +120,9 @@ pub use launch::{LaunchFailure, LaunchMarker, LaunchMode, LaunchToken, Launcher,
 pub use layout::{Direction, Edge, Layout, LayoutError, Node, PaneId, Placement, SplitId};
 pub(crate) use model::random_hex;
 pub use model::{
-    AgentState, AgentStatus, InvalidSessionKey, MAX_CLAUDE_SESSION_ID_BYTES, MAX_COMMAND_BYTES,
-    MAX_TITLE_CHARS, Session, SessionKey, SessionKind, SessionState, clean_title, default_title,
-    now_ms,
+    AgentSource, AgentState, AgentStatus, InvalidSessionKey, MAX_AGENT_MESSAGE_CHARS,
+    MAX_CLAUDE_SESSION_ID_BYTES, MAX_COMMAND_BYTES, MAX_TITLE_CHARS, Session, SessionKey,
+    SessionKind, SessionState, clean_title, default_title, now_ms,
 };
 pub use notify::{ChangeSet, Subscription};
 pub use project::{GitInfo, Project, ProjectKind};
