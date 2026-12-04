@@ -258,7 +258,7 @@ export async function pdfThumbnail(
   try {
     document = await openPdf(bytes, stop.signal);
     if (isAborted(stop.signal)) throw new PdfError("failed", "Cancelled.");
-    const size = await document.pageSize(1);
+    const size = await untilAborted(document.pageSize(1), stop.signal);
     const scale = Math.min(maxWidth / size.width, maxHeight / size.height, 2);
     const canvas = window.document.createElement("canvas");
     const drawn = await document.render(1, canvas, scale, stop.signal);
@@ -284,4 +284,25 @@ export async function pdfThumbnail(
 /** Whether `signal` was aborted, read anew after an `await`. */
 function isAborted(signal: AbortSignal): boolean {
   return signal.aborted;
+}
+
+/** `work`, or a rejection as soon as `signal` aborts, whichever comes first. */
+function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  if (signal.aborted) return Promise.reject(new PdfError("failed", "Cancelled."));
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => {
+      reject(new PdfError("failed", "Cancelled."));
+    };
+    signal.addEventListener("abort", stop, { once: true });
+    work.then(
+      (value) => {
+        signal.removeEventListener("abort", stop);
+        resolve(value);
+      },
+      (error: unknown) => {
+        signal.removeEventListener("abort", stop);
+        reject(error instanceof Error ? error : new PdfError("failed", String(error)));
+      },
+    );
+  });
 }

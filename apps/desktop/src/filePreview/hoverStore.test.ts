@@ -196,6 +196,33 @@ describe("the card shown on hover, in time", () => {
     expect(store.getState().status).toBe("hidden");
   });
 
+  it("shows the card of the next link the pointer goes straight onto", async () => {
+    const { store } = setup({
+      contents: { [NOTES.token]: content("notes.md"), [IMAGE.token]: content("logo.png") },
+    });
+    const a = { left: 90, right: 190, top: 110, bottom: 130 };
+    const b = { left: 90, right: 190, top: 130, bottom: 150 };
+    store.enter("s-1", NOTES, POINT, undefined, a);
+    await vi.advanceTimersByTimeAsync(350);
+    await settle();
+    expect(shown(store.getState()).target.token).toBe(NOTES.token);
+
+    // The row below: off link A, onto link B.
+    store.leave();
+    store.enter("s-1", IMAGE, { x: 120, y: 140 }, undefined, b);
+    for (let step = 0; step < 8; step++) {
+      store.pointerAt(120 + step * 5, 140, false);
+      await vi.advanceTimersByTimeAsync(50);
+    }
+    await settle();
+    const state = shown(store.getState());
+    expect(state.target.token).toBe(IMAGE.token);
+    // And it stays while the pointer is on B.
+    store.pointerAt(150, 145, false);
+    await vi.advanceTimersByTimeAsync(2000);
+    expect(shown(store.getState()).target.token).toBe(IMAGE.token);
+  });
+
   it("without where the link is drawn, a pointer rows away has left it", async () => {
     const { store } = setup({ contents: { [NOTES.token]: content("notes.md") } });
     store.enter("s-1", NOTES, POINT);

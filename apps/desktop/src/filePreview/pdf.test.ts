@@ -8,6 +8,8 @@ const pdfjs = vi.hoisted(() => {
     cancelled: 0,
     /** Whether the document never finishes opening. */
     hang: false,
+    /** Whether its first page never comes. */
+    hangPage: false,
   };
   const page = {
     getViewport: ({ scale }: { scale: number }) => ({ width: 200 * scale, height: 300 * scale }),
@@ -26,7 +28,11 @@ const pdfjs = vi.hoisted(() => {
       return {
         promise: state.hang
           ? new Promise(() => undefined)
-          : Promise.resolve({ numPages: 3, getPage: () => Promise.resolve(page) }),
+          : Promise.resolve({
+              numPages: 3,
+              getPage: () =>
+                state.hangPage ? new Promise(() => undefined) : Promise.resolve(page),
+            }),
         destroy: () => {
           state.destroyed += 1;
           return Promise.resolve();
@@ -49,6 +55,7 @@ beforeEach(() => {
   pdfjs.state.destroyed = 0;
   pdfjs.state.cancelled = 0;
   pdfjs.state.hang = false;
+  pdfjs.state.hangPage = false;
   HTMLCanvasElement.prototype.toDataURL = () => "data:image/png;base64,AA";
 });
 
@@ -94,6 +101,16 @@ describe("pdf.js, as termx runs it", () => {
     await vi.advanceTimersByTimeAsync(3000);
     await failed;
     expect(pdfjs.state.destroyed).toBeGreaterThanOrEqual(1);
+  });
+
+  it("gives up on a first page too slow to come", async () => {
+    vi.useFakeTimers();
+    pdfjs.state.hangPage = true;
+    const drawing = pdfThumbnail(new ArrayBuffer(4), 100, 100, undefined, 3000);
+    const failed = expect(drawing).rejects.toMatchObject({ name: "PdfError", reason: "timeout" });
+    await vi.advanceTimersByTimeAsync(3000);
+    await failed;
+    expect(pdfjs.state.destroyed).toBe(1);
   });
 
   it("stops when the card closes", async () => {

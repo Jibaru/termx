@@ -325,11 +325,18 @@ export class HoverStore implements LinkHover {
     this.closeTimer = null;
   }
 
+  /**
+   * Hides the card shown after `LEAVE_GRACE_MS`. A link the pointer went
+   * on to meanwhile keeps its wait: its card shows when that ends.
+   */
   private closeSoon(): void {
     this.clearClose();
     this.closeTimer = setTimeout(() => {
       this.closeTimer = null;
-      this.dismiss();
+      this.onCard = false;
+      this.anchor = null;
+      this.abort();
+      if (this.state.status !== "hidden") this.set(HIDDEN);
     }, LEAVE_GRACE_MS);
   }
 
