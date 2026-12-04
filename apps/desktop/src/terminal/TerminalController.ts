@@ -18,6 +18,7 @@ import {
   ackSession,
   attachSession,
   describeError,
+  isCommandError,
   type LaunchMode,
   logFrontendEvent,
   openExternalUrl,
@@ -227,6 +228,15 @@ export function notRunningNotice(): string {
 /** The message shown in the terminal when its session could not be started. */
 export function failureNotice(message: string): string {
   return notice(`Could not start the shell: ${message}. Press Enter to try again.`);
+}
+
+/**
+ * The message shown in the terminal when termx refuses to start its session
+ * again (a resume that failed, a conversation that is gone, an elevated
+ * command). Enter does not help: the pane offers what can be done instead.
+ */
+export function blockedNotice(message: string): string {
+  return notice(message);
 }
 
 /** A line of termx's own, set apart from the output of programs. */
@@ -709,6 +719,11 @@ export class TerminalController implements WebglHolder {
       })
       .catch((error: unknown) => {
         if (generation !== this.generation) return;
+        if (isCommandError(error) && error.kind === "resumeBlocked") {
+          this.setStatus({ kind: "failed", message: error.message });
+          this.terminal.write(blockedNotice(error.message));
+          return;
+        }
         const message = describeError(error);
         this.setStatus({ kind: "failed", message });
         this.terminal.write(failureNotice(message));

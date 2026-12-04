@@ -165,6 +165,35 @@ describe("the new-session dialog", () => {
     expect(screen.getByTestId("create-session")).toBeEnabled();
   });
 
+  it("passes the launch flags of Claude Code as typed, and only for Claude Code", async () => {
+    const view = await open();
+
+    fireEvent.change(screen.getByTestId("claude-flags"), {
+      target: { value: " --model opus --add-dir '../shared lib' " },
+    });
+    fireEvent.click(screen.getByTestId("create-session"));
+    await flush();
+
+    expect(view.callsOf("createSession")).toEqual([
+      [
+        {
+          kind: "claude",
+          cwd: "/work/app",
+          args: "--model opus --add-dir '../shared lib'",
+          show: true,
+        },
+      ],
+    ]);
+  });
+
+  it("asks for no flags for a shell", async () => {
+    await open();
+
+    fireEvent.click(screen.getByTestId("kind-shell"));
+
+    expect(screen.queryByTestId("claude-flags")).toBeNull();
+  });
+
   it("offers the home folder when there are no recent folders", async () => {
     const view = await renderApp(workspace([session("s-1", { state: { status: "running" } })]));
     fireEvent.click(screen.getByTestId("new-session-button"));

@@ -11,6 +11,7 @@ import { agentTooltip, isWaiting, shownAgent, viewAgent } from "../attention/age
 import type { Session, SessionId } from "../lib/ipc";
 import { useNow } from "../workspace/clock";
 import {
+  blocksResume,
   describeState,
   KIND_LABELS,
   relativeTime,
@@ -82,7 +83,8 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const agentState = shownAgent(session.agent, props.agentsShown !== false);
   const agent = viewAgent(agentState);
   const branch = session.git ? (session.git.branch ?? session.git.commit) : null;
-  const dormant = session.state.status === "dormant";
+  // A restored session termx will not resume offers nothing to resume.
+  const dormant = session.state.status === "dormant" && !blocksResume(session);
   // Loud only for a fresh wait of a session that runs.
   const attention = agentState !== null && isWaiting(session);
 

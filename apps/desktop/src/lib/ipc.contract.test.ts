@@ -438,6 +438,7 @@ export const EXHAUSTIVE: [
   true,
   true,
   true,
+  true,
 ];
 
 const CONFIG_VIEW_KEYS = {

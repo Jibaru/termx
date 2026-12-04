@@ -6,6 +6,7 @@ import {
   isCommandError,
   type LaunchFailure,
   type PersistenceMode,
+  type ResumeBlock,
   type Session,
   type SessionKind,
 } from "../lib/ipc";
@@ -38,6 +39,42 @@ const FAILURE_LABELS: Record<LaunchFailure["kind"], string> = {
   launchUnconfirmed: "Your shell profile did not run the command",
 };
 
+/** The short name of each reason a session is not resumed. */
+const RESUME_BLOCK_LABELS: Record<ResumeBlock["kind"], string> = {
+  folderMissing: "Folder no longer exists",
+  conversationNotFound: "Conversation not found",
+  resumeFailed: "Resume failed",
+  elevated: "Elevated command",
+};
+
+/** The short name of why a session is not resumed; an unknown kind uses its message. */
+export function resumeBlockLabel(block: ResumeBlock): string {
+  return (RESUME_BLOCK_LABELS as Partial<Record<string, string>>)[block.kind] ?? block.message;
+}
+
+/**
+ * Whether termx will not resume `session`: it says why in its
+ * `resumeBlock`. A folder that is gone is not final: the folder may be
+ * back, and termx checks again when asked.
+ */
+export function blocksResume(session: Session): boolean {
+  return session.resumeBlock !== null && session.resumeBlock.kind !== "folderMissing";
+}
+
+/**
+ * What can be done instead of resuming a session that is not resumed:
+ * `fresh` starts a new conversation of Claude Code in its folder, `shell`
+ * opens a shell there (an elevated command is never started again by
+ * termx), `null` when there is nothing to offer (the folder is gone).
+ */
+export function resumeAlternative(session: Session): "fresh" | "shell" | null {
+  const block = session.resumeBlock;
+  if (block === null || block.kind === "folderMissing") return null;
+  if (session.kind === "claude") return "fresh";
+  if (session.kind === "background" && block.kind === "elevated") return "shell";
+  return null;
+}
+
 /** The short name of a failure; a kind not known here uses its message. */
 export function failureLabel(failure: LaunchFailure): string {
   return (FAILURE_LABELS as Partial<Record<string, string>>)[failure.kind] ?? failure.message;
@@ -48,10 +85,24 @@ export function describeState(session: Session): StatusText {
   const state = session.state;
   switch (state.status) {
     case "dormant":
+      if (session.resumeBlock) {
+        return {
+          label: `Not resumed: ${resumeBlockLabel(session.resumeBlock)}`,
+          tone: "warn",
+          detail: session.resumeBlock.message,
+        };
+      }
       return { label: "Not running", tone: "neutral", detail: "Resume it to start it again." };
     case "starting":
       return { label: "Starting", tone: "busy" };
     case "exited": {
+      if (session.resumeBlock && session.resumeBlock.kind !== "folderMissing") {
+        return {
+          label: resumeBlockLabel(session.resumeBlock),
+          tone: "error",
+          detail: session.resumeBlock.message,
+        };
+      }
       if (state.failure) {
         return { label: failureLabel(state.failure), tone: "error", detail: state.failure.message };
       }
@@ -144,6 +195,7 @@ export function describeAgent(agent: AgentState | null): AgentText | null {
 
 const ERROR_LABELS: Partial<Record<CommandError["kind"], string>> = {
   ...FAILURE_LABELS,
+  resumeBlocked: "Not started again",
   storageFull: "The disk is full",
   notFound: "It no longer exists",
   sessionRunning: "The session is still running",

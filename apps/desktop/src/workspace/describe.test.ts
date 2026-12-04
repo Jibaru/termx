@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 
-import type { AgentState } from "../lib/ipc";
+import type { AgentState, ResumeBlock, Session } from "../lib/ipc";
 import { agentState, session } from "../test/workspaceFixtures";
 import {
+  blocksResume,
   describeAgent,
   describeCommandError,
   describeState,
@@ -12,6 +13,8 @@ import {
   statusOf,
   relativeTime,
   relativeTimeLong,
+  resumeAlternative,
+  resumeBlockLabel,
 } from "./describe";
 
 describe("the state of a session", () => {
@@ -185,5 +188,55 @@ describe("times and names", () => {
       "Changes are not being saved: the disk is full",
     );
     expect(persistenceMessage({ mode: "secondary" })).toContain("second termx window");
+  });
+});
+
+describe("sessions that are not resumed", () => {
+  const blocked = (kind: Session["kind"], block: Session["resumeBlock"]) =>
+    session("s-1", { kind, state: { status: "dormant" }, resumeBlock: block });
+
+  it("say why instead of offering to resume", () => {
+    const failed = blocked("claude", { kind: "resumeFailed", message: "It failed (code 1)." });
+    expect(describeState(failed)).toEqual({
+      label: "Not resumed: Resume failed",
+      tone: "warn",
+      detail: "It failed (code 1).",
+    });
+    expect(blocksResume(failed)).toBe(true);
+    expect(resumeAlternative(failed)).toBe("fresh");
+    expect(resumeBlockLabel({ kind: "conversationNotFound", message: "m" })).toBe(
+      "Conversation not found",
+    );
+    // A kind this version does not know shows its message.
+    expect(
+      resumeBlockLabel({ kind: "fromTheFuture", message: "Why." } as unknown as ResumeBlock),
+    ).toBe("Why.");
+  });
+
+  it("offer a shell for an elevated command, a new conversation for Claude Code", () => {
+    const elevated = { kind: "elevated", message: "Elevated." } as const;
+    expect(resumeAlternative(blocked("background", elevated))).toBe("shell");
+    expect(resumeAlternative(blocked("claude", elevated))).toBe("fresh");
+    expect(resumeAlternative(blocked("shell", null))).toBeNull();
+  });
+
+  it("can still be started once a missing folder is back", () => {
+    const gone = blocked("claude", { kind: "folderMissing", message: "Gone." });
+    expect(blocksResume(gone)).toBe(false);
+    expect(resumeAlternative(gone)).toBeNull();
+    expect(describeState(gone).label).toBe("Not resumed: Folder no longer exists");
+  });
+
+  it("say so when they ended after a refused resume", () => {
+    const ended = session("s-1", {
+      kind: "claude",
+      state: { status: "exited", code: 1, signal: null, failure: null },
+      resumeBlock: { kind: "resumeFailed", message: "It failed." },
+    });
+    expect(describeState(ended)).toEqual({
+      label: "Resume failed",
+      tone: "error",
+      detail: "It failed.",
+    });
   });
 });

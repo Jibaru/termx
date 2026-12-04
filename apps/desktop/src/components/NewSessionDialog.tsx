@@ -26,7 +26,8 @@ type Folder = string | null;
  * choose another folder; "Choose folder…" opens the picker of the system.
  * Delete, or the × of a folder, takes it off the recent folders, which can
  * be undone until the dialog closes. A background command needs its
- * command line, and may get a name.
+ * command line, and may get a name. Claude Code may get launch flags, of
+ * which only those safe to replay are used again when it resumes.
  */
 export function NewSessionDialog() {
   const workbench = useWorkbench();
@@ -56,6 +57,7 @@ export function NewSessionDialog() {
   const folder = chosen !== undefined && folders.includes(chosen) ? chosen : folders[0];
   const [kind, setKind] = useState<SessionKind>("claude");
   const [command, setCommand] = useState("");
+  const [flags, setFlags] = useState("");
   const [name, setName] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -77,6 +79,7 @@ export function NewSessionDialog() {
         ...(folder ? { cwd: folder } : {}),
         ...(kind === "background" ? { command: command.trim() } : {}),
         ...(kind === "background" && name.trim() !== "" ? { name: name.trim() } : {}),
+        ...(kind === "claude" && flags.trim() !== "" ? { args: flags.trim() } : {}),
       })
       .catch((failure: unknown) => {
         setError(describeCommandError(failure));
@@ -259,6 +262,32 @@ export function NewSessionDialog() {
                   setName(event.target.value);
                 }}
               />
+            </label>
+          </div>
+        )}
+
+        {kind === "claude" && (
+          <div className="background-fields">
+            <label className="field">
+              <span className="field-label">Flags (optional)</span>
+              <input
+                className="text-input"
+                data-testid="claude-flags"
+                value={flags}
+                placeholder="--model opus --add-dir ../shared"
+                spellCheck={false}
+                autoCapitalize="off"
+                autoCorrect="off"
+                aria-describedby="claude-flags-hint"
+                onChange={(event) => {
+                  setFlags(event.target.value);
+                }}
+              />
+              <span className="field-hint" id="claude-flags-hint">
+                Used as typed for this start. When the session resumes, only --model,
+                --fallback-model, --permission-mode, --add-dir, --disallowedTools and --verbose are
+                used again; flags that skip permissions are never replayed.
+              </span>
             </label>
           </div>
         )}
