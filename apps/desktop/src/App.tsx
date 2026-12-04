@@ -28,6 +28,7 @@ import {
   ConfirmRestartDialog,
 } from "./components/ConfirmCloseDialog";
 import { ActivityInbox } from "./components/ActivityInbox";
+import { CommandPalette } from "./components/CommandPalette";
 import { EdgeResizer } from "./components/EdgeResizer";
 import { HoverCard } from "./filePreview/HoverCard";
 import { PreviewPane } from "./filePreview/PreviewPane";
@@ -244,6 +245,9 @@ function Window() {
         case "focusForward":
           void workbench.goForward();
           return;
+        case "openCommandPalette":
+          workbench.openPalette();
+          return;
         case "toggleSidebar":
           showSidebar(!sidebarVisible);
           return;
@@ -301,6 +305,13 @@ function Window() {
       }
     },
     [workbench, showSidebar, sidebarVisible, focusSidebar, focusPreview],
+  );
+
+  const runFromPalette = useCallback(
+    (command: CommandId) => {
+      run(command, null);
+    },
+    [run],
   );
 
   // A menu command that repeats a key just handled is the same press seen
@@ -461,6 +472,7 @@ function Window() {
       {ui.dialog.kind === "claudeRemove" && <ClaudeRemoveDialog />}
       {ui.dialog.kind === "settings" && <SettingsDialog />}
       {ui.dialog.kind === "activity" && <ActivityInbox />}
+      {ui.dialog.kind === "palette" && <CommandPalette run={runFromPalette} />}
       {ui.dialog.kind === "confirmQuit" && (
         // A repeated close or quit shows it afresh, with the focus on Quit.
         <ConfirmQuitDialog key={ui.dialog.asked} running={ui.dialog.running} />
