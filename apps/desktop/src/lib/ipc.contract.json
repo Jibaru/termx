@@ -1063,6 +1063,7 @@
           "state": {
             "status": "running"
           },
+          "taskTitle": null,
           "terminalId": 7,
           "title": "Login work",
           "warning": null
@@ -1653,6 +1654,7 @@
         "state": {
           "status": "running"
         },
+        "taskTitle": null,
         "terminalId": 7,
         "title": "Login work",
         "warning": null
@@ -1679,8 +1681,9 @@
         "state": {
           "status": "dormant"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       },
       {
@@ -1709,6 +1712,7 @@
         "state": {
           "status": "starting"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "ngrok http 3000",
         "warning": {
@@ -1744,6 +1748,7 @@
           "signal": null,
           "status": "exited"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
         "title": "Claude Code",
         "warning": null
@@ -1773,8 +1778,9 @@
           "signal": "Hangup",
           "status": "exited"
         },
+        "taskTitle": "Tidy the notes",
         "terminalId": null,
-        "title": "Shell",
+        "title": "Tidy the notes",
         "warning": null
       },
       {

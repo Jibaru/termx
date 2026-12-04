@@ -15,11 +15,19 @@
 //! What is answered never includes what a terminal printed, what was typed
 //! in it, the command line of a session or the content of a file.
 //!
-//! The `caller` of a request is not checked: any program with the ticket
-//! can name any session. It only chooses defaults (the folder of a new
-//! session, where `open` looks, which session a notification names), and
-//! never allows anything: see "What `caller` is worth" in
-//! `docs/protocol.md`.
+//! The `caller` of a request is only as good as the ticket: any program
+//! with the ticket can name any session. For most operations it only
+//! chooses defaults (the folder of a new session, where `open` looks,
+//! which session a notification names), and never allows anything: see
+//! "What `caller` is worth" in `docs/protocol.md`. The two that act on a
+//! session because it is the caller's, or because it is not, check it
+//! against the process that connected: `sessionRename` and `sessionSend`
+//! ([`supervise`]).
+//!
+//! `sessionRead` and `sessionWait` answer what a terminal printed, as
+//! plain text: a program in a session can read every session, as the user
+//! can. `sessionSend` types into another session, only when the user
+//! turned it on (`mcp.allow_send`) and allowed that send in the window.
 //!
 //! # Limits
 //!
@@ -29,12 +37,20 @@
 //! - `themePreview`: one preview at a time, which ends on its own after its
 //!   length ([`MAX_PREVIEW_SECONDS`] at most) unless it is kept.
 //! - `configSet`: at most [`MAX_PATCHES`] patches, applied all or none.
+//! - `sessionRename`: [`supervise::RENAME_BURST`] at once per session, then
+//!   one every [`supervise::RENAME_INTERVAL`].
+//! - `sessionWait`: [`supervise::MAX_WAITS`] at once, each at most
+//!   `MAX_WAIT_SECONDS`.
+//! - `sessionSend`: [`supervise::SEND_BURST`] at once per session, then one
+//!   every [`supervise::SEND_INTERVAL`]; [`supervise::MAX_PENDING_SENDS`]
+//!   waiting for the user at once.
 //!
 //! The configuration itself is behind [`ConfigService`], which the
 //! configuration system implements; what the window does (notifications,
 //! the preview pane) is behind [`Ui`], which the application implements.
 
 pub mod rate;
+pub mod supervise;
 
 pub use termx_protocol::configure;
 
@@ -52,6 +68,7 @@ use termx_protocol::control::{
 use termx_protocol::{ErrorKind, Op, Response};
 
 pub use self::rate::RateLimiter;
+pub use self::supervise::{Confirmation, SendRequest, TerminalOutput};
 use crate::diagnostics::tracing::{debug, info};
 use crate::pty::lock;
 use crate::socket::{Handler, Incoming};
@@ -102,6 +119,49 @@ pub trait Ui: Send + Sync + 'static {
     /// [`UiError::NotFound`] when it names nothing that may be previewed,
     /// and a message for the user when the window cannot show it.
     fn open_preview(&self, session: &SessionKey, text: &str) -> Result<OpenedPreview, UiError>;
+
+    /// What the terminal `terminal` (`Session::terminal_id`) printed, as
+    /// far as it is kept, and its size. `None` when it is gone, or this
+    /// window keeps nothing.
+    fn terminal_output(&self, terminal: u64) -> Option<TerminalOutput> {
+        let _ = terminal;
+        None
+    }
+
+    /// What the terminal `terminal` printed after the position `total` (a
+    /// [`TerminalOutput::total`]), as far as it is kept, and the position
+    /// now. `None` when it is gone.
+    fn terminal_output_since(&self, terminal: u64, total: u64) -> Option<(Vec<u8>, u64)> {
+        let _ = (terminal, total);
+        None
+    }
+
+    /// The process the terminal `terminal` started, while it runs.
+    fn terminal_process(&self, terminal: u64) -> Option<u32> {
+        let _ = terminal;
+        None
+    }
+
+    /// Types `bytes` into the terminal `terminal`, as the keyboard would.
+    /// Only ever called for a send the user allowed.
+    ///
+    /// # Errors
+    ///
+    /// When the terminal is gone, or cannot be written.
+    fn type_into(&self, terminal: u64, bytes: &[u8]) -> Result<(), UiError> {
+        let _ = (terminal, bytes);
+        Err(UiError::Unavailable(
+            "this termx cannot type into a session".to_owned(),
+        ))
+    }
+
+    /// Asks the user, in the window, whether to type `request`, and waits
+    /// for the answer at most `timeout`. Must not block the window: the
+    /// user may go on working, and answer when they like.
+    fn confirm_send(&self, request: &SendRequest, timeout: std::time::Duration) -> Confirmation {
+        let _ = (request, timeout);
+        Confirmation::Unavailable("this termx has no window to ask the user in".to_owned())
+    }
 }
 
 /// What the preview pane was asked to show.
@@ -158,6 +218,18 @@ pub struct Controller {
     /// One second of a preview; shorter in tests.
     preview_second: Duration,
     previews: AtomicU64,
+    /// The counts of titles and sends, per session.
+    limits: Mutex<supervise::Limits>,
+    /// The waits running.
+    waits: std::sync::atomic::AtomicUsize,
+    /// The sends waiting for the user.
+    pending_sends: std::sync::atomic::AtomicUsize,
+    /// How often a wait looks; shorter in tests.
+    wait_poll: Duration,
+    /// One second of a wait; shorter in tests.
+    wait_second: Duration,
+    /// How long the user has to allow a send; shorter in tests.
+    confirm_timeout: Duration,
 }
 
 impl std::fmt::Debug for Controller {
@@ -188,7 +260,31 @@ impl Controller {
             preview: Arc::new(Mutex::new(Preview::default())),
             preview_second: Duration::from_secs(1),
             previews: AtomicU64::new(0),
+            limits: Mutex::new(supervise::Limits::default()),
+            waits: std::sync::atomic::AtomicUsize::new(0),
+            pending_sends: std::sync::atomic::AtomicUsize::new(0),
+            wait_poll: supervise::WAIT_POLL,
+            wait_second: Duration::from_secs(1),
+            confirm_timeout: Duration::from_secs(u64::from(
+                termx_protocol::control::SEND_CONFIRM_SECONDS,
+            )),
         }
+    }
+
+    /// The same, with `poll` as how often a wait looks, `second` as one
+    /// second of a wait, and `confirm` as how long the user has to allow a
+    /// send: for tests.
+    #[must_use]
+    pub fn with_supervision_timing(
+        mut self,
+        poll: Duration,
+        second: Duration,
+        confirm: Duration,
+    ) -> Self {
+        self.wait_poll = poll;
+        self.wait_second = second;
+        self.confirm_timeout = confirm;
+        self
     }
 
     /// The same, with `home` as the home directory: for tests.
@@ -219,9 +315,17 @@ impl Controller {
         self.config.as_ref()
     }
 
-    /// Answers `op`, asked from the session `caller`.
+    /// Answers `op`, asked from the session `caller`, by a client whose
+    /// process the system did not tell.
     #[must_use]
     pub fn answer(&self, op: Op, caller: Option<&str>) -> Response {
+        self.answer_from(op, caller, None)
+    }
+
+    /// Answers `op`, asked from the session `caller` by the process `peer`
+    /// ([`Incoming::peer`]).
+    #[must_use]
+    pub fn answer_from(&self, op: Op, caller: Option<&str>, peer: Option<u32>) -> Response {
         let Some(workspace) = self.workspace.upgrade() else {
             return Response::error(ErrorKind::Internal, "termx is quitting");
         };
@@ -229,10 +333,52 @@ impl Controller {
         let caller = caller
             .and_then(|caller| SessionKey::from_raw(caller).ok())
             .and_then(|key| workspace.session(&key));
-        match self.carry_out(&workspace, op, caller.as_ref()) {
+        // The operations that wait do not hold the workspace meanwhile.
+        let waits = matches!(op, Op::SessionWait { .. } | Op::SessionSend { .. });
+        let workspace = if waits {
+            drop(workspace);
+            None
+        } else {
+            Some(workspace)
+        };
+        let answered = match (op, workspace) {
+            (
+                Op::SessionWait {
+                    session,
+                    state,
+                    pattern,
+                    timeout_seconds,
+                },
+                _,
+            ) => self.wait(
+                &session,
+                state.as_deref(),
+                pattern.as_deref(),
+                timeout_seconds,
+                caller.as_ref(),
+            ),
+            (
+                Op::SessionSend {
+                    session,
+                    text,
+                    keys,
+                },
+                _,
+            ) => self.send(&session, text.as_deref(), &keys, caller.as_ref(), peer),
+            (op, Some(workspace)) => self.carry_out(&workspace, op, caller.as_ref(), peer),
+            (_, None) => Err(Refusal::new(ErrorKind::Internal, "termx is quitting")),
+        };
+        match answered {
             Ok(response) => response,
             Err(refusal) => refusal.into_response(),
         }
+    }
+
+    /// The workspace, or `termx is quitting`.
+    fn workspace(&self) -> Result<Arc<Workspace>, Refusal> {
+        self.workspace
+            .upgrade()
+            .ok_or_else(|| Refusal::new(ErrorKind::Internal, "termx is quitting"))
     }
 
     fn carry_out(
@@ -240,6 +386,7 @@ impl Controller {
         workspace: &Arc<Workspace>,
         op: Op,
         caller: Option<&Session>,
+        peer: Option<u32>,
     ) -> Result<Response, Refusal> {
         match op {
             Op::Ping => Ok(Response::pong(crate::version())),
@@ -376,6 +523,25 @@ impl Controller {
                 Ok(Response::with_result(&opened))
             }
             Op::Notify { title, body } => self.notify(&title, body.as_deref(), caller),
+            Op::SessionRename { title } => self.rename(workspace, title.as_deref(), caller, peer),
+            Op::SessionRead { session, lines } => self.read(workspace, &session, lines, caller),
+            Op::SessionWait {
+                session,
+                state,
+                pattern,
+                timeout_seconds,
+            } => self.wait(
+                &session,
+                state.as_deref(),
+                pattern.as_deref(),
+                timeout_seconds,
+                caller,
+            ),
+            Op::SessionSend {
+                session,
+                text,
+                keys,
+            } => self.send(&session, text.as_deref(), &keys, caller, peer),
         }
     }
 
@@ -726,6 +892,7 @@ impl Controller {
             SessionKind::Background => session
                 .name
                 .clone()
+                .or_else(|| session.task_title.clone())
                 .or_else(|| session.auto_title.clone())
                 .unwrap_or_else(|| "background command".to_owned()),
             SessionKind::Claude | SessionKind::Shell => session.title.clone(),
@@ -744,6 +911,7 @@ impl Controller {
             project: session.project.name.clone(),
             shown: shown.contains(&session.id),
             caller: caller.is_some_and(|caller| caller.id == session.id),
+            user_named: session.name.is_some(),
         }
     }
 
@@ -768,7 +936,7 @@ impl Handler for Controller {
     }
 
     fn handle_request(&self, request: Incoming) -> Response {
-        self.answer(request.op, request.caller.as_deref())
+        self.answer_from(request.op, request.caller.as_deref(), request.peer)
     }
 }
 

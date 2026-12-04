@@ -49,6 +49,7 @@ function session(spec: SessionSpec, index: number): Session {
     command: spec.command ?? null,
     title: spec.title,
     name: null,
+    taskTitle: null,
     autoTitle: spec.title,
     project: spec.project,
     git: spec.branch

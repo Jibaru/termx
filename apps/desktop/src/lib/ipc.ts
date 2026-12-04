@@ -377,10 +377,12 @@ export interface Session {
   liveCwd: string | null;
   /** The command line of a background session; `null` otherwise. */
   command: string | null;
-  /** What to show: `name`, else `autoTitle`, else a default for the kind. */
+  /** What to show: `name`, else `taskTitle`, else `autoTitle`, else a default for the kind. */
   title: string;
-  /** The name the user gave. It always wins over the automatic title. */
+  /** The name the user gave. It always wins over the other titles. */
   name: string | null;
+  /** The title Claude Code gave the session for its task; never set while it has a `name`. */
+  taskTitle: string | null;
   /** The title the program set for its terminal. */
   autoTitle: string | null;
   /** The project of `liveCwd` when known, else of `cwd`. */

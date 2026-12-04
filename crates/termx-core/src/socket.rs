@@ -98,8 +98,13 @@ pub struct Incoming {
     /// The version of the protocol of the request.
     pub version: u32,
     /// The session the client says it runs in. Only as trustworthy as the
-    /// ticket: any program with the ticket can name any session.
+    /// ticket: any program with the ticket can name any session. See
+    /// [`peer`](Self::peer) for how to check it.
     pub caller: Option<String>,
+    /// The process of the client, as the system tells it (the credentials
+    /// of a Unix socket, the client of a named pipe): what it says cannot
+    /// change it. `None` when the system does not tell.
+    pub peer: Option<u32>,
 }
 
 impl Incoming {
@@ -111,7 +116,16 @@ impl Incoming {
             version: op.version().max(2),
             op,
             caller: caller.map(str::to_owned),
+            peer: None,
         }
+    }
+
+    /// The same request, from the process `peer`: for handlers and their
+    /// tests.
+    #[must_use]
+    pub fn from_peer(mut self, peer: Option<u32>) -> Self {
+        self.peer = peer;
+        self
     }
 }
 
@@ -272,7 +286,11 @@ fn new_ticket() -> io::Result<String> {
 
 /// Serves one connection until it ends, goes silent, or sends something
 /// that is not worth answering further.
-async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &Arc<Shared>) {
+async fn serve_connection(
+    stream: impl AsyncRead + AsyncWrite + Unpin,
+    shared: &Arc<Shared>,
+    peer: Option<u32>,
+) {
     let (reader, mut writer) = tokio::io::split(stream);
     let mut reader = BufReader::new(reader);
     let mut line = Vec::new();
@@ -300,7 +318,7 @@ async fn serve_connection(stream: impl AsyncRead + AsyncWrite + Unpin, shared: &
             Ok(Ok(Line::Complete)) => {
                 let request = std::mem::take(&mut line);
                 let shared = Arc::clone(shared);
-                match tokio::task::spawn_blocking(move || answer(&request, &shared)).await {
+                match tokio::task::spawn_blocking(move || answer(&request, &shared, peer)).await {
                     Ok(answered) => answered,
                     Err(_) => (
                         Response::error(ErrorKind::Internal, "termx could not carry it out"),
@@ -394,7 +412,7 @@ fn is_power_of_ten(mut n: u64) -> bool {
 
 /// The response to one line, and whether to close the connection after
 /// it.
-fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
+fn answer(line: &[u8], shared: &Shared, peer: Option<u32>) -> (Response, bool) {
     let refuse = |kind, message: &str| (Response::error(kind, message), true);
     let Ok(serde_json::Value::Object(mut request)) = serde_json::from_slice(line) else {
         debug!(
@@ -461,6 +479,7 @@ fn answer(line: &[u8], shared: &Shared) -> (Response, bool) {
                 op,
                 version,
                 caller,
+                peer,
             };
             // A panic in the handler is a bug; it must not take the
             // server down with it.
@@ -495,7 +514,7 @@ mod tests {
 
     fn answer_to(line: &str) -> (serde_json::Value, bool) {
         let shared = shared(|_| Response::ok());
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, None);
         (serde_json::to_value(response).unwrap(), close)
     }
 
@@ -569,7 +588,7 @@ mod tests {
         let shared = shared(Recorder(Arc::clone(&seen)));
         let line = format!(r#"{{"v":2,"ticket":"{TICKET}","caller":"s-1","op":"sessionList"}}"#);
 
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7));
 
         assert!(!close);
         assert_eq!(response.v, 2);
@@ -577,6 +596,7 @@ mod tests {
         let seen = seen.lock().unwrap().clone().unwrap();
         assert_eq!(seen.op, Op::SessionList);
         assert_eq!(seen.caller.as_deref(), Some("s-1"));
+        assert_eq!(seen.peer, Some(7));
         assert_eq!(seen.version, 2);
     }
 
@@ -586,7 +606,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, _) = answer(line.as_bytes(), &shared);
+        let (response, _) = answer(line.as_bytes(), &shared, Some(7));
         assert_eq!(response.v, 1);
     }
 
@@ -603,7 +623,7 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, close) = answer(line.as_bytes(), &shared);
+        let (response, close) = answer(line.as_bytes(), &shared, Some(7));
         assert_eq!(response.error.unwrap().kind, ErrorKind::Internal);
         assert!(!close);
     }

@@ -164,15 +164,20 @@ pub(super) async fn serve(
                 continue;
             }
         };
-        if !stream.peer_cred().is_ok_and(|peer| peer.uid() == uid) {
+        let Some(peer) = stream.peer_cred().ok().filter(|peer| peer.uid() == uid) else {
             warn!("socket: a connection from another user was refused");
             continue;
-        }
+        };
+        // The process that connected, which a client cannot choose.
+        let pid = peer
+            .pid()
+            .and_then(|pid| u32::try_from(pid).ok())
+            .filter(|pid| *pid > 0);
         let shared = Arc::clone(&shared);
         let mut stop = stopped.clone();
         tokio::spawn(async move {
             tokio::select! {
-                () = serve_connection(stream, &shared) => {}
+                () = serve_connection(stream, &shared, pid) => {}
                 _ = stop.changed() => {}
             }
             drop(permit);

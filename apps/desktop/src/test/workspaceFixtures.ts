@@ -15,6 +15,7 @@ export function session(id: SessionId, overrides: Partial<Session> = {}): Sessio
     command: null,
     title: "Shell",
     name: null,
+    taskTitle: null,
     autoTitle: null,
     project: { key: "/work/app", name: "app", root: "/work/app", kind: "git" },
     git: { branch: "main", commit: null, worktree: null },

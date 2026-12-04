@@ -81,6 +81,8 @@ pub struct ReplayBuffer {
     capacity: usize,
     /// Whether output older than what is kept was dropped.
     truncated: bool,
+    /// How many bytes were ever pushed.
+    total: u64,
     /// The followed modes whose state differs from when the terminal
     /// started, with their state.
     modes: Vec<(u16, bool)>,
@@ -103,6 +105,7 @@ impl ReplayBuffer {
             bytes: VecDeque::with_capacity(capacity.min(64 * 1024)),
             capacity,
             truncated: false,
+            total: 0,
             modes: Vec::new(),
             parse: Parse::Ground,
             parameters: Vec::new(),
@@ -111,6 +114,9 @@ impl ReplayBuffer {
 
     /// Records output, as it was sent to the frontend.
     pub fn push(&mut self, output: &[u8]) {
+        self.total = self
+            .total
+            .saturating_add(u64::try_from(output.len()).unwrap_or(u64::MAX));
         for &byte in output {
             self.track(byte);
         }
@@ -138,6 +144,37 @@ impl ReplayBuffer {
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.bytes.is_empty()
+    }
+
+    /// How many bytes were ever pushed, dropped ones included: a position
+    /// in the output for [`since`](Self::since).
+    #[must_use]
+    pub fn total(&self) -> u64 {
+        self.total
+    }
+
+    /// The kept output, starting at a clean place when older output was
+    /// dropped, without the sequences of [`replay`](Self::replay) that
+    /// restore the modes: what an emulator that only reads the screen is
+    /// fed.
+    #[must_use]
+    pub fn output(&self) -> Vec<u8> {
+        let mut kept: Vec<u8> = self.bytes.iter().copied().collect();
+        let start = if self.truncated {
+            clean_start(&kept)
+        } else {
+            0
+        };
+        kept.split_off(start)
+    }
+
+    /// What was pushed after the position `total` (an earlier
+    /// [`total`](Self::total)), as far as it is still kept.
+    #[must_use]
+    pub fn since(&self, total: u64) -> Vec<u8> {
+        let new = usize::try_from(self.total.saturating_sub(total)).unwrap_or(usize::MAX);
+        let skip = self.bytes.len().saturating_sub(new);
+        self.bytes.iter().skip(skip).copied().collect()
     }
 
     /// What a new emulator is fed: the kept output, starting at a clean
@@ -275,6 +312,24 @@ mod tests {
 
         assert_eq!(buffer.replay(), b"hello world");
         assert_eq!(buffer.len(), 11);
+    }
+
+    #[test]
+    fn counts_every_byte_and_gives_what_followed_a_position() {
+        let mut buffer = ReplayBuffer::new(16);
+        buffer.push(b"\x1b[?1049hfirst\n");
+        let mark = buffer.total();
+        buffer.push(b"second\n");
+
+        assert_eq!(buffer.total(), 21);
+        assert_eq!(buffer.since(mark), b"second\n");
+        assert_eq!(buffer.since(buffer.total()), b"");
+        // More than is kept since the mark: what is kept.
+        buffer.push(b"0123456789\nthird\n");
+        assert_eq!(buffer.since(mark).len(), 16);
+        // The output, without the modes a replay restores.
+        assert_eq!(buffer.output(), b"third\n");
+        assert!(buffer.replay().ends_with(b"\x1b[?1049h"));
     }
 
     #[test]

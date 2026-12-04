@@ -47,6 +47,37 @@ pub fn claude_process() -> Option<u32> {
     None
 }
 
+/// How many processes up [`descends_from`] looks.
+pub const MAX_ANCESTRY: usize = 32;
+
+/// Whether the process `pid` is `ancestor`, or was started by it, directly
+/// or through at most [`MAX_ANCESTRY`] processes. `None` when this system
+/// does not tell the parents of processes.
+///
+/// termx uses it to check that a program that says it runs in a session
+/// does: its process descends from the process of that terminal.
+#[must_use]
+pub fn descends_from(pid: u32, ancestor: u32) -> Option<bool> {
+    if cfg!(not(any(target_os = "linux", target_os = "macos", windows))) {
+        return None;
+    }
+    let mut current = pid;
+    for _ in 0..=MAX_ANCESTRY {
+        if current == ancestor {
+            return Some(true);
+        }
+        if current <= 1 {
+            return Some(false);
+        }
+        match parent_of(current) {
+            // A parent of its own (the idle process of Windows) ends it.
+            Some((parent, _)) if parent != current => current = parent,
+            _ => return Some(false),
+        }
+    }
+    Some(false)
+}
+
 /// Whether `name`, the name of a program with or without `.exe`, is one
 /// of [`SHELLS`].
 fn is_shell(name: &str) -> bool {
@@ -179,6 +210,29 @@ mod tests {
         for program in ["claude", "node", "node.exe", "claude.exe", "bashful"] {
             assert!(!is_shell(program), "{program}");
         }
+    }
+
+    #[cfg(any(target_os = "linux", target_os = "macos", windows))]
+    #[test]
+    fn a_process_descends_from_its_parents_and_from_itself_only() {
+        let me = std::process::id();
+        let (parent, _) = parent_of(me).unwrap();
+        assert_eq!(descends_from(me, me), Some(true));
+        assert_eq!(descends_from(me, parent), Some(true));
+        assert_eq!(descends_from(parent, me), Some(false));
+        // A child of this process descends from it.
+        let mut child = std::process::Command::new(if cfg!(windows) { "cmd" } else { "sleep" })
+            .args(if cfg!(windows) {
+                vec!["/c", "ping", "-n", "3", "127.0.0.1"]
+            } else {
+                vec!["2"]
+            })
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        assert_eq!(descends_from(child.id(), me), Some(true));
+        let _ = child.kill();
+        let _ = child.wait();
     }
 
     #[cfg(any(target_os = "linux", target_os = "macos", windows))]

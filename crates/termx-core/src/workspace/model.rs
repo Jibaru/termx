@@ -14,6 +14,10 @@ use super::project::{GitInfo, Project};
 /// longer one is cut.
 pub const MAX_TITLE_CHARS: usize = 256;
 
+/// Longest title of a task ([`Session::task_title`]) that is kept, in
+/// characters: a few words. A longer one is cut.
+pub const MAX_TASK_TITLE_CHARS: usize = termx_protocol::control::MAX_SESSION_TITLE_CHARS;
+
 /// Longest command line of a background process, in bytes.
 pub const MAX_COMMAND_BYTES: usize = 8 * 1024;
 
@@ -169,10 +173,17 @@ pub struct Session {
     /// for the other kinds.
     pub command: Option<String>,
     /// What to show as the title: [`name`](Self::name) if there is one,
-    /// else [`auto_title`](Self::auto_title), else a default for the kind.
+    /// else [`task_title`](Self::task_title), else
+    /// [`auto_title`](Self::auto_title), else a default for the kind.
     pub title: String,
-    /// The name the user gave. It always wins over the automatic title.
+    /// The name the user gave. It always wins over the other titles, and
+    /// is what makes a session "named by the user": a program can then not
+    /// give it a title ([`task_title`](Self::task_title)).
     pub name: Option<String>,
+    /// The title Claude Code gave the session for its task, through the
+    /// tools of termx (`sessionRename`). Never set while the session has a
+    /// [`name`](Self::name).
+    pub task_title: Option<String>,
     /// The title the program set for its terminal (OSC 0 and 2).
     pub auto_title: Option<String>,
     /// The project the session is grouped under: the one of
@@ -378,13 +389,15 @@ impl Session {
         self.live_cwd.as_deref().unwrap_or(&self.cwd)
     }
 
-    /// Recomputes [`title`](Self::title) from [`name`](Self::name) and
-    /// [`auto_title`](Self::auto_title). Call it after changing either:
-    /// the fields are public, and nothing else keeps the title in step.
+    /// Recomputes [`title`](Self::title) from [`name`](Self::name),
+    /// [`task_title`](Self::task_title) and
+    /// [`auto_title`](Self::auto_title). Call it after changing any: the
+    /// fields are public, and nothing else keeps the title in step.
     pub fn refresh_title(&mut self) {
         self.title = self
             .name
             .clone()
+            .or_else(|| self.task_title.clone())
             .or_else(|| self.auto_title.clone())
             .unwrap_or_else(|| default_title(self.kind, self.command.as_deref()));
     }
@@ -438,6 +451,17 @@ pub fn clean_title(raw: &str, strip_status: bool) -> Option<String> {
         }
     }
     let cut: String = rest.chars().take(MAX_TITLE_CHARS).collect();
+    let cut = cut.trim_end();
+    (!cut.is_empty()).then(|| cut.to_owned())
+}
+
+/// Makes the title of a task fit to be shown: cleaned as a name is
+/// ([`clean_title`]), then cut at [`MAX_TASK_TITLE_CHARS`] characters.
+/// `None` when nothing is left.
+#[must_use]
+pub fn clean_task_title(raw: &str) -> Option<String> {
+    let title = clean_title(raw, false)?;
+    let cut: String = title.chars().take(MAX_TASK_TITLE_CHARS).collect();
     let cut = cut.trim_end();
     (!cut.is_empty()).then(|| cut.to_owned())
 }

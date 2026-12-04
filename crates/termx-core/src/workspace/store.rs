@@ -190,6 +190,9 @@ pub struct StoredSession {
     /// The name the user gave.
     #[serde(default)]
     pub name: Option<String>,
+    /// The title Claude Code gave the session for its task.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_title: Option<String>,
     /// The last title the program set.
     #[serde(default)]
     pub auto_title: Option<String>,
@@ -1004,6 +1007,7 @@ mod tests {
             cwd: absolute(id),
             command: (kind == SessionKind::Background).then(|| "pnpm dev".to_owned()),
             name: Some(format!("name of {id}")),
+            task_title: None,
             auto_title: Some("a title".to_owned()),
             project: Some(Project {
                 key: absolute(id).to_string_lossy().into_owned(),

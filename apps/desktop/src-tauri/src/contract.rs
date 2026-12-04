@@ -189,6 +189,7 @@ fn running_claude() -> Session {
         command: None,
         title: "Login work".to_owned(),
         name: Some("Login work".to_owned()),
+        task_title: None,
         auto_title: Some("Fix the login".to_owned()),
         project: git_project(),
         git: Some(GitInfo {
@@ -219,8 +220,9 @@ fn dormant_shell() -> Session {
         cwd: PathBuf::from("/work/notes"),
         live_cwd: None,
         command: None,
-        title: "Shell".to_owned(),
+        title: "Tidy the notes".to_owned(),
         name: None,
+        task_title: Some("Tidy the notes".to_owned()),
         auto_title: None,
         project: folder_project(),
         git: None,

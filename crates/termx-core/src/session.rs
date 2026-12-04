@@ -116,6 +116,7 @@
 
 mod batch;
 mod boundary;
+pub mod capture;
 mod driver;
 mod flow;
 mod manager;

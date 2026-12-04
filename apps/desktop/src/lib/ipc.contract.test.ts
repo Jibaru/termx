@@ -123,6 +123,7 @@ const SESSION_KEYS = {
   command: true,
   title: true,
   name: true,
+  taskTitle: true,
   autoTitle: true,
   project: true,
   git: true,
