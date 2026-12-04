@@ -1004,8 +1004,11 @@ mod windows_acl {
                     &raw mut defaulted,
                 )
             };
-            if read == 0 || present == 0 {
+            if read == 0 {
                 return Err(io::Error::last_os_error());
+            }
+            if present == 0 {
+                return Err(io::Error::other("the access list was not built"));
             }
             let wide: Vec<u16> = path.as_os_str().encode_wide().chain(Some(0)).collect();
             // SAFETY: a terminated path and a list that lives in
@@ -1138,9 +1141,12 @@ fn write_atomic_with(
         }
         let mut file = options.open(&temporary)?;
         // On Windows the file gets its access list before anything is in
-        // it; a rename keeps it.
+        // it; a rename keeps it. A volume without access lists (FAT) cannot
+        // take one: the state is still saved.
         #[cfg(windows)]
-        restrict_to_owner(&temporary)?;
+        if let Err(error) = restrict_to_owner(&temporary) {
+            warn!(error = %error, "the state file could not be made private to the user");
+        }
         let (first, second) = bytes.split_at(bytes.len() / 2);
         file.write_all(first)?;
         checkpoint(Stage::PartlyWritten).map_err(Crash::wrap)?;

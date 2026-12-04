@@ -83,13 +83,13 @@ so a background command or Claude Code does not run again behind your back.
 Some sessions are not resumed, and their pane says why instead of offering
 **Resume**:
 
-| Reason                   | What happens                                                                                                                                                                                                                                                                                       | What the pane offers         |
-| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
-| The folder is gone       | Checked when termx starts and when you resume. The reason goes away once the folder is back.                                                                                                                                                                                                       | Nothing                      |
-| The conversation is gone | termx looks for the file of the conversation in the `projects` folder of Claude Code (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), by name only: it never opens it. When it is not there, the conversation is not resumed.                                                                             | Start fresh in this folder   |
-| The resume failed        | When `claude --resume` (or `--continue`) exits with an error within 30 seconds, before Claude Code reported anything to termx, the conversation is marked as failed. termx never tries it again, even after a restart.                                                                             | Start fresh in this folder   |
-| The command is elevated  | A background command run through `sudo`, `doas`, `su`, `pkexec`, `run0`, `gsudo`, `runas`, PowerShell's `Start-Process -Verb RunAs`, `osascript ... with administrator privileges` and the like, anywhere in the command line, runs once, when you create it, and is never started again by termx. | Open a shell in this folder  |
-| termx runs elevated      | Claude Code and background commands started while termx ran as root (Unix) or as an elevated administrator (Windows), and every one when it runs so now, are not resumed.                                                                                                                          | Start fresh, for Claude Code |
+| Reason                   | What happens                                                                                                                                                                                                                                                                                                                                         | What the pane offers         |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| The folder is gone       | Checked when termx starts and when you resume. The reason goes away once the folder is back.                                                                                                                                                                                                                                                         | Nothing                      |
+| The conversation is gone | termx looks for the file of the conversation in the `projects` folder of Claude Code (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), by name only: it never opens it. Only when Claude Code keeps the conversations of the session's folder there and this one is missing, the conversation is not resumed. This is looked at again at every start.        | Start fresh in this folder   |
+| The resume failed        | When `claude --resume` (or `--continue`) exits with an error within 30 seconds, before Claude Code reported anything to termx through the hooks of its plugin, the conversation is marked as failed. Without the hooks, termx cannot tell a failed resume from one that worked, and marks nothing. termx never tries it again, even after a restart. | Start fresh in this folder   |
+| The command is elevated  | A background command run through `sudo`, `doas`, `su`, `pkexec`, `run0`, `gsudo`, `runas`, PowerShell's `Start-Process -Verb RunAs`, `osascript ... with administrator privileges` and the like, anywhere in the command line, runs once, when you create it, and is never started again by termx.                                                   | Open a shell in this folder  |
+| termx runs elevated      | Claude Code and background commands started while termx ran as root (Unix) or as an elevated administrator (Windows), and every one when it runs so now, are not resumed.                                                                                                                                                                            | Start fresh, for Claude Code |
 
 Starting fresh begins a new conversation in the same folder and forgets the
 old one, so that the next resume carries on with the new conversation. The
@@ -119,9 +119,11 @@ resuming or not, in the same run or after a restart, uses only these:
 Everything else is dropped: flags that skip permission prompts
 (`--dangerously-skip-permissions`, `--allowedTools`), flags that may carry a
 secret (`--mcp-config`, `--settings`), a prompt, and any flag termx does not
-know, with the words that follow it. Only the flags that are replayed are
-saved; of the others, only their names, which the pane lists as "Not
-replayed". The values of flags that are dropped are never saved.
+know, with the words that follow it. A value with a double quote, `%`, `&`,
+`|`, `<`, `>`, `^`, a backquote or a trailing backslash is dropped too: on
+Windows it could change the command line Claude Code receives. Only the flags
+that are replayed are saved; of the others, only their names, which the pane
+lists as "Not replayed". The values of flags that are dropped are never saved.
 
 Claude Code and background commands are started by your shell, the same way
 it starts for a terminal, so they find what your shell profile puts on

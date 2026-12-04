@@ -1917,26 +1917,32 @@ impl Workspace {
         key: &SessionKey,
         mode: LaunchMode,
     ) -> Result<Launch, WorkspaceError> {
-        let (session, first, elevated, launch_args) = {
+        let (session, first, elevated, launch_args, generation) = {
             let state = lock(&self.shared.state);
             let entry = state
                 .entries
                 .iter()
                 .find(|entry| entry.session.id == *key)
                 .ok_or_else(|| WorkspaceError::UnknownSession(key.clone()))?;
-            // Created in this run and never started yet.
-            let first = entry.generation == 0 && entry.session.state == SessionState::Starting;
+            // Created in this run and never started yet, or whose first
+            // start failed before anything ran (its flags are still there).
+            let first = entry.launch_args.is_some()
+                || (entry.generation == 0 && entry.session.state == SessionState::Starting);
             (
                 entry.session.clone(),
                 first,
                 entry.elevated,
                 entry.launch_args.clone(),
+                entry.generation,
             )
         };
         // Reads the disk for the conversation: outside the lock.
         if let Some(block) = self.refusal(&session, mode, first, elevated) {
             self.shared.mutate(|state, mutation| {
+                // Not if the session was started meanwhile: the reason was
+                // about what it was then.
                 if let Ok(entry) = state.entry(key)
+                    && entry.generation == generation
                     && entry.session.resume_block.as_ref() != Some(&block)
                 {
                     entry.session.resume_block = Some(block.clone());
@@ -1987,8 +1993,12 @@ impl Workspace {
                         started: Instant::now(),
                         confirmed: false,
                         claude_missing: false,
+                        // Only when the hooks of Claude Code can report in:
+                        // without them, a resume that worked is not told
+                        // from one that failed.
                         resume: entry.session.kind == SessionKind::Claude
-                            && mode == LaunchMode::Resume,
+                            && mode == LaunchMode::Resume
+                            && channel.is_some(),
                         heard: false,
                     });
                     entry.launch_args = None;
@@ -2077,7 +2087,7 @@ impl Workspace {
                 }
                 let id = session.claude_session_id.as_deref()?;
                 let dir = self.shared.config.claude_dir.as_deref()?;
-                (conversation_on_disk(dir, id) == Some(false))
+                (conversation_on_disk(dir, &session.cwd, id) == Some(false))
                     .then(ResumeBlock::conversation_not_found)
             }
         }
@@ -2612,7 +2622,7 @@ fn spawn_restore_check(shared: &Arc<Shared>) {
                 let block = if cwd.is_dir() {
                     match (kind, conversation, &claude_dir) {
                         (SessionKind::Claude, Some(id), Some(dir))
-                            if conversation_on_disk(dir, &id) == Some(false) =>
+                            if conversation_on_disk(dir, &cwd, &id) == Some(false) =>
                         {
                             Some(ResumeBlock::conversation_not_found())
                         }

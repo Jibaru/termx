@@ -87,6 +87,23 @@ pub const REPLAYED_PERMISSION_MODES: &[&str] = &["default", "acceptEdits", "plan
 /// What a dropped prompt (an argument that is not a flag) is recorded as.
 pub const DROPPED_PROMPT: &str = "<prompt>";
 
+/// What a dropped flag whose name may hold a value is recorded as.
+pub const DROPPED_FLAG: &str = "<flag>";
+
+/// Whether `name` is a bare flag name: `-x` or `--some-flag`, at most 64
+/// characters. Only those are ever recorded or shown.
+#[must_use]
+pub fn is_flag_name(name: &str) -> bool {
+    let bare = name.strip_prefix("--").or_else(|| name.strip_prefix('-'));
+    bare.is_some_and(|bare| {
+        name.len() <= 64
+            && bare.starts_with(|c: char| c.is_ascii_alphabetic())
+            && bare.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            // A single dash takes one letter: `-psecret` is `-p secret`.
+            && (name.starts_with("--") || bare.len() == 1)
+    })
+}
+
 fn arity_of(flag: &str) -> Option<Arity> {
     Some(match flag {
         "--model" | "--fallback-model" | "--permission-mode" => Arity::One,
@@ -97,11 +114,22 @@ fn arity_of(flag: &str) -> Option<Arity> {
 }
 
 /// Whether `value` may follow `flag`.
+///
+/// Besides its own rules, a value must survive the trip to `claude` on
+/// every platform. On Windows it goes through PowerShell to a native
+/// program, an npm `.ps1` shim or a `.cmd` file, none of which escape an
+/// embedded double quote, and cmd.exe gives `&`, `|`, `<`, `>`, `^` and
+/// `%` a meaning of their own; a trailing backslash would escape the
+/// closing quote. A value with any of these is not replayed: real models,
+/// folders and tool names do not need them.
 fn value_is_valid(flag: &str, value: &str) -> bool {
     let plain = !value.is_empty()
         && value.len() <= MAX_LAUNCH_ARG_BYTES
         && !value.starts_with('-')
-        && !value.chars().any(char::is_control);
+        && !value.ends_with('\\')
+        && !value
+            .chars()
+            .any(|c| c.is_control() || matches!(c, '"' | '%' | '`' | '&' | '|' | '<' | '>' | '^'));
     plain
         && match flag {
             "--permission-mode" => REPLAYED_PERMISSION_MODES.contains(&value),
@@ -121,7 +149,15 @@ pub struct FilteredArgs {
 }
 
 impl FilteredArgs {
+    /// Records a dropped flag by its name only: `-x=secret`, `-psecret` or
+    /// anything else that does not look like a bare flag name is recorded
+    /// as [`DROPPED_FLAG`], since it may hold a value.
     fn drop_name(&mut self, name: &str) {
+        let name = if is_flag_name(name) || name == DROPPED_PROMPT {
+            name
+        } else {
+            DROPPED_FLAG
+        };
         if !self.dropped.iter().any(|known| known == name) {
             self.dropped.push(name.to_owned());
         }
@@ -310,8 +346,23 @@ pub fn split_arguments(text: &str) -> Result<Vec<String>, InvalidArguments> {
 
 /// Programs that run a command as another user, usually root.
 const ELEVATORS: &[&str] = &[
-    "sudo", "sudoedit", "sudo-rs", "doas", "su", "pkexec", "run0", "gsudo", "runas", "dzdo",
-    "pbrun", "pfexec", "ksu", "please", "calife",
+    "sudo",
+    "sudoedit",
+    "sudo-rs",
+    "doas",
+    "su",
+    "pkexec",
+    "run0",
+    "gsudo",
+    "runas",
+    "dzdo",
+    "pbrun",
+    "pfexec",
+    "ksu",
+    "please",
+    "calife",
+    "systemd-run",
+    "machinectl",
 ];
 
 /// Programs and keywords that run the command that follows them, so that
@@ -335,6 +386,8 @@ const PREFIXES: &[&str] = &[
     "watch",
     "unbuffer",
     "noglob",
+    "nocorrect",
+    "setsid",
     "cmd",
     "start",
     "if",
@@ -488,6 +541,7 @@ fn elevation_within(line: &str, depth: usize) -> Option<String> {
     if lower
         .windows(2)
         .any(|pair| pair[0] == "-verb" && pair[1] == "runas")
+        || lower.iter().any(|word| word == "-verb:runas")
     {
         return Some("Start-Process -Verb RunAs".to_owned());
     }
@@ -587,26 +641,49 @@ fn windows_token_is_elevated() -> bool {
 /// Most folders of `projects` looked at by [`conversation_on_disk`].
 const MAX_PROJECT_FOLDERS: usize = 10_000;
 
-/// Whether Claude Code still has the conversation `id`: whether a
-/// `projects/<folder>/<id>.jsonl` exists in its configuration directory
-/// `claude_dir`. Only names are looked at: no file is opened.
-///
-/// `None` when it cannot be told: the identifier is not one, or there is
-/// no `projects` folder to look in (another version of Claude Code may
-/// keep its conversations elsewhere).
+/// The name of the folder of `projects` in which Claude Code keeps the
+/// conversations started in `cwd`: the path with every character other
+/// than an ASCII letter or digit replaced by `-`.
 #[must_use]
-pub fn conversation_on_disk(claude_dir: &Path, id: &str) -> Option<bool> {
+pub fn claude_project_folder(cwd: &Path) -> String {
+    cwd.to_string_lossy()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect()
+}
+
+/// Whether Claude Code still has the conversation `id`, started in `cwd`:
+/// whether a `projects/<folder>/<id>.jsonl` exists in its configuration
+/// directory `claude_dir`. Only names are looked at: no file is opened.
+///
+/// `Some(false)` only when Claude Code clearly keeps the conversations of
+/// `cwd` there (its folder of `projects` exists) and none of its folders
+/// has this one. `None` when it cannot be told: the identifier is not one,
+/// there is no such folder (Claude Code may have been given another
+/// configuration directory than termx sees, or keep its conversations
+/// elsewhere), or there were too many folders to look at.
+#[must_use]
+pub fn conversation_on_disk(claude_dir: &Path, cwd: &Path, id: &str) -> Option<bool> {
     if !is_valid_claude_session_id(id) {
         return None;
     }
-    let entries = std::fs::read_dir(claude_dir.join("projects")).ok()?;
+    let projects = claude_dir.join("projects");
+    let entries = std::fs::read_dir(&projects).ok()?;
     let file = format!("{id}.jsonl");
-    for entry in entries.filter_map(Result::ok).take(MAX_PROJECT_FOLDERS) {
+    let mut looked = 0;
+    for entry in entries.filter_map(Result::ok) {
+        looked += 1;
+        if looked > MAX_PROJECT_FOLDERS {
+            return None;
+        }
         if entry.path().join(&file).is_file() {
             return Some(true);
         }
     }
-    Some(false)
+    projects
+        .join(claude_project_folder(cwd))
+        .is_dir()
+        .then_some(false)
 }
 
 /// Why a session will not be resumed, with a message for the user. Part of
@@ -698,14 +775,12 @@ impl ResumeBlock {
     }
 
     /// Whether this is remembered in the state file: what termx cannot see
-    /// again by looking (a resume that failed, a conversation found gone).
-    /// The others are looked at again at every start.
+    /// again by looking, a resume that failed. The others are looked at
+    /// again at every start, so that one seen by mistake (a conversation
+    /// looked for in the wrong place) does not last.
     #[must_use]
     pub fn is_remembered(&self) -> bool {
-        matches!(
-            self,
-            Self::ConversationNotFound { .. } | Self::ResumeFailed { .. }
-        )
+        matches!(self, Self::ResumeFailed { .. })
     }
 }
 
@@ -942,6 +1017,10 @@ mod tests {
             "osascript -e 'do shell script \"ls\" with administrator privileges'",
             "if true; then sudo ls; fi",
             "xargs sudo rm",
+            "Start-Process notepad -Verb:RunAs",
+            "systemd-run --pty bash",
+            "machinectl shell root@",
+            "setsid sudo ./daemon",
         ] {
             assert!(elevation_of(line).is_some(), "{line}");
         }
@@ -975,13 +1054,55 @@ mod tests {
     fn a_conversation_is_looked_for_by_name_only() {
         let dir = tempfile::tempdir().unwrap();
         let id = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
-        assert_eq!(conversation_on_disk(dir.path(), id), None);
-        let project = dir.path().join("projects").join("-work-app");
+        let cwd = Path::new("/work/my app.v2");
+        assert_eq!(claude_project_folder(cwd), "-work-my-app-v2");
+        assert_eq!(conversation_on_disk(dir.path(), cwd, id), None);
+        // Conversations of other folders only: this one cannot be told.
+        let other = dir.path().join("projects").join("-work-other");
+        std::fs::create_dir_all(&other).unwrap();
+        assert_eq!(conversation_on_disk(dir.path(), cwd, id), None);
+        // The folder of the session is there, without the conversation.
+        let project = dir.path().join("projects").join("-work-my-app-v2");
         std::fs::create_dir_all(&project).unwrap();
-        assert_eq!(conversation_on_disk(dir.path(), id), Some(false));
-        std::fs::write(project.join(format!("{id}.jsonl")), "").unwrap();
-        assert_eq!(conversation_on_disk(dir.path(), id), Some(true));
-        assert_eq!(conversation_on_disk(dir.path(), "../x"), None);
+        assert_eq!(conversation_on_disk(dir.path(), cwd, id), Some(false));
+        // Found wherever it is.
+        std::fs::write(other.join(format!("{id}.jsonl")), "").unwrap();
+        assert_eq!(conversation_on_disk(dir.path(), cwd, id), Some(true));
+        assert_eq!(conversation_on_disk(dir.path(), cwd, "../x"), None);
+    }
+
+    #[test]
+    fn values_that_would_break_out_on_windows_are_not_replayed() {
+        for value in [
+            r#"x" --dangerously-skip-permissions "y"#,
+            "a&calc",
+            "a|b",
+            "%PATH%",
+            "a^b",
+            "a<b",
+            "a`b",
+            r"C:\my dir\",
+        ] {
+            let args = vec!["--add-dir".to_owned(), value.to_owned()];
+            let filtered = filter_resume_args(&args);
+            assert!(filtered.kept.is_empty(), "{value}");
+            assert_eq!(filtered.dropped, ["--add-dir"], "{value}");
+        }
+        let fine = vec!["--add-dir".to_owned(), r"C:\work\lib".to_owned()];
+        assert_eq!(filter_resume_args(&fine).kept, fine);
+    }
+
+    #[test]
+    fn only_bare_flag_names_are_recorded() {
+        let dropped = |arg: &str| filter_resume_args(&[arg.to_owned()]).dropped;
+        assert_eq!(dropped("-x=secret"), [DROPPED_FLAG]);
+        assert_eq!(dropped("-psecret"), [DROPPED_FLAG]);
+        assert_eq!(dropped("--token=sk-1"), ["--token"]);
+        assert_eq!(dropped("-p"), ["-p"]);
+        assert_eq!(dropped(&format!("--{}", "a".repeat(80))), [DROPPED_FLAG]);
+        assert!(is_flag_name("--mcp-config"));
+        assert!(!is_flag_name("--"));
+        assert!(!is_flag_name("--1x"));
     }
 
     #[test]
@@ -990,7 +1111,7 @@ mod tests {
         assert_eq!(json["kind"], "resumeFailed");
         assert!(json["message"].as_str().unwrap().contains("exit code 1"));
         assert!(ResumeBlock::resume_failed("x").is_remembered());
-        assert!(ResumeBlock::conversation_not_found().is_remembered());
+        assert!(!ResumeBlock::conversation_not_found().is_remembered());
         assert!(!ResumeBlock::folder_missing().is_remembered());
         assert!(!ResumeBlock::elevated(None).is_remembered());
 

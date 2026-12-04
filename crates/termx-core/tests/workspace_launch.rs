@@ -897,7 +897,16 @@ fn a_resume_that_fails_is_never_tried_again() {
             config.launcher = Launcher::new(shell.clone()).claude_program(Setup::STAND_IN);
             config
         };
+        let channel = || {
+            // Where the hooks of Claude Code would report: the stand-in
+            // reports nothing, as Claude Code that cannot resume.
+            Some(termx_core::workspace::AgentChannel {
+                socket: "unused".to_owned(),
+                ticket: "unused".to_owned(),
+            })
+        };
         let workspace = Arc::new(Workspace::open(config()));
+        workspace.set_agent_channel(channel());
         let mut new = NewSession::new(SessionKind::Claude, setup.project());
         new.claude_args = vec![
             "--model".to_owned(),
@@ -936,6 +945,7 @@ fn a_resume_that_fails_is_never_tried_again() {
         workspace.shutdown();
         drop(workspace);
         let workspace = Arc::new(Workspace::open(config()));
+        workspace.set_agent_channel(channel());
         assert!(matches!(
             workspace.session(&key).unwrap().resume_block,
             Some(ResumeBlock::ResumeFailed { .. })

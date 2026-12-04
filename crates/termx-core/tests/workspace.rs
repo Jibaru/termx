@@ -1915,7 +1915,7 @@ fn a_conversation_that_is_gone_is_not_resumed_and_a_new_one_can_start() {
     let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
     let transcript = claude_dir
         .join("projects")
-        .join("-work-app")
+        .join(termx_core::workspace::resume::claude_project_folder(&app))
         .join(format!("{conversation}.jsonl"));
     std::fs::create_dir_all(transcript.parent().unwrap()).unwrap();
     std::fs::write(&transcript, "").unwrap();
