@@ -2105,3 +2105,230 @@ fn a_restored_session_whose_folder_is_gone_says_so() {
     workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
     assert_eq!(block_of(&workspace, &id), None);
 }
+
+// --- Reopening a closed session ------------------------------------------------
+
+#[test]
+fn a_closed_session_comes_back_where_it_was_with_its_name() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let a = create(&workspace, SessionKind::Shell, &folder).id;
+    let b = create(&workspace, SessionKind::Background, &folder).id;
+    let c = create(&workspace, SessionKind::Shell, &folder).id;
+    workspace.rename_session(&b, Some("dev server")).unwrap();
+    let launch = workspace.begin_launch(&b, LaunchMode::Fresh).unwrap();
+    assert!(workspace.terminal_started(&b, launch.generation, 41));
+    workspace
+        .show_session(workspace.layout().focused(), Some(a.clone()))
+        .unwrap();
+
+    // Its process ends: the terminal is handed back to be closed.
+    assert_eq!(workspace.close_session(&b), Ok(Some(41)));
+    assert_eq!(keys(&workspace), [a.clone(), c.clone()]);
+
+    let reopened = workspace.reopen_closed(None).unwrap();
+    assert_eq!(reopened.id, b);
+    assert_eq!(reopened.name.as_deref(), Some("dev server"));
+    assert_eq!(reopened.kind, SessionKind::Background);
+    assert_eq!(reopened.cwd, folder);
+    assert_eq!(reopened.command.as_deref(), Some("pnpm dev"));
+    assert_eq!(reopened.state, SessionState::Dormant);
+    assert_eq!(reopened.terminal_id, None);
+    assert_eq!(keys(&workspace), [a, b.clone(), c]);
+    // It is shown and focused.
+    let layout = workspace.layout();
+    assert_eq!(layout.session_of(layout.focused()), Ok(Some(&b)));
+
+    // News from the terminal it had is not news of the session now.
+    workspace.terminal_exited(&b, launch.generation, &ExitStatus::from_code(0));
+    assert!(!workspace.terminal_started(&b, launch.generation, 42));
+    assert_eq!(workspace.session(&b).unwrap().state, SessionState::Dormant);
+
+    // Once: it is no longer closed.
+    assert_eq!(workspace.reopen_closed(None), None);
+    assert_eq!(workspace.reopen_closed(Some(&b)), None);
+}
+
+#[test]
+fn the_session_asked_for_or_the_one_closed_last_is_reopened() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let a = create(&workspace, SessionKind::Shell, &folder).id;
+    let b = create(&workspace, SessionKind::Shell, &folder).id;
+    let c = create(&workspace, SessionKind::Shell, &folder).id;
+    workspace.close_session(&a).unwrap();
+    // A session that was not running, removed, counts too.
+    workspace.stop_session(&c).unwrap();
+    workspace.remove_session(&c).unwrap();
+    assert_eq!(keys(&workspace), std::slice::from_ref(&b));
+
+    assert_eq!(workspace.reopen_closed(Some(&a)).unwrap().id, a);
+    assert_eq!(keys(&workspace), [a.clone(), b.clone()]);
+    assert_eq!(workspace.reopen_closed(None).unwrap().id, c);
+    assert_eq!(keys(&workspace), [a, b, c]);
+    let ghost = SessionKey::from_raw("s-ghost").unwrap();
+    assert_eq!(workspace.reopen_closed(Some(&ghost)), None);
+}
+
+#[test]
+fn a_reopened_session_takes_back_its_pane_when_it_is_still_empty() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let a = create(&workspace, SessionKind::Shell, &folder).id;
+    let left = workspace.layout().focused();
+    let right = workspace
+        .split_pane(left, Direction::Row, Placement::After, None)
+        .unwrap();
+    let b = create(&workspace, SessionKind::Shell, &folder).id;
+    assert_eq!(workspace.layout().pane_of(&b), Some(right));
+    workspace.focus_pane(left).unwrap();
+
+    workspace.close_session(&b).unwrap();
+    assert_eq!(workspace.layout().session_of(right), Ok(None));
+    workspace.reopen_closed(None).unwrap();
+    let layout = workspace.layout();
+    assert_eq!(layout.pane_of(&b), Some(right));
+    assert_eq!(layout.focused(), right);
+    assert_eq!(layout.pane_of(&a), Some(left));
+
+    // Its pane was given to another session meanwhile: the focused pane.
+    workspace.close_session(&b).unwrap();
+    workspace.show_session(right, Some(a.clone())).unwrap();
+    workspace.focus_pane(left).unwrap();
+    workspace.reopen_closed(None).unwrap();
+    let layout = workspace.layout();
+    assert_eq!(layout.pane_of(&b), Some(left));
+    assert_eq!(layout.pane_of(&a), Some(right));
+}
+
+#[test]
+fn closed_sessions_are_kept_for_a_while_and_only_the_last_ten() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let made: Vec<SessionKey> = (0..12)
+        .map(|_| create(&workspace, SessionKind::Shell, &folder).id)
+        .collect();
+    for key in &made {
+        workspace.close_session(key).unwrap();
+    }
+    // The most recent first, down to the tenth.
+    for key in made[2..].iter().rev() {
+        assert_eq!(workspace.reopen_closed(None).unwrap().id, *key);
+    }
+    assert_eq!(workspace.reopen_closed(None), None);
+    assert_eq!(workspace.reopen_closed(Some(&made[0])), None);
+    assert_eq!(keys(&workspace), made[2..]);
+
+    // Past the window, nothing comes back.
+    let mut config = quiet(None);
+    config.reopen_window = Duration::from_millis(50);
+    let workspace = Workspace::open(config);
+    let key = create(&workspace, SessionKind::Shell, &folder).id;
+    workspace.close_session(&key).unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(workspace.reopen_closed(None), None);
+    assert_eq!(keys(&workspace), []);
+}
+
+#[test]
+fn a_reopened_claude_session_resumes_its_conversation_with_the_safe_flags_only() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let session = claude_with(
+        &workspace,
+        &app,
+        "--model opus --dangerously-skip-permissions",
+    );
+    let id = session.id;
+    // Closed before it was ever started: the flags typed for its first
+    // start are not used when it comes back.
+    workspace.close_session(&id).unwrap();
+    workspace.reopen_closed(None).unwrap();
+    let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(
+        resumed.command,
+        claude_command(
+            &app,
+            &["--model", "opus"],
+            None,
+            LaunchMode::Resume,
+            &resumed
+        )
+    );
+
+    // Its conversation is known: it is resumed by its identifier.
+    let conversation = "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10";
+    workspace
+        .set_claude_session_id(&id, Some(conversation))
+        .unwrap();
+    assert!(workspace.terminal_started(&id, resumed.generation, 7));
+    assert_eq!(workspace.close_session(&id), Ok(Some(7)));
+    let reopened = workspace.reopen_closed(Some(&id)).unwrap();
+    assert_eq!(reopened.claude_session_id.as_deref(), Some(conversation));
+    assert_eq!(reopened.resume_args, ["--model", "opus"]);
+    let resumed = workspace.begin_launch(&id, LaunchMode::Resume).unwrap();
+    assert_eq!(
+        resumed.command,
+        claude_command(
+            &app,
+            &["--model", "opus"],
+            Some(conversation),
+            LaunchMode::Resume,
+            &resumed
+        )
+    );
+}
+
+#[test]
+fn a_reopened_elevated_command_is_not_run_again() {
+    let folders = Folders::new();
+    let app = folders.make("app");
+    let workspace = Workspace::open(quiet(None));
+    let mut new = NewSession::new(SessionKind::Background, &app);
+    new.command = Some("sudo ./deploy.sh".to_owned());
+    let elevated = workspace.create_session(new).unwrap().id;
+    let plain = create(&workspace, SessionKind::Background, &app).id;
+    for id in [&elevated, &plain] {
+        workspace.begin_launch(id, LaunchMode::Fresh).unwrap();
+        workspace.close_session(id).unwrap();
+    }
+
+    workspace.reopen_closed(Some(&elevated)).unwrap();
+    assert!(matches!(
+        workspace.begin_launch(&elevated, LaunchMode::Resume),
+        Err(WorkspaceError::ResumeBlocked(ResumeBlock::Elevated { .. }))
+    ));
+    assert_eq!(
+        workspace.session(&elevated).unwrap().state,
+        SessionState::Dormant
+    );
+    // One that is not elevated runs its command again.
+    workspace.reopen_closed(Some(&plain)).unwrap();
+    workspace.begin_launch(&plain, LaunchMode::Resume).unwrap();
+    assert_eq!(block_of(&workspace, &plain), None);
+}
+
+#[test]
+fn a_reopened_session_is_saved_and_the_closed_ones_are_not() {
+    let folders = Folders::new();
+    let folder = folders.make("app");
+    let (kept, gone) = {
+        let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+        let kept = create(&workspace, SessionKind::Shell, &folder).id;
+        let gone = create(&workspace, SessionKind::Shell, &folder).id;
+        workspace.close_session(&kept).unwrap();
+        workspace.close_session(&gone).unwrap();
+        workspace.reopen_closed(Some(&kept)).unwrap();
+        workspace.shutdown();
+        (kept, gone)
+    };
+    let workspace = Workspace::open(quiet(Some(&folders.state_dir())));
+    assert_eq!(keys(&workspace), [kept]);
+    // What was closed is forgotten when termx quits.
+    assert_eq!(workspace.reopen_closed(Some(&gone)), None);
+}

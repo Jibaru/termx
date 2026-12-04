@@ -91,6 +91,14 @@ pub const RESUME_FAILURE_WINDOW: Duration = Duration::from_secs(30);
 /// seconds. See [`Workspace::terminal_exited`].
 const MTIME_PRECISION: Duration = Duration::from_secs(2);
 
+/// How long a closed session can be reopened ([`Workspace::reopen_closed`]).
+/// Its process ended when it was closed: reopening starts it again, the
+/// way a session restored from the last run is resumed.
+pub const REOPEN_WINDOW: Duration = Duration::from_secs(60);
+
+/// How many closed sessions are kept to be reopened, the most recent ones.
+pub const MAX_CLOSED: usize = 10;
+
 /// How many project keys are remembered for their order.
 const MAX_PROJECT_ORDER: usize = 200;
 
@@ -133,6 +141,8 @@ pub struct WorkspaceConfig {
     pub agent_check_interval: Duration,
     /// See [`RESUME_FAILURE_WINDOW`].
     pub resume_failure_window: Duration,
+    /// See [`REOPEN_WINDOW`].
+    pub reopen_window: Duration,
     /// The configuration directory of Claude Code as the sessions see it,
     /// to tell that a conversation is gone before resuming it: see
     /// [`resume::conversation_on_disk`]. `None` not to look, unless
@@ -184,6 +194,7 @@ impl WorkspaceConfig {
             working_silence_limit: WORKING_SILENCE_LIMIT,
             agent_check_interval: AGENT_CHECK_INTERVAL,
             resume_failure_window: RESUME_FAILURE_WINDOW,
+            reopen_window: REOPEN_WINDOW,
             claude_dir: None,
             claude_dir_from_shell: false,
             elevated: resume::process_is_elevated,
@@ -464,6 +475,50 @@ impl Entry {
     }
 }
 
+/// A session closed in this run, kept for a while to be reopened. See
+/// [`Workspace::reopen_closed`]. Never saved: it is gone when termx quits.
+struct Closed {
+    entry: Entry,
+    /// When it was closed.
+    at: Instant,
+    /// Where it was in the order of the sessions: the session after it,
+    /// the one before it, and its index, tried in that order.
+    next: Option<SessionKey>,
+    previous: Option<SessionKey>,
+    index: usize,
+    /// The pane that showed it.
+    pane: Option<PaneId>,
+}
+
+impl Entry {
+    /// The entry of a closed session, ready to be put back: dormant, and
+    /// deaf to its old terminal. The launch flags of its first start are
+    /// dropped (only those [`filter_resume_args`] kept are used again), and
+    /// whatever made it elevated stays.
+    fn revive(mut self) -> Self {
+        // Whatever the terminal it had still reports is not news.
+        self.generation += 1;
+        self.launch = None;
+        self.launch_args = None;
+        self.force_resume = false;
+        self.activity = Arc::default();
+        self.reset_agent();
+        self.session.state = SessionState::Dormant;
+        self.session.terminal_id = None;
+        self.session.live_cwd = None;
+        self.session.warning = None;
+        self
+    }
+}
+
+/// Forgets the closed sessions older than `window`, and all but the
+/// [`MAX_CLOSED`] most recent.
+fn prune_closed(closed: &mut Vec<Closed>, now: Instant, window: Duration) {
+    closed.retain(|entry| now.saturating_duration_since(entry.at) < window);
+    let excess = closed.len().saturating_sub(MAX_CLOSED);
+    closed.drain(..excess);
+}
+
 /// What is known of the start of a session whose script prints markers.
 struct Tracked {
     /// When it was started.
@@ -606,6 +661,8 @@ struct State {
     revision: u64,
     /// Starts as the mode of the store, and follows whether saving fails.
     persistence: PersistenceMode,
+    /// The sessions closed lately, the most recent last.
+    closed: Vec<Closed>,
 }
 
 impl State {
@@ -1296,6 +1353,7 @@ impl Workspace {
             window: persisted.window,
             revision: 0,
             persistence: store.mode().clone(),
+            closed: Vec::new(),
         };
         state.rank_new_projects();
         info!(
@@ -1949,11 +2007,13 @@ impl Workspace {
         key: &SessionKey,
         allowed: impl FnOnce(&Session) -> bool,
     ) -> Result<Option<u64>, WorkspaceError> {
+        let window = self.shared.config.reopen_window;
         let terminal = self.shared.mutate(|state, mutation| {
             let position = state.position(key)?;
             if !allowed(&state.entries[position].session) {
                 return Err(WorkspaceError::SessionRunning(key.clone()));
             }
+            let pane = state.layout.pane_of(key);
             let entry = state.entries.remove(position);
             if state.layout.remove_session(key) {
                 mutation.changes.layout = true;
@@ -1961,10 +2021,93 @@ impl Workspace {
             mutation.changes.removed.insert(key.clone());
             mutation.changes.session_order = true;
             mutation.persist_now = true;
-            Ok::<_, WorkspaceError>(entry.session.terminal_id)
+            let terminal = entry.session.terminal_id;
+            let now = Instant::now();
+            state.closed.push(Closed {
+                next: state
+                    .entries
+                    .get(position)
+                    .map(|next| next.session.id.clone()),
+                previous: position
+                    .checked_sub(1)
+                    .and_then(|index| state.entries.get(index))
+                    .map(|previous| previous.session.id.clone()),
+                index: position,
+                pane,
+                at: now,
+                entry,
+            });
+            prune_closed(&mut state.closed, now, window);
+            Ok::<_, WorkspaceError>(terminal)
         })?;
         info!(session = %key, "session removed");
         Ok(terminal)
+    }
+
+    /// Puts back a session closed less than [`REOPEN_WINDOW`] ago: `key`,
+    /// or the one closed last when `None`. It comes back where it was in
+    /// the order of the sessions, with its name, folder, kind and
+    /// conversation, shown in the pane that showed it if that pane is still
+    /// there and empty, else in the focused pane, which gets the focus.
+    ///
+    /// Its process ended when it was closed: it comes back
+    /// [`Dormant`](SessionState::Dormant), to be started with
+    /// [`begin_launch`](Self::begin_launch) in [`LaunchMode::Resume`],
+    /// under the same rules as a session restored from the last run (see
+    /// [`resume`]): the launch flags given for its first start are not
+    /// replayed, and an elevated command is never started again.
+    ///
+    /// Returns the session, or `None` when there is none to reopen.
+    pub fn reopen_closed(&self, key: Option<&SessionKey>) -> Option<Session> {
+        let window = self.shared.config.reopen_window;
+        let reopened = self.shared.mutate(|state, mutation| {
+            prune_closed(&mut state.closed, Instant::now(), window);
+            let index = match key {
+                Some(key) => state
+                    .closed
+                    .iter()
+                    .rposition(|closed| closed.entry.session.id == *key)?,
+                None => state.closed.len().checked_sub(1)?,
+            };
+            let closed = state.closed.remove(index);
+            let id = closed.entry.session.id.clone();
+            // Keys are never reused; a session with this one is not it.
+            if state.position(&id).is_ok() {
+                return None;
+            }
+            let at = |key: &SessionKey| {
+                state
+                    .entries
+                    .iter()
+                    .position(|entry| entry.session.id == *key)
+            };
+            let position = closed
+                .next
+                .as_ref()
+                .and_then(at)
+                .or_else(|| closed.previous.as_ref().and_then(at).map(|index| index + 1))
+                .unwrap_or_else(|| closed.index.min(state.entries.len()));
+            let entry = closed.entry.revive();
+            let session = entry.session.clone();
+            state.entries.insert(position, entry);
+            let pane = closed
+                .pane
+                .filter(|pane| matches!(state.layout.session_of(*pane), Ok(None)))
+                .unwrap_or_else(|| state.layout.focused());
+            // The pane exists: it is the focused one, or was just looked at.
+            let _ = state.layout.show(pane, Some(id.clone()));
+            let _ = state.layout.focus(pane);
+            mutation.changes.layout = true;
+            mutation.changes.session(&id);
+            mutation.changes.session_order = true;
+            mutation.persist_now = true;
+            Some(session)
+        });
+        if let Some(session) = &reopened {
+            info!(session = %session.id, kind = ?session.kind, "closed session reopened");
+            self.see_focused();
+        }
+        reopened
     }
 
     /// Prepares the start of a session and returns what to run. The
