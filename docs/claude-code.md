@@ -152,7 +152,7 @@ change made from termx moves them in the file. They are deprecated.
 ### Activity
 
 **Activity** (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd>,
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd> elsewhere, or the View menu)
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> elsewhere, or the View menu)
 lists the sessions that wait for you (a permission or a sign-in first, then
 the one waiting longest), those that failed, those done that you have not
 seen (the latest first), and those working that report how far along they

@@ -236,7 +236,7 @@ filters the sidebar: the sessions that wait, then those that work, then those
 done or failed, then all of them again; a chip at the top says which and how
 many, and a click on it shows everything. **Activity**
 (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> or
-<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>I</kbd>) lists in one place what needs
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) lists in one place what needs
 you, what failed, what finished unseen and what reports its progress, kept up
 to date; the arrows move, <kbd>Enter</kbd> opens the session.
 
@@ -295,7 +295,7 @@ same folder. Nothing printed or typed in a terminal is ever saved;
 | Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0       |
 | Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A       |
 | Filter the sidebar by activity         | Cmd+.             | Ctrl+Shift+.       |
-| Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+I       |
+| Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L       |
 | Show or hide the preview               | Shift+Cmd+P       | Ctrl+Shift+P       |
 | Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G       |
 | Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O       |

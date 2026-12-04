@@ -13,10 +13,10 @@ const CYCLE_FILTER = MAC
   ? chord({ key: ".", code: "Period", keyCode: 190 }, { meta: true })
   : chord({ key: ">", code: "Period", keyCode: 190 }, { ctrl: true, shift: true });
 
-/** Cmd+Shift+I (Ctrl+Shift+I elsewhere): the activity inbox. */
+/** Cmd+Shift+I (Ctrl+Shift+L elsewhere): the activity inbox. */
 const OPEN_INBOX = MAC
   ? chord({ key: "i", code: "KeyI", keyCode: 73 }, { meta: true, shift: true })
-  : chord({ key: "I", code: "KeyI", keyCode: 73 }, { ctrl: true, shift: true });
+  : chord({ key: "L", code: "KeyL", keyCode: 76 }, { ctrl: true, shift: true });
 
 /**
  * The filter of the sidebar and the activity inbox, end to end: a program
