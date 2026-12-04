@@ -489,7 +489,7 @@ fn a_deprecated_key_must_still_be_a_boolean_and_its_section_holds_nothing_else()
 
 #[test]
 fn a_change_from_termx_moves_the_deprecated_keys_and_old_tools_still_work() {
-    let text = "# Mine.\n[notifications]\nenabled = false # quiet\n";
+    let text = "# Mine.\n[notifications]\n# Meetings all day.\nenabled = false # quiet\n\n# Tell me.\non_done = true\n";
     let changed = apply_to_text(
         text,
         &[PatchOp::Set {
@@ -501,11 +501,23 @@ fn a_change_from_termx_moves_the_deprecated_keys_and_old_tools_still_work() {
     )
     .unwrap();
     assert!(!changed.contains("[notifications]"), "{changed}");
-    assert!(changed.contains("waiting_notify = false"), "{changed}");
+    // The comments above a key and after its value go with it.
+    assert!(
+        changed.contains("# Meetings all day.\nwaiting_notify = false # quiet\n"),
+        "{changed}"
+    );
+    assert!(
+        changed.contains("# Tell me.\ndone_notify = true\n"),
+        "{changed}"
+    );
+    // The second key that replaces one is plain.
+    assert!(changed.contains("\nerror_notify = true\n"), "{changed}");
+    assert_eq!(changed.matches("# Tell me.").count(), 1, "{changed}");
     assert!(changed.contains("# Mine.\n"), "{changed}");
     let parsed = parse_config(&changed, MAC);
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
-    assert!(!parsed.config.unwrap().alerts.waiting_notify);
+    let alerts = parsed.config.unwrap().alerts;
+    assert!(!alerts.waiting_notify && alerts.done_notify && alerts.error_notify);
 
     // A tool that knows only the old key sets the new ones.
     let changed = apply_to_text(
@@ -520,6 +532,30 @@ fn a_change_from_termx_moves_the_deprecated_keys_and_old_tools_still_work() {
     .unwrap();
     let alerts = parse_config(&changed, MAC).config.unwrap().alerts;
     assert!(!alerts.done_notify && !alerts.error_notify);
+}
+
+#[test]
+fn a_deprecated_key_reads_as_the_key_that_replaced_it() {
+    let config = parse_config(
+        "[alerts]\nwaiting_notify = false\ndone_notify = true\n",
+        MAC,
+    )
+    .config
+    .unwrap();
+    assert_eq!(
+        get_value(&config, "notifications.enabled"),
+        Some(json!(false))
+    );
+    assert_eq!(
+        get_value(&config, "notifications.on_done"),
+        Some(json!(true))
+    );
+    assert_eq!(
+        get_value(&config, "notifications"),
+        Some(json!({ "enabled": false, "on_done": true }))
+    );
+    assert_eq!(get_value(&config, "notifications.nope"), None);
+    assert_eq!(get_value(&config, "nope"), None);
 }
 
 // --- Writing ------------------------------------------------------------------

@@ -133,14 +133,20 @@ pub fn move_deprecated(doc: &mut DocumentMut) -> Vec<&'static str> {
         let Some((section, name)) = old.split_once('.') else {
             continue;
         };
-        let Some(value) = doc
+        // The comments above the key, and after its value, go with it.
+        let Some((key_decor, value)) = doc
             .get(section)
             .and_then(toml_edit::Item::as_table_like)
-            .and_then(|table| table.get(name))
-            .and_then(toml_edit::Item::as_bool)
+            .and_then(|table| table.get_key_value(name))
+            .and_then(|(key, item)| {
+                let value = item.as_value()?;
+                value.as_bool()?;
+                Some((key.leaf_decor().clone(), value.clone()))
+            })
         else {
             continue;
         };
+        let mut decorated = true;
         for new_key in *new_keys {
             let Some((new_section, new_name)) = new_key.split_once('.') else {
                 continue;
@@ -149,13 +155,28 @@ pub fn move_deprecated(doc: &mut DocumentMut) -> Vec<&'static str> {
                 doc.insert(new_section, toml_edit::Item::Table(toml_edit::Table::new()));
                 created = Some(new_section.to_owned());
             }
-            if let Some(table) = doc
-                .get_mut(new_section)
-                .and_then(toml_edit::Item::as_table_like_mut)
-                && table.get(new_name).is_none()
-            {
-                table.insert(new_name, toml_edit::value(value));
+            let Some(item) = doc.get_mut(new_section) else {
+                continue;
+            };
+            if item.get(new_name).is_some() {
+                continue;
             }
+            // The first key that replaces it takes its comments; the
+            // others are plain.
+            let mut moved = value.clone();
+            if !decorated {
+                moved.decor_mut().clear();
+            }
+            if let Some(table) = item.as_table_mut() {
+                let mut key = toml_edit::Key::new(new_name);
+                if decorated {
+                    *key.leaf_decor_mut() = key_decor.clone();
+                }
+                table.insert_formatted(&key, toml_edit::Item::Value(moved));
+            } else if let Some(table) = item.as_table_like_mut() {
+                table.insert(new_name, toml_edit::Item::Value(moved));
+            }
+            decorated = false;
         }
         if let Some(table) = doc
             .get_mut(section)
