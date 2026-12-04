@@ -367,7 +367,8 @@ fn decode_base64(input: &[u8]) -> Option<Vec<u8>> {
 
 /// `text` as it may be shown outside the terminal: without the characters
 /// that reorder or hide text (bidirectional overrides and isolates,
-/// zero-width characters, line and paragraph separators), and cut to
+/// zero-width and invisible characters, soft hyphens, fillers, variation
+/// selectors, tag characters, line and paragraph separators), and cut to
 /// `max_chars` characters with an ellipsis.
 #[must_use]
 pub fn display_text(text: &str, max_chars: usize) -> String {
@@ -377,12 +378,20 @@ pub fn display_text(text: &str, max_chars: usize) -> String {
             !is_control(c)
                 && !matches!(
                     c,
-                    '\u{061c}'
+                    '\u{00ad}'
+                        | '\u{034f}'
+                        | '\u{061c}'
+                        | '\u{180e}'
                         | '\u{200b}'..='\u{200f}'
                         | '\u{2028}'..='\u{202e}'
                         | '\u{2060}'..='\u{206f}'
+                        | '\u{3164}'
+                        | '\u{fe00}'..='\u{fe0f}'
                         | '\u{feff}'
+                        | '\u{ffa0}'
                         | '\u{fff9}'..='\u{fffb}'
+                        | '\u{e0000}'..='\u{e007f}'
+                        | '\u{e0100}'..='\u{e01ef}'
                 )
         })
         .collect();
@@ -675,6 +684,13 @@ mod tests {
     #[test]
     fn text_shown_outside_the_terminal_is_disarmed_and_cut() {
         assert_eq!(display_text("a\u{202e}b\u{200b}c\u{2066}d", 10), "abcd");
+        assert_eq!(
+            display_text(
+                "p\u{ad}a\u{34f}s\u{180e}s\u{3164}w\u{fe0f}o\u{e0041}r\u{e0100}d",
+                20
+            ),
+            "password"
+        );
         assert_eq!(display_text("abcdef", 4), "abc\u{2026}");
         assert_eq!(display_text("abc", 3), "abc");
     }
