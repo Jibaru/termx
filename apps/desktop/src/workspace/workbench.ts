@@ -1,3 +1,4 @@
+import { type ActivityFilter, nextFilter } from "../attention/activity";
 import { attentionQueue } from "../attention/agent";
 import { AttentionMonitor } from "../attention/monitor";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
@@ -78,7 +79,9 @@ export type DialogState =
   /** Asks before removing the Claude Code integration. */
   | { kind: "claudeRemove" }
   /** The settings: `config.toml`, as a form. */
-  | { kind: "settings"; section?: string };
+  | { kind: "settings"; section?: string }
+  /** The activity inbox: what needs the user, failed, finished or works. */
+  | { kind: "activity" };
 
 /** Something said once: `id` tells two equal texts apart. */
 export interface Message {
@@ -101,6 +104,8 @@ export interface UiState {
   announcement: Message | null;
   /** A short hint on screen, such as "No session needs you right now". */
   hint: Message | null;
+  /** Which sessions the sidebar shows, by what they do. */
+  activityFilter: ActivityFilter;
 }
 
 const INITIAL_UI: UiState = {
@@ -112,6 +117,7 @@ const INITIAL_UI: UiState = {
   restoreDismissed: false,
   announcement: null,
   hint: null,
+  activityFilter: "all",
 };
 
 export interface WorkbenchOptions {
@@ -226,6 +232,21 @@ export class Workbench {
     this.setUi({
       dialog: section === undefined ? { kind: "settings" } : { kind: "settings", section },
     });
+  };
+
+  /** Opens the activity inbox. */
+  openActivity = (): void => {
+    this.setUi({ dialog: { kind: "activity" } });
+  };
+
+  /** The next filter of the sidebar: all, waiting, working, done or failed. */
+  cycleActivityFilter = (): void => {
+    this.setUi({ activityFilter: nextFilter(this.ui.activityFilter) });
+  };
+
+  /** Shows every session in the sidebar again. */
+  clearActivityFilter = (): void => {
+    if (this.ui.activityFilter !== "all") this.setUi({ activityFilter: "all" });
   };
 
   /** Keeps the width the sidebar was dragged to, in `config.toml`. */
@@ -608,6 +629,22 @@ export class Workbench {
         return;
       }
     }
+  };
+
+  /**
+   * Opens a session from the activity inbox: closes it, shows the session
+   * and marks it seen, even when it is already in the focused pane (a
+   * `done` or an `error` is then dimmed).
+   */
+  openFromActivity = async (id: SessionId): Promise<void> => {
+    if (this.ui.dialog.kind === "activity") this.setUi({ dialog: { kind: "none" } });
+    const workspace = this.current;
+    if (!workspace || !this.session(id)) return;
+    if (paneOfSession(workspace.layout, id) === workspace.layout.focused) {
+      // Focusing the focused pane again is how the user says they saw it.
+      await this.run("focus-pane", () => this.backend.focusPane(workspace.layout.focused));
+    }
+    await this.activate(id);
   };
 
   /** The user clicked a notification about `id`: show it, or say it is gone. */
