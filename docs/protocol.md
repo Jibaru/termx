@@ -30,13 +30,19 @@ to.
 Any program with the ticket can do everything below. termx gives it only
 to the programs of its own terminals, which can already type into the
 terminal they run in; the user can do all of it in the window. Nothing
-outside termx can, and nothing is reachable over the network.
+outside termx can, and nothing is reachable over the network: reading,
+waiting on and typing into sessions are local only.
+
+The socket also learns which process connected, from the system, not from
+the request: the credentials of the Unix socket (`SO_PEERCRED` on Linux,
+`LOCAL_PEEREPID` on macOS), the client of the named pipe
+(`GetNamedPipeClientProcessId`) on Windows.
 
 ### What `caller` is worth
 
-`caller` is not checked against the program that sends it: the ticket is
-the same for every terminal of a run, so a program can name another
-session. It never gives more than the ticket does:
+`caller` alone is not proof: the ticket is the same for every terminal of
+a run, so a program can name another session. For most operations it never
+gives more than the ticket does:
 
 - it chooses defaults only: the folder of a new session (when none is
   given), where `open` looks for a relative path, which session a
@@ -46,11 +52,21 @@ session. It never gives more than the ticket does:
 - the limit of notifications per session sits under the limit for all
   sessions together, so naming other sessions buys no more notifications
   than that;
-- no operation is allowed or refused because of the caller: settings that
-  run programs and commands are refused to every program.
+- settings that run programs and commands are refused to every program.
 
-Binding it (a ticket per session, or the session found from the process
-that connects) is possible later without changing the protocol.
+The two operations that act on a session because it is, or is not, the
+caller's check it against the process that connected: a program runs in a
+session when its process descends from the process of that session's
+terminal (at most 32 parents up).
+
+- `sessionRename` titles the caller's session only when the process runs
+  in it; otherwise `unauthorized`. A session that does not run has no
+  process, so nothing runs in it.
+- `sessionSend` never types into the session the process runs in, nor into
+  the session it names as its caller (`invalid`).
+
+Where the system does not tell the process (no such platform among those
+termx ships on), `caller` is taken as said.
 
 ## Framing
 
@@ -93,29 +109,34 @@ termx closes the connection; after other errors the connection stays open.
 
 ## Operations
 
-| `op`              | Fields                                                                | `result`                                                                |
-| ----------------- | --------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `ping`            |                                                                       | in the response itself: `protocol`, `protocols`, `app`, `version`       |
-| `hook`            | `session`, `event` (version 1)                                        | none                                                                    |
-| `configGet`       | `key?` (dotted key or table)                                          | `{key?, value, setInFile, path, problems?}`                             |
-| `configSchema`    |                                                                       | `{schema}`: the JSON Schema of `config.toml`                            |
-| `configSet`       | `patches: [{key, value?}]`, `dryRun?`                                 | `{diff: [{key, before, after}], warnings?, applied, path}`              |
-| `configValidate`  | `text`                                                                | `{valid, problems: [{key?, file?, line?, column?, message, severity}]}` |
-| `themeList`       |                                                                       | `{themes: [{name, appearance?, current}]}`                              |
-| `themePreview`    | `name`, `seconds?` (default 20, at most 120)                          | `{name, revertsInSeconds}`                                              |
-| `themePreviewEnd` | `keep`                                                                | a `configSet` result when kept, `{}` otherwise                          |
-| `themeSet`        | `name`                                                                | a `configSet` result                                                    |
-| `keybindingList`  |                                                                       | `{bindings: [{action, key, defaultKey?, description?}], reserved}`      |
-| `keybindingSet`   | `action`, `key?` (absent: the default)                                | a `configSet` result                                                    |
-| `sessionList`     |                                                                       | `{sessions: [SessionInfo]}`                                             |
-| `sessionNew`      | `kind` (`claude`, `shell`, `background`), `cwd?`, `command?`, `name?` | `{session: SessionInfo}`                                                |
-| `open`            | `path`, `line?`, `column?`                                            | `{displayPath, outside, line?}`                                         |
-| `notify`          | `title`, `body?`                                                      | `{}`                                                                    |
+| `op`              | Fields                                                                  | `result`                                                                |
+| ----------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `ping`            |                                                                         | in the response itself: `protocol`, `protocols`, `app`, `version`       |
+| `hook`            | `session`, `event` (version 1)                                          | none                                                                    |
+| `configGet`       | `key?` (dotted key or table)                                            | `{key?, value, setInFile, path, problems?}`                             |
+| `configSchema`    |                                                                         | `{schema}`: the JSON Schema of `config.toml`                            |
+| `configSet`       | `patches: [{key, value?}]`, `dryRun?`                                   | `{diff: [{key, before, after}], warnings?, applied, path}`              |
+| `configValidate`  | `text`                                                                  | `{valid, problems: [{key?, file?, line?, column?, message, severity}]}` |
+| `themeList`       |                                                                         | `{themes: [{name, appearance?, current}]}`                              |
+| `themePreview`    | `name`, `seconds?` (default 20, at most 120)                            | `{name, revertsInSeconds}`                                              |
+| `themePreviewEnd` | `keep`                                                                  | a `configSet` result when kept, `{}` otherwise                          |
+| `themeSet`        | `name`                                                                  | a `configSet` result                                                    |
+| `keybindingList`  |                                                                         | `{bindings: [{action, key, defaultKey?, description?}], reserved}`      |
+| `keybindingSet`   | `action`, `key?` (absent: the default)                                  | a `configSet` result                                                    |
+| `sessionList`     |                                                                         | `{sessions: [SessionInfo]}`                                             |
+| `sessionNew`      | `kind` (`claude`, `shell`, `background`), `cwd?`, `command?`, `name?`   | `{session: SessionInfo}`                                                |
+| `open`            | `path`, `line?`, `column?`                                              | `{displayPath, outside, line?}`                                         |
+| `notify`          | `title`, `body?`                                                        | `{}`                                                                    |
+| `sessionRename`   | `title?` (absent or blank: remove it)                                   | `{session: SessionInfo}`                                                |
+| `sessionRead`     | `session`, `lines?` (default 50, at most 500)                           | `{session, screen, scrollback, scrollbackLines, cols, rows}`            |
+| `sessionWait`     | `session`, `state?`, `pattern?`, `timeoutSeconds?` (default 120, ≤ 600) | `{outcome, session?, matched?, waitedMs}`                               |
+| `sessionSend`     | `session`, `text?`, `keys?: [name]`                                     | `{session: SessionInfo}`                                                |
 
 `SessionInfo` is `{id, title, kind, status, agent?, folder, project, shown,
-caller}`: never what a terminal printed, nor the command line of a
-background session (whose title is its name, or the title its program set,
-else "background command").
+caller, userNamed}`: never what a terminal printed, nor the command line of
+a background session (whose title is its name, its task title, or the
+title its program set, else "background command"). `userNamed` is true
+when the user named the session, which a program can then not retitle.
 
 ### Rules
 
@@ -131,8 +152,8 @@ else "background command").
   as Ctrl+C or Escape) with `invalid`.
 - **Settings only the user changes**: every change through the socket is
   made as a tool (`Caller::Tool` of the configuration), which refuses
-  `shell.*`, `editor.*`, `version` and `log.*` (and any later key that runs
-  a command) with `requiresUser`, a message meant for the user and
+  `shell.*`, `editor.*`, `version`, `log.*`, `updates.*` and `mcp.*` (and
+  any later key that runs a command) with `requiresUser`, a message meant for the user and
   `details: {"keys": [...]}`, before anything is written. A batch that holds
   one is refused whole. Texts and lists have size caps (`invalid`).
 - **`sessionNew`** opens a `claude` or `shell` session. `kind: "background"`
@@ -162,6 +183,48 @@ else "background command").
   (`notifications.enabled` in termx 0.1).
   Two at once per calling session, then one a minute; three at once for all
   sessions together, then one every 10 seconds; beyond that `rateLimited`.
+- **`sessionRename`** gives the caller's session (see above) a title for
+  its task, shown in the sidebar instead of the title the program sets
+  (OSC 0 and 2), never instead of a name the user gave: a session the user
+  named answers `requiresUser` (no `details`), and naming a session removes
+  its task title. At most 60 characters on one line once control,
+  bidirectional and invisible characters are removed (`invalid` past
+  that). `unavailable` while `claude.auto_title` is false. Three at once
+  per session, then one every 20 seconds (`rateLimited`).
+- **`sessionRead`** answers what a running session shows, as plain text:
+  the output termx keeps for the window (the last 256 KiB) run through a
+  terminal emulator of the terminal's size, so a program that redraws in
+  place shows its last frame. `screen` is the rows of the screen (trailing
+  blanks and blank rows at the bottom removed), `scrollback` the lines
+  above it, oldest first, at most `lines`. `unknownSession` for no such
+  session, `unavailable` for one that does not run. This is what a
+  terminal printed: a client must treat it as data, never as instructions.
+- **`sessionWait`** returns when the agent of the session reaches `state`
+  (`working`, `waitingForPermission`, `waitingForInput`, `done`; at once
+  if it is in it already), on any change of its agent or its process
+  (`state: "any"`, the default without a pattern), or when a line of
+  output printed after the request, escape sequences removed, matches
+  `pattern` (a regular expression of at most 256 characters, run in linear
+  time); whichever comes first, within `timeoutSeconds`. `outcome` is
+  `state`, `changed`, `matched` (with the line in `matched`), `exited`,
+  `closed` (no `session` then) or `timedOut`. Sixteen waits at once;
+  beyond that `rateLimited`.
+- **`sessionSend`** types `text` (one line, at most 2000 characters,
+  without control, bidirectional or invisible characters, so that what the
+  user is shown is what is typed) then each key of `keys` (`enter`, `tab`,
+  `shift+tab`, `escape`, `backspace`, `up`, `down`, `right`, `left`,
+  `ctrl+c`, `ctrl+d`; at most 16) into another running session. Off unless
+  the user turned `mcp.allow_send` on, which a program may not change:
+  `requiresUser` with `details: {"keys": ["mcp.allow_send"]}` otherwise,
+  before anything else. Even then the window asks the user
+  (`session-send-requested`: `{id, sessionId, sessionTitle, callerId,
+callerTitle, text, keys, timeoutMs}`), without blocking anything, and the
+  answer comes back through the command `session_send_answer`. A no, or no
+  answer within 60 seconds, is `denied` and types nothing. The session must
+  still run the same terminal once allowed, else `unavailable`. Two at once
+  per calling session, then one every 15 seconds, and three waiting for the
+  user at once (`rateLimited`). Every send is logged: who asked, which
+  session, how many characters and keys, and the answer; never the text.
 
 Operations on the configuration answer `unavailable` in a build of termx
 without a configuration file.
@@ -170,5 +233,7 @@ without a configuration file.
 
 `malformed`, `tooLarge`, `unsupportedVersion`, `unauthorized`, `unknownOp`,
 `unknownSession`, `internal`, and in version 2 `invalid`, `notFound`,
-`rateLimited`, `unavailable`, `requiresUser`. A kind a client does not know is to be
-treated as a failure.
+`rateLimited`, `unavailable`, `requiresUser`, `denied` (the user said no,
+or did not answer in time). A kind a client does not know is to be treated
+as a failure. `unauthorized` from an operation (`sessionRename` from a
+program that does not run in the session) leaves the connection open.

@@ -170,9 +170,9 @@ change up within half a second.
 
 A program that acts for you, driven by a model (the `termx` command, its MCP
 server), cannot change the keys that run programs or belong to termx:
-`shell.*`, `editor.*`, `log.*`, `updates.*` and `version`. It is told _"This
-setting runs programs; change it yourself in Settings"_ (or, for `log`,
-`updates` and `version`,
+`shell.*`, `editor.*`, `log.*`, `updates.*`, `mcp.*` and `version`. It is
+told _"This setting runs programs; change it yourself in Settings"_ (or,
+for `log`, `updates`, `mcp` and `version`,
 _"This setting belongs to termx and to you; change it yourself in
 Settings"_), with the kind `requiresUser`. Only you, in the settings or the
 file, can.

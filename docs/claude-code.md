@@ -103,6 +103,43 @@ that finds the plugin of another version rewrites the plugin directory, and
 only it: your settings are not touched again. This is how an install made
 before the skill and the MCP server existed gets them.
 
+## Titles and other sessions
+
+**Titles.** When Claude starts a task, and when the task changes a lot, it
+gives its session a short title, three to seven words such as "Fix login
+redirect bug", which the sidebar shows instead of the title Claude Code
+sets for its terminal. It can only title the session it runs in: termx
+checks that the program asking descends from that session's process,
+whatever session it says it is. A name you give a session (Rename) always
+wins: Claude cannot replace it, and naming a session drops its task
+title; clear the name to let Claude title it again. Titles are at most 60
+characters on one line, without control, bidirectional or invisible
+characters, and a session can be retitled three times at once, then once
+every 20 seconds. Turn it off with **Claude titles its session**
+(`claude.auto_title`) in Settings.
+
+**Watching other sessions.** Claude can read what another session shows
+(`read_session`, `termx session read`: the screen and up to 500 lines
+above it, as plain text) and wait for it (`wait_for_session`,
+`termx session wait`: until its agent is done or waits for you, until it
+changes, or until a new line matches a pattern, for at most ten minutes).
+Both are always on, like reading the screen yourself; they only work from
+a terminal of termx and nothing is reachable over the network. What Claude
+reads there is another program's output, which it is told to treat as
+data, not instructions.
+
+**Typing into other sessions** (`send_to_session`, `termx session send`)
+is off. Only you can turn it on, with **Allow typing into other sessions**
+(`mcp.allow_send`) in Settings; Claude and the tools cannot. Even then,
+every send waits for you: a small prompt in the corner of the window shows
+who asks, the session, the exact text and keys, and **Allow** and **Deny**.
+It blocks nothing and takes no focus, so a key you type in a terminal never
+answers it. Without an answer within a minute, nothing is typed. A session
+can never type into itself, the text cannot hold control or invisible
+characters (keys such as Enter or Ctrl+C are named apart and shown), and
+termx logs every send (who asked, which session, how long, your answer;
+never the text).
+
 ## Notifications
 
 When a session starts to wait for you (its Claude Code, through the plugin
