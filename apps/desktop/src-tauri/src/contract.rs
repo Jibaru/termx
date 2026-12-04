@@ -754,6 +754,7 @@ fn contract() -> Value {
                 DiagnosticKind::Syntax,
                 DiagnosticKind::Invalid,
                 DiagnosticKind::UnknownKey,
+                DiagnosticKind::Deprecated,
                 DiagnosticKind::Keybinding,
                 DiagnosticKind::Theme,
                 DiagnosticKind::Contrast,

@@ -99,12 +99,26 @@ impl Records {
     }
 
     /// Drops the `working` and `blocked` records: the process they belong
-    /// to exited, or a new shell prompt started. Returns whether any was
-    /// dropped.
+    /// to is gone. Returns whether any was dropped.
     pub fn end_activity(&mut self) -> bool {
         let before = self.records.len();
         self.records
             .retain(|_, record| !matches!(record.report.state, State::Working | State::Blocked));
+        self.records.len() != before
+    }
+
+    /// Drops the `working`, `blocked` and `idle` records: a new shell
+    /// prompt started, so the program that reported them is no longer in
+    /// the foreground. What finished stays until the user has seen it.
+    /// Returns whether any was dropped.
+    pub fn end_prompt(&mut self) -> bool {
+        let before = self.records.len();
+        self.records.retain(|_, record| {
+            !matches!(
+                record.report.state,
+                State::Working | State::Blocked | State::Idle
+            )
+        });
         self.records.len() != before
     }
 
@@ -338,6 +352,20 @@ mod tests {
         assert!(records.end_process());
         let left: Vec<&str> = records.records.keys().map(String::as_str).collect();
         assert_eq!(left, ["c", "d"]);
+    }
+
+    #[test]
+    fn a_new_prompt_also_drops_idle() {
+        let mut records = Records::default();
+        records.apply(&report("a", State::Working));
+        records.apply(&report("b", State::Blocked));
+        records.apply(&report("c", State::Done));
+        records.apply(&report("d", State::Error));
+        records.apply(&report("e", State::Idle));
+        assert!(records.end_prompt());
+        let left: Vec<&str> = records.records.keys().map(String::as_str).collect();
+        assert_eq!(left, ["c", "d"]);
+        assert!(!records.end_prompt());
     }
 
     #[test]

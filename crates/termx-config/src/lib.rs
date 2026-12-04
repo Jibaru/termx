@@ -94,7 +94,7 @@ pub use self::load::{
     Effective, Outcome, ThemeListing, Themes, list_themes, load, load_text, parse_config,
 };
 pub use self::paths::ConfigPaths;
-pub use self::schema::{CURRENT_VERSION, Config};
+pub use self::schema::{CURRENT_VERSION, Config, DEPRECATED_KEYS};
 pub use self::service::{ConfigService, SHUTDOWN_WAIT, Snapshot};
 pub use self::theme::ResolvedTheme;
 pub use self::validate::{Diagnostic, DiagnosticKind, Severity};
@@ -242,10 +242,43 @@ fn add_order(root: &mut Json, pointer: Option<String>, defaults: &dyn toml_edit:
 
 /// The value of the dotted `key` (`font.size`) in `config`, as JSON.
 #[must_use]
+///
+/// A key of [`DEPRECATED_KEYS`] reads as the first key that replaced it
+/// (see [`deprecated_value`]), so that a tool of an older termx reads back
+/// what it wrote.
 pub fn get_value(config: &Config, key: &str) -> Option<Json> {
-    let mut value = serde_json::to_value(config).ok()?;
+    let json = serde_json::to_value(config).ok()?;
+    let mut value = &json;
     for part in key.split('.') {
-        value = value.get(part)?.clone();
+        match value.get(part) {
+            Some(next) => value = next,
+            None => return deprecated_value(&json, key),
+        }
     }
-    Some(value)
+    Some(value.clone())
+}
+
+/// The value of the deprecated `key` in `config` (the configuration as
+/// JSON): that of the first key that replaced it, or for a section of
+/// deprecated keys (`notifications`), each of them so read. `None` when
+/// `key` is not deprecated.
+#[must_use]
+pub fn deprecated_value(config: &Json, key: &str) -> Option<Json> {
+    let read = |new_key: &str| {
+        let (section, name) = new_key.split_once('.')?;
+        config.get(section)?.get(name).cloned()
+    };
+    if let Some((_, new_keys)) = DEPRECATED_KEYS.iter().find(|(old, _)| *old == key) {
+        return read(new_keys.first()?);
+    }
+    let mut section = serde_json::Map::new();
+    for (old, new_keys) in DEPRECATED_KEYS {
+        if let Some((old_section, name)) = old.split_once('.')
+            && old_section == key
+            && let Some(value) = new_keys.first().and_then(|new_key| read(new_key))
+        {
+            section.insert(name.to_owned(), value);
+        }
+    }
+    (!section.is_empty()).then_some(Json::Object(section))
 }

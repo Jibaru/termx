@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import { filterSidebar } from "../attention/activity";
 import { agentShown, isWaiting } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
@@ -19,6 +20,13 @@ import { ChevronIcon, PlusIcon } from "../icons/glyphs";
 import { Menu, type MenuItem } from "./Menu";
 import { groupElementId, rowElementId } from "./elementIds";
 import { type RowActions, SessionRow } from "./SessionRow";
+
+/** What the sidebar says when a filter leaves nothing to show. */
+const EMPTY_FILTER: Record<"waiting" | "working" | "finished", string> = {
+  waiting: "No session needs you right now.",
+  working: "No session is working.",
+  finished: "No session is done or failed.",
+};
 
 /** The key of the background section, among the keys of project groups. */
 const BACKGROUND = "\u0000background";
@@ -57,7 +65,13 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const workbench = useWorkbench();
   const ui = useUi();
   const agentsShown = useAgentsReported();
-  const model = useMemo(() => buildSidebar(workspace), [workspace]);
+  const filter = ui.activityFilter;
+  const filtering = filter !== "all";
+  // The filter only hides rows: the groups keep their order.
+  const model = useMemo(
+    () => filterSidebar(buildSidebar(workspace), filter, agentsShown),
+    [workspace, filter, agentsShown],
+  );
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set(readPref(COLLAPSED_PREF, [], isStringArray)),
   );
@@ -217,6 +231,12 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
 
   const startSessionDrag = (event: DragEvent, id: SessionId, siblings: SessionId[]) => {
     event.stopPropagation();
+    // A filtered list hides sessions: dropping among what is left would
+    // place a session somewhere the user cannot see.
+    if (filtering) {
+      event.preventDefault();
+      return;
+    }
     event.dataTransfer.effectAllowed = "move";
     // Some engines only start a drag that carries data.
     event.dataTransfer.setData("text/plain", id);
@@ -225,6 +245,10 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   };
 
   const startProjectDrag = (event: DragEvent, key: string) => {
+    if (filtering) {
+      event.preventDefault();
+      return;
+    }
     event.dataTransfer.effectAllowed = "move";
     event.dataTransfer.setData("text/plain", key);
     setDrag({ type: "project", key, keys: model.groups.map((group) => group.project.key) });
@@ -484,6 +508,14 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
     );
   };
 
+  if (filter !== "all" && sections.length === 0) {
+    return (
+      <p className="sidebar-empty" data-testid="activity-filter-empty">
+        {EMPTY_FILTER[filter]}
+      </p>
+    );
+  }
+
   return (
     <>
       <ul
@@ -531,7 +563,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
             >
               <div
                 className="group-header"
-                draggable={!isBackground}
+                draggable={!isBackground && !filtering}
                 onClick={() => {
                   setCursor(key);
                   toggle(section.key);

@@ -268,6 +268,20 @@ pub const ACTIONS: &[Action] = &[
         None,
     ),
     global(
+        "cycle_activity_filter",
+        "cycleActivityFilter",
+        "Filter the sidebar: all, waiting, working, done or failed",
+        Some("cmd+period"),
+        Some("ctrl+shift+period"),
+    ),
+    global(
+        "open_activity",
+        "openActivity",
+        "Open the activity inbox",
+        Some("cmd+shift+i"),
+        Some("ctrl+shift+l"),
+    ),
+    global(
         "open_settings",
         "openSettings",
         "Open the settings",

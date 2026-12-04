@@ -121,7 +121,10 @@
 //!   answers the terminal gives to programs on its own), or acted on the
 //!   layout while it was in the focused pane. They are then shown dimmed
 //!   ([`AgentState::seen`]) and ask for nothing, until the next report.
-//! - **`idle`** stays until it is replaced, and goes with the process.
+//! - **`idle`** stays until it is replaced, and goes with the process or
+//!   when a new shell prompt starts. An `idle` alone never hides a wait
+//!   the hooks report: it only speaks for the session while the hooks say
+//!   nothing louder.
 //! - A full reset of the terminal (`ESC c`) removes every record.
 //! - Stopping or starting the session again forgets everything.
 //!
@@ -540,7 +543,7 @@ impl Agent {
                 }
                 Event::Status(Err(_), _) => {}
                 Event::PromptStart => {
-                    self.records.end_activity();
+                    self.records.end_prompt();
                     self.hooks.prompt_started();
                 }
                 Event::FullReset => {
@@ -632,10 +635,26 @@ impl Agent {
     /// `error` the user has already seen. The hooks are then only used for
     /// what the protocol cannot say: the conversation and the process of
     /// Claude Code.
+    ///
+    /// An `idle` alone never hides what the hooks say when they say the
+    /// agent waits for the user (a permission, an answer, a sign-in): a
+    /// stray `idle` left by some other program must not swallow a wait.
     fn records_rule(&self) -> bool {
-        self.records.summary().is_some_and(|summary| {
-            !(summary.seen && matches!(summary.state, State::Done | State::Error))
-        })
+        self.records
+            .summary()
+            .is_some_and(|summary| match summary.state {
+                State::Done | State::Error => !summary.seen,
+                State::Idle => !self.hooks.state().is_some_and(|state| {
+                    !state.stale
+                        && matches!(
+                            state.status,
+                            AgentStatus::WaitingForPermission
+                                | AgentStatus::WaitingForInput
+                                | AgentStatus::WaitingForAuth
+                        )
+                }),
+                State::Working | State::Blocked => true,
+            })
     }
 
     /// Recomputes the state shown. Returns whether it changed.
@@ -1399,6 +1418,59 @@ mod tests {
         assert!(!agent.needs_checks());
         assert!(!agent.check(1_000_000, 5_010, Duration::from_millis(100), |_| true));
         assert_eq!(shown(&agent), Some(Idle));
+    }
+
+    #[test]
+    fn a_stray_idle_never_hides_a_wait_the_hooks_report() {
+        // Regression: a program said idle for a part of its work, the
+        // shell printed a prompt, and Claude Code asked for permission.
+        let mut agent = Agent::default();
+        agent.apply_status(&[osc("id=tool:state=idle")], 1_000);
+        assert_eq!(shown(&agent), Some(Idle));
+        agent.apply_status(&[Event::PromptStart], 1_100);
+        // The new prompt drops the idle.
+        assert_eq!(shown(&agent), None);
+        agent.apply_hook(&event("PermissionRequest", 1_200), 1_200);
+        let state = agent.state().unwrap();
+        assert_eq!(
+            (state.status, state.source),
+            (WaitingForPermission, AgentSource::Hooks)
+        );
+    }
+
+    #[test]
+    fn an_idle_alone_gives_way_to_any_wait_of_the_hooks() {
+        for (hook, expected) in [
+            (event("PermissionRequest", 1_200), WaitingForPermission),
+            (
+                tool("PreToolUse", "AskUserQuestion", 1_200),
+                WaitingForInput,
+            ),
+            (event("StopFailure", 1_200), WaitingForInput),
+        ] {
+            let mut agent = Agent::default();
+            // No prompt in between: the idle is still there.
+            agent.apply_status(&[osc("id=tool:state=idle")], 1_000);
+            agent.apply_hook(&hook, 1_200);
+            let state = agent.state().unwrap();
+            assert_eq!((state.status, state.source), (expected, AgentSource::Hooks));
+            // Once the wait ends, the idle speaks again.
+            agent.apply_hook(&event("PostToolUse", 1_300), 1_300);
+            assert_eq!(shown(&agent), Some(Idle));
+        }
+        // An idle still hides work and a done of the hooks.
+        let mut agent = Agent::default();
+        agent.apply_status(&[osc("state=idle")], 1_000);
+        agent.apply_hook(&event("Stop", 1_200), 1_200);
+        assert_eq!(shown(&agent), Some(Idle));
+        // Anything louder than idle in the records still rules.
+        agent.apply_hook(&event("PermissionRequest", 1_300), 1_300);
+        agent.apply_status(&[osc("id=job:state=working")], 1_400);
+        let state = agent.state().unwrap();
+        assert_eq!(
+            (state.status, state.source),
+            (Working, AgentSource::ProgramStatus)
+        );
     }
 
     #[test]

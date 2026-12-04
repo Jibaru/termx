@@ -108,9 +108,11 @@ export function fakeConfig(initial: ConfigView = defaultView()) {
       if (prefs.sidebarVisible != null)
         changes.push({ op: "set", key: "sidebar.visible", value: prefs.sidebarVisible });
       if (prefs.notifyWhenWaiting != null)
-        changes.push({ op: "set", key: "notifications.enabled", value: prefs.notifyWhenWaiting });
-      if (prefs.notifyWhenDone != null)
-        changes.push({ op: "set", key: "notifications.on_done", value: prefs.notifyWhenDone });
+        changes.push({ op: "set", key: "alerts.waiting_notify", value: prefs.notifyWhenWaiting });
+      if (prefs.notifyWhenDone != null) {
+        changes.push({ op: "set", key: "alerts.done_notify", value: prefs.notifyWhenDone });
+        changes.push({ op: "set", key: "alerts.error_notify", value: prefs.notifyWhenDone });
+      }
       if (changes.length > 0) view = apply(changes);
       return Promise.resolve(view);
     },

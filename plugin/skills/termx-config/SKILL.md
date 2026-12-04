@@ -62,5 +62,7 @@ tell the user to run Claude Code in a termx terminal.
   rather than binding another one. Otherwise
   `set_keybinding action=<that action> key="cmd+shift+k"` (`ctrl+shift+k`
   on Windows and Linux).
-- "Turn off done notifications": `get_config key=notifications` shows
-  `on_done`; `set_config changes=[{key: "notifications.on_done", value: false}]`.
+- "Turn off done notifications": `get_config key=alerts` shows what each
+  status sets off (`done_notify`, `done_badge`, `done_sound`, and the same
+  for `waiting` and `error`);
+  `set_config changes=[{key: "alerts.done_notify", value: false}]`.

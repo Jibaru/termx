@@ -45,6 +45,29 @@ A key termx does not know is not an error: it is ignored, and termx says which
 key you probably meant (`termx has no option "font.szie": it is ignored. Did
 you mean "font.size"?`). The settings screen lists those warnings.
 
+### Deprecated keys
+
+Some keys of an older termx were replaced. termx still reads them, warns about
+them, and moves them in the file (with their comments) the next time a change
+is made from termx. `get_config` and `termx config get` read them too, as the
+key that replaced them, so a tool written for the older termx reads back what
+it wrote.
+
+| Deprecated (termx 0.1)  | Read as                                        |
+| ----------------------- | ---------------------------------------------- |
+| `notifications.enabled` | `alerts.waiting_notify`                        |
+| `notifications.on_done` | `alerts.done_notify` and `alerts.error_notify` |
+
+Each new key is decided on its own, in this order:
+
+1. The new key, when the file sets it.
+2. Otherwise the deprecated key that it replaces, when the file sets it.
+3. Otherwise the default.
+
+So a file with `notifications.on_done = false` and `alerts.error_notify = true`
+notifies errors (the new key wins) but not finished sessions (read from
+`on_done`). Reading `notifications.on_done` back gives `alerts.done_notify`.
+
 ## Examples
 
 A larger font, a light theme that follows the system, and the cursor as a bar:
@@ -209,12 +232,20 @@ option applies at once.
 | `preview.hover` | `true` | **Preview on hover.** Show a small preview of a file or folder when the pointer rests on its path in the terminal: an image, the first page of a PDF, the first lines of a file, the first entries of a folder. Cmd+click (Ctrl+click on Windows and Linux) still opens it in the preview pane. |
 | `preview.hover_delay_ms` | `350` | **Hover delay.** In milliseconds: how long the pointer rests on a path before its preview is shown. From 100 to 3000. |
 
-### Notifications: `[notifications]`
+### Alerts: `[alerts]`
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `notifications.enabled` | `true` | **Notify when a session needs me.** A notification when a Claude Code session waits for your permission or your answer and you are not looking at it. |
-| `notifications.on_done` | `false` | **Also when a session is done.** A notification when a Claude Code session finishes and you are not looking at it. |
+| `alerts.waiting_notify` | `true` | **Notify when a session needs me.** A notification of the system when a session waits for your permission, your answer or your sign-in, and you are not looking at it. |
+| `alerts.waiting_badge` | `true` | **Count sessions that need me on the app icon.** Sessions that wait for you count in the badge of the app icon. |
+| `alerts.waiting_sound` | `false` | **Play a sound when a session needs me.** |
+| `alerts.done_notify` | `false` | **Notify when a session is done.** A notification of the system when a session finishes what it was asked and you are not looking at it. |
+| `alerts.done_badge` | `true` | **Count sessions done and not seen on the app icon.** Sessions that finished count in the badge of the app icon until you have seen them. |
+| `alerts.done_sound` | `false` | **Play a sound when a session is done.** |
+| `alerts.error_notify` | `true` | **Notify when a session fails.** A notification of the system when a session reports an error and you are not looking at it. |
+| `alerts.error_badge` | `true` | **Count sessions failed and not seen on the app icon.** Sessions that failed count in the badge of the app icon until you have seen them. |
+| `alerts.error_sound` | `false` | **Play a sound when a session fails.** |
+| `alerts.sound_volume` | `60` | **Sound volume.** 0 is silent. The sounds are short, built into termx, and follow the limits of the notifications: once per wait, never for a session you are looking at, never more than one every few seconds. From 0 to 100. |
 
 ### Sidebar: `[sidebar]`
 
@@ -253,6 +284,8 @@ option applies at once.
 | `rename_session` | Rename session (in the sidebar) (outside the terminal) | `f2` | `f2` |
 | `jump_to_waiting_session` | Go to the session waiting longest | `cmd+shift+a` | `ctrl+shift+a` |
 | `next_waiting_session` | Next session that needs you | none | none |
+| `cycle_activity_filter` | Filter the sidebar: all, waiting, working, done or failed | `cmd+period` | `ctrl+shift+period` |
+| `open_activity` | Open the activity inbox | `cmd+shift+i` | `ctrl+shift+l` |
 | `open_settings` | Open the settings | `cmd+comma` | `ctrl+comma` |
 | `toggle_preview` | Show or hide the preview | `cmd+shift+p` | `ctrl+shift+p` |
 | `open_changes` | Show the changes of the repository | `cmd+shift+g` | `ctrl+shift+g` |

@@ -4,8 +4,10 @@ import type { FocusSource } from "../lib/windowFocus";
 import { buildSidebar } from "../workspace/grouping";
 import { visibleSessions } from "../workspace/layoutTree";
 import type { WorkspaceStore } from "../workspace/workspaceStore";
+import { badgeCount } from "./badge";
 import { agentShown, attentionQueue, isUnseenFinish, isWaiting, viewAgent, waitKey } from "./agent";
-import type { NotificationPrefs } from "./notificationPrefs";
+import type { AlertKind, AlertPrefs } from "./alertPrefs";
+import { playSound, type SoundPlayer } from "./sound";
 
 /**
  * Tells the user when a session starts to need them, without crying wolf
@@ -31,11 +33,19 @@ import type { NotificationPrefs } from "./notificationPrefs";
  *   starts when a notification was actually sent.
  * - **Once per wait.** A wait is notified at most once; with notifications
  *   turned off when it settles, it is not notified later.
- * - "Done" (and "error") follows the same rules when the user turned it
- *   on, and never for one the user has already seen.
+ * - "Done" and "error" follow the same rules, and never for one the user
+ *   has already seen.
+ *
+ * What a wait, a "done" or an "error" sets off is the user's choice, per
+ * status (`[alerts]`): an OS notification, a short sound, or both. A sound
+ * follows the rules of a notification (settled, not while looking, once,
+ * the cooldown of its session) and, on top, plays at most once every
+ * `SOUND_GAP_MS` for all sessions: a burst is one sound, the loudest.
  *
  * Every wait that settles is also announced to screen readers (`announce`),
- * and the badge of the app always holds the number of sessions that wait.
+ * and the badge of the app holds the number of sessions that wait, failed
+ * or are done and not seen, as far as each status counts there
+ * (`badgeCount`).
  *
  * Waits reported by the hooks count once the plugin reports
  * (`reporting`); those the programs report themselves (`OSC 7501`) always
@@ -51,8 +61,10 @@ import type { NotificationPrefs } from "./notificationPrefs";
 export const SETTLE_MS = 2_000;
 /** How long after a notification about a session no other one is sent about it. */
 export const COOLDOWN_MS = 30_000;
+/** The least time between two sounds, whatever the sessions. */
+export const SOUND_GAP_MS = 10_000;
 
-type SignalKind = "waiting" | "done";
+type SignalKind = AlertKind;
 
 /** One wait (or one "done") of a session, followed until it ends. */
 interface Signal {
@@ -65,16 +77,20 @@ interface Signal {
   announced: boolean;
   /** Notified, or never to be: it settled while notifications were off. */
   settledNotification: boolean;
+  /** Its sound played, or never will: off, or held back by `SOUND_GAP_MS`. */
+  settledSound: boolean;
 }
 
 export interface MonitorDeps {
   workspace: WorkspaceStore;
   claude: ClaudeIntegrationStore;
-  prefs: NotificationPrefs;
+  prefs: AlertPrefs;
   /** Whether the user can be looking at the window. */
   focus: FocusSource;
   /** Says something to screen readers, politely. */
   announce: (text: string) => void;
+  /** Plays the sound of an alert; the window's own when omitted. */
+  sound?: SoundPlayer;
   now?: () => number;
 }
 
@@ -90,6 +106,8 @@ export class AttentionMonitor {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private timerAt: number | null = null;
   private badge: number | null = null;
+  /** When the last sound played. */
+  private soundAt: number | null = null;
   private stops: (() => void)[] = [];
 
   constructor(private readonly deps: MonitorDeps) {
@@ -102,7 +120,8 @@ export class AttentionMonitor {
       this.stops = [
         this.deps.workspace.subscribe(this.evaluate),
         this.deps.claude.subscribe(this.evaluate),
-        this.deps.prefs.subscribe(this.review),
+        // The badge counts what the settings say.
+        this.deps.prefs.subscribe(this.evaluate),
         // Looking away from a session that waits can make it due.
         this.deps.focus.subscribe(this.review),
       ];
@@ -129,7 +148,6 @@ export class AttentionMonitor {
     const statuses = new Map<SessionId, string>();
     const signals = new Map<SessionId, Signal>();
     const now = this.now();
-    let waiting = 0;
     for (const session of sessions) {
       const view = viewAgent(session.agent);
       if (view && !view.stale) statuses.set(session.id, view.icon);
@@ -137,13 +155,12 @@ export class AttentionMonitor {
       let key: string | null = null;
       let kind: SignalKind = "waiting";
       if (isWaiting(session)) {
-        waiting += 1;
         key = waitKey(session);
       } else if (view && isUnseenFinish(session)) {
         const before = this.statuses.get(session.id);
-        kind = "done";
+        kind = view.icon === "error" ? "error" : "done";
         // A session that just finished, or one followed since it did.
-        if (previous?.kind === "done") key = previous.key;
+        if (previous?.kind === kind) key = previous.key;
         else if (before !== undefined && before !== view.icon)
           key = `${session.id}\u0000${view.icon}:${String(now)}`;
       }
@@ -159,13 +176,14 @@ export class AttentionMonitor {
           // The waits found at start-up are never signalled.
           announced: !this.baseline,
           settledNotification: !this.baseline,
+          settledSound: !this.baseline,
         });
       }
     }
     this.baseline = true;
     this.signals = signals;
     this.statuses = statuses;
-    this.syncBadge(waiting);
+    this.syncBadge(badgeCount(sessions, claude.reporting, this.deps.prefs.get()));
     this.review();
   };
 
@@ -191,18 +209,22 @@ export class AttentionMonitor {
       this.deps.announce(announcement(waiting, done, namerFor(workspace)));
     }
 
-    // OS notifications.
+    // OS notifications and sounds.
     const settings = this.deps.prefs.get();
     const looking = this.deps.focus.focused() ? visibleSessions(workspace.layout) : new Set();
     const candidates: Signal[] = [];
     for (const signal of this.signals.values()) {
-      if (signal.settledNotification) continue;
+      if (signal.settledNotification && signal.settledSound) continue;
       const settled = now >= signal.seen + SETTLE_MS;
-      const wanted = signal.kind === "waiting" ? settings.waiting : settings.done;
-      if (!wanted) {
-        // Off when it settles: never notified.
-        if (settled) signal.settledNotification = true;
-        else later(signal.seen + SETTLE_MS);
+      const rule = settings[signal.kind];
+      const wantsNotify = !signal.settledNotification && rule.notify;
+      const wantsSound = !signal.settledSound && rule.sound && settings.soundVolume > 0;
+      if (!wantsNotify && !wantsSound) {
+        // Off when it settles: never alerted.
+        if (settled) {
+          signal.settledNotification = true;
+          signal.settledSound = true;
+        } else later(signal.seen + SETTLE_MS);
         continue;
       }
       // Kept for when the user looks away.
@@ -217,21 +239,51 @@ export class AttentionMonitor {
       }
       candidates.push(signal);
     }
-    const toNotify = this.due(candidates, now, later);
-    if (toNotify.length > 0) {
-      const [waiting, done] = this.sessionsOf(workspace, toNotify);
+    const due = this.due(candidates, now, later);
+    if (due.length > 0) this.alert(workspace, due, now);
+    this.schedule(next);
+  };
+
+  /**
+   * Sends what `due` asks for: one OS notification for those whose status
+   * notifies, and one sound, the loudest, for those whose status sounds.
+   * A status turned off settles the signal for good.
+   */
+  private alert(workspace: WorkspaceSnapshot, due: Signal[], now: number): void {
+    const settings = this.deps.prefs.get();
+    const notifying = due.filter(
+      (signal) => !signal.settledNotification && settings[signal.kind].notify,
+    );
+    const sounding = due.filter(
+      (signal) => !signal.settledSound && settings[signal.kind].sound && settings.soundVolume > 0,
+    );
+    const alerted = new Set<SessionId>();
+    for (const signal of due) {
+      if (!settings[signal.kind].notify) signal.settledNotification = true;
+      if (!settings[signal.kind].sound || settings.soundVolume <= 0) signal.settledSound = true;
+    }
+    if (notifying.length > 0) {
+      const [waiting, done] = this.sessionsOf(workspace, notifying);
       const notification = describeNotification(waiting, done, namerFor(workspace));
       if (notification && this.deps.claude.available) {
-        for (const signal of toNotify) {
+        for (const signal of notifying) {
           signal.settledNotification = true;
-          this.notifiedAt.set(signal.id, now);
+          alerted.add(signal.id);
         }
         this.deps.claude.backend.notify(notification).catch(ignoreFailure);
       }
     }
-
-    this.schedule(next);
-  };
+    if (sounding.length > 0) {
+      // Held back by the gap: dropped, never played late.
+      for (const signal of sounding) signal.settledSound = true;
+      if (this.soundAt === null || now >= this.soundAt + SOUND_GAP_MS) {
+        this.soundAt = now;
+        for (const signal of sounding) alerted.add(signal.id);
+        (this.deps.sound ?? playSound)(loudest(sounding), settings.soundVolume);
+      }
+    }
+    for (const id of alerted) this.notifiedAt.set(id, now);
+  }
 
   /**
    * The signals of `candidates` that are due now: the burst of the oldest
@@ -269,6 +321,7 @@ export class AttentionMonitor {
     for (const signal of signals) {
       const session = byId.get(signal.id);
       if (!session) continue;
+      // "done" holds the sessions that failed too.
       (signal.kind === "waiting" ? waiting : done).push(session);
     }
     // The oldest wait first, as in the queue.
@@ -444,6 +497,13 @@ export function announcement(
     parts.push(`${String(done.length)} sessions ${what}: ${titles(done, nameOf)}.`);
   }
   return parts.join(" ");
+}
+
+/** The sound for a burst: a wait over an error over a "done". */
+function loudest(signals: readonly Signal[]): AlertKind {
+  if (signals.some((signal) => signal.kind === "waiting")) return "waiting";
+  if (signals.some((signal) => signal.kind === "error")) return "error";
+  return "done";
 }
 
 /** A failed call was logged where it failed; nothing else to do. */

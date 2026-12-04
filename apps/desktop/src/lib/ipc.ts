@@ -1270,13 +1270,29 @@ export interface Config {
   editor: { command: string[] };
   /** The card shown when the pointer rests on a path, and after how long. */
   preview: { hover: boolean; hover_delay_ms: number };
-  notifications: { enabled: boolean; on_done: boolean };
+  /** How termx tells about sessions, per status (`[alerts]`). */
+  alerts: AlertsConfig;
   sidebar: { width: number; visible: boolean };
   /** Only what the file sets: action → chord, `"none"`, or a chord per platform. */
   keybindings: Record<string, string | { macos?: string; windows?: string; linux?: string }>;
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
   sessions: { kill_grace_ms: number };
   updates: { check: boolean };
+}
+
+/** `[alerts]` of `config.toml`: what each status of a session sets off. */
+export interface AlertsConfig {
+  waiting_notify: boolean;
+  waiting_badge: boolean;
+  waiting_sound: boolean;
+  done_notify: boolean;
+  done_badge: boolean;
+  done_sound: boolean;
+  error_notify: boolean;
+  error_badge: boolean;
+  error_sound: boolean;
+  /** 0 to 100. */
+  sound_volume: number;
 }
 
 export type ThemeAppearance = "dark" | "light";
@@ -1323,6 +1339,7 @@ export type DiagnosticKind =
   | "syntax"
   | "invalid"
   | "unknownKey"
+  | "deprecated"
   | "keybinding"
   | "theme"
   | "contrast"
@@ -1334,6 +1351,7 @@ export const DIAGNOSTIC_KINDS = [
   "syntax",
   "invalid",
   "unknownKey",
+  "deprecated",
   "keybinding",
   "theme",
   "contrast",

@@ -112,9 +112,62 @@ per session. There is none for a session shown in a pane while the termx
 window is in front: it is already in front of you, and moving to another
 pane changes nothing. If you switch to another application, hide termx, or
 the session leaves every pane while it still waits, the notification comes
-then. "Done" notifications (and those of a program that
-reports an error) are off until you turn them on, with the bell at the
-bottom of the sidebar, and never come for a session you have already seen.
+then. "Done" notifications are off until you turn them on, with the bell at
+the bottom of the sidebar or in **Settings › Alerts**; an error notifies by
+default. Neither ever comes for a session you have already seen.
+
+### Alerts per status
+
+Each status (waiting for you, done, failed) sets off any mix of three alerts,
+in `[alerts]` of `config.toml` or **Settings › Alerts**:
+
+| Status  | Notification | Badge | Sound |
+| ------- | ------------ | ----- | ----- |
+| Waiting | on           | on    | off   |
+| Done    | off          | on    | off   |
+| Error   | on           | on    | off   |
+
+- **Notification**: as above.
+- **Badge**: the count on the app icon holds the sessions that wait, and those
+  done or failed that you have not seen yet, for each status that counts. It
+  goes down as you see them. macOS shows it on the Dock; Windows as an overlay
+  on the taskbar button (a red dot with the count, `9+` past nine); Linux on
+  launchers that support the Unity launcher API (Ubuntu's dock, KDE's task
+  manager, Plank…), and nowhere on the others.
+- **Sound**: one of three short tones built into termx (`sound_volume`, 0 to
+  100). A sound follows the rules of a notification (the wait must last two
+  seconds, never for a session you are looking at, once per wait, at most one
+  every 30 seconds per session), and on top of them termx plays at most one
+  every 10 seconds, whatever the sessions: a burst plays once, the loudest
+  sound of it (a wait, then an error, then a done). termx cannot tell whether
+  the system is in Do Not Disturb or a Focus mode, which silence its
+  notifications but not the sounds of an app: leave sounds off if that
+  matters.
+
+`notifications.enabled` and `notifications.on_done`, the settings of termx
+0.1, still work: they are read as `alerts.waiting_notify` and as
+`alerts.done_notify` with `alerts.error_notify`, with a warning, and the next
+change made from termx moves them in the file. They are deprecated.
+
+### Activity
+
+**Activity** (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd>,
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd> elsewhere, or the View menu)
+lists the sessions that wait for you (a permission or a sign-in first, then
+the one waiting longest), those that failed, those done that you have not
+seen (the latest first), and those working that report how far along they
+are. Each row shows the project, the session, its state, its message and how
+long it has been so. <kbd>↑</kbd> and <kbd>↓</kbd> (or <kbd>Tab</kbd> and
+<kbd>Shift</kbd>+<kbd>Tab</kbd>) move, <kbd>Enter</kbd> shows the session
+and marks it seen, <kbd>Escape</kbd> closes. It updates while it is open.
+
+<kbd>Cmd</kbd>+<kbd>.</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd>)
+filters the sidebar instead: the sessions that wait, then those that work,
+then those done or failed (those not seen first), then all of them again. The
+groups keep their order and only rows are hidden; a chip at the top of the
+sidebar says what is shown and how many, and a click on it shows everything.
+While a filter is on, rows cannot be reordered by dragging. Both shortcuts can
+be changed in `[keybindings]` (`cycle_activity_filter`, `open_activity`).
 
 On macOS termx asks the system for permission when you install the
 integration (or before its first notification). If you said no, or turned
@@ -203,7 +256,10 @@ _working_ that nothing ends.
   or losing the focus, do not count), clicked into its pane, or picked it
   for the focused pane. Resizing or splitting panes does not count. They
   are then dimmed, and ask for nothing, until the next report.
-- **Idle** stays until it is replaced, and goes with the process.
+- **Idle** stays until it is replaced, and goes with the process or when
+  the shell prints a new prompt. An idle alone never hides a wait the
+  plugin reports (a permission, a question, a sign-in): a stray idle left
+  by another program cannot swallow it.
 - A full reset of the terminal clears everything a program reported.
   Stopping or restarting the session forgets everything. Nothing of it is
   saved.

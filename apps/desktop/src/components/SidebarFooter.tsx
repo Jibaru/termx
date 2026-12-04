@@ -1,12 +1,13 @@
 import { useId, useRef, useState, useSyncExternalStore } from "react";
 
+import { notifiesAtAll } from "../attention/alertPrefs";
 import { canRemoveIntegration, notificationsAvailable } from "../claude/integration";
 import { BellIcon, BellOffIcon, MoreIcon, UpdateIcon } from "../icons/glyphs";
 import { type CoreVersionState, useCoreVersion } from "../lib/useCoreVersion";
 import {
   useClaudeIntegration,
   useNotificationPermission,
-  useNotificationSettings,
+  useAlertSettings,
   useWorkbench,
 } from "../workspace/context";
 import { ClaudeStatus, NotificationSettingsPanel, NotificationsDenied } from "./ClaudeIntegration";
@@ -55,12 +56,12 @@ function UpdateButton() {
 
 /** The bell: whether notifications are on, and the popover that sets them. */
 function NotificationsButton() {
-  const settings = useNotificationSettings();
+  const settings = useAlertSettings();
   const { permission } = useNotificationPermission();
   const [open, setOpen] = useState(false);
   const button = useRef<HTMLButtonElement>(null);
   const popoverId = useId();
-  const on = settings.waiting || settings.done;
+  const on = notifiesAtAll(settings);
   const blocked = permission === "denied";
   const label = `Notifications: ${on ? "on" : "off"}${blocked ? ", blocked in System Settings" : ""}`;
 

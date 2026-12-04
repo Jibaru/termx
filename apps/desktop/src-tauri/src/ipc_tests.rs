@@ -900,7 +900,7 @@ fn the_configuration_is_read_changed_and_refused_through_ipc() {
         json!(333)
     );
     assert_eq!(
-        imported["effective"]["config"]["notifications"]["on_done"],
+        imported["effective"]["config"]["alerts"]["done_notify"],
         json!(true)
     );
 

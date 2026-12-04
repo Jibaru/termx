@@ -84,6 +84,18 @@
     "section": 3
   },
   {
+    "command": "openActivity",
+    "label": "Activity…",
+    "menu": "View",
+    "section": 3
+  },
+  {
+    "command": "cycleActivityFilter",
+    "label": "Filter Sessions by Activity",
+    "menu": "View",
+    "section": 3
+  },
+  {
     "command": "togglePreview",
     "label": "Show or Hide the Preview",
     "menu": "View",

@@ -222,9 +222,23 @@ the next.
 If you are not looking at it, termx sends one desktop notification after a
 couple of seconds, so a permission you grant at once does not notify. Several
 at once are one notification, and the same session is notified at most once
-every 30 seconds. Click it to go to the session. The app icon shows how many
-sessions wait, where the system shows such a badge, and the bell at the bottom
-of the sidebar also turns on notifications for finished sessions.
+every 30 seconds. Click it to go to the session. The app icon counts the
+sessions that wait, and those done or failed that you have not seen yet: on
+the Dock, as an overlay on the Windows taskbar, and on Linux launchers that
+support a badge.
+
+Each status chooses what it sets off in **Settings › Alerts**: a notification,
+a count on the badge, a short sound, or any mix. By default a wait and an error
+notify and count, a finished session only counts, and nothing plays a sound.
+
+<kbd>Cmd</kbd>+<kbd>.</kbd> (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>.</kbd>)
+filters the sidebar: the sessions that wait, then those that work, then those
+done or failed, then all of them again; a chip at the top says which and how
+many, and a click on it shows everything. **Activity**
+(<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> or
+<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) lists in one place what needs
+you, what failed, what finished unseen and what reports its progress, kept up
+to date; the arrows move, <kbd>Enter</kbd> opens the session.
 
 ### Files and diffs, next to the terminal
 
@@ -280,6 +294,8 @@ same folder. Nothing printed or typed in a terminal is ever saved;
 | Settings                               | Cmd+,             | Ctrl+,             |
 | Go to the sidebar                      | Cmd+0             | Ctrl+Shift+0       |
 | Go to the session waiting longest      | Shift+Cmd+A       | Ctrl+Shift+A       |
+| Filter the sidebar by activity         | Cmd+.             | Ctrl+Shift+.       |
+| Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L       |
 | Show or hide the preview               | Shift+Cmd+P       | Ctrl+Shift+P       |
 | Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G       |
 | Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O       |
@@ -302,7 +318,7 @@ characters (á, ñ, @, [ …). The bindings of the window can be changed in
 <img src="docs/assets/readme/settings.png" alt="The settings of termx, on the Theme page" width="720">
 
 Everything works without configuring anything. To change the theme, the font,
-the terminal, the shell, the key bindings or the notifications, open
+the terminal, the shell, the key bindings or the alerts, open
 **Settings…** (<kbd>Cmd</kbd>+<kbd>,</kbd> or <kbd>Ctrl</kbd>+<kbd>,</kbd>) or
 edit `config.toml` in any editor. Both change the same file, and a change
 applies as soon as it is saved, without a restart.

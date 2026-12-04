@@ -6,9 +6,11 @@
 //! the front and sends it [`CLICKED_EVENT`] with the session, which the
 //! frontend then shows.
 //!
-//! The badge (the number of sessions waiting) is shown on the Dock on macOS
-//! and on launchers that support it on Linux. Windows has no such badge:
-//! there it does nothing.
+//! The badge (the number of sessions that need the user, as the frontend
+//! counts them) is shown on the Dock on macOS, on launchers that support the
+//! Unity launcher API on Linux (others show nothing), and on Windows as an
+//! overlay on the taskbar button: a red dot with the count, `9+` past nine,
+//! drawn here ([`badge_image`]).
 //!
 //! Before each notification termx checks, at that moment, that the system
 //! shows it ([`permission`]): this is the only place that decides, so a
@@ -255,20 +257,99 @@ fn focus<R: Runtime>(app: &AppHandle<R>, session_id: &str) {
 /// Shows `count` on the icon of the application, or nothing for 0.
 /// Returns whether the platform shows such a badge.
 pub fn set_badge<R: Runtime>(app: &AppHandle<R>, count: u32) -> bool {
-    if cfg!(windows) {
-        return false;
-    }
     let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
         return false;
     };
-    let count = (count > 0).then_some(i64::from(count));
-    match window.set_badge_count(count) {
+    #[cfg(windows)]
+    let result = {
+        let icon = (count > 0)
+            .then(|| tauri::image::Image::new_owned(badge_image(count), BADGE_SIZE, BADGE_SIZE));
+        window.set_overlay_icon(icon)
+    };
+    #[cfg(not(windows))]
+    let result = window.set_badge_count((count > 0).then_some(i64::from(count)));
+    match result {
         Ok(()) => true,
         Err(error) => {
             debug!(error = %error, "the badge could not be set");
             false
         }
     }
+}
+
+/// The side of the overlay of the taskbar button on Windows, in pixels.
+/// Windows shows it at 16 pixels at 100 %: drawn larger, it stays sharp at
+/// larger scales.
+pub const BADGE_SIZE: u32 = 32;
+
+/// The digits and `+`, 3 pixels wide and 5 high, one row per byte (the
+/// three low bits, the leftmost highest).
+const GLYPHS: [(char, [u8; 5]); 11] = [
+    ('0', [0b111, 0b101, 0b101, 0b101, 0b111]),
+    ('1', [0b010, 0b110, 0b010, 0b010, 0b111]),
+    ('2', [0b111, 0b001, 0b111, 0b100, 0b111]),
+    ('3', [0b111, 0b001, 0b111, 0b001, 0b111]),
+    ('4', [0b101, 0b101, 0b111, 0b001, 0b001]),
+    ('5', [0b111, 0b100, 0b111, 0b001, 0b111]),
+    ('6', [0b111, 0b100, 0b111, 0b101, 0b111]),
+    ('7', [0b111, 0b001, 0b010, 0b010, 0b010]),
+    ('8', [0b111, 0b101, 0b111, 0b101, 0b111]),
+    ('9', [0b111, 0b101, 0b111, 0b001, 0b111]),
+    ('+', [0b000, 0b010, 0b111, 0b010, 0b000]),
+];
+
+/// The overlay for `count` (at least 1): a red disc with the count in
+/// white, `9+` past nine, as [`BADGE_SIZE`]² RGBA pixels.
+#[must_use]
+pub fn badge_image(count: u32) -> Vec<u8> {
+    let size = BADGE_SIZE as usize;
+    let mut pixels = vec![0u8; size * size * 4];
+    let text = if count > 9 {
+        "9+".to_owned()
+    } else {
+        count.to_string()
+    };
+    // The disc, with a soft edge.
+    let centre = (size as f32 - 1.0) / 2.0;
+    let radius = size as f32 / 2.0;
+    for y in 0..size {
+        for x in 0..size {
+            let distance = ((x as f32 - centre).powi(2) + (y as f32 - centre).powi(2)).sqrt();
+            let coverage = (radius - distance).clamp(0.0, 1.0);
+            let at = (y * size + x) * 4;
+            pixels[at..at + 4].copy_from_slice(&[0xd9, 0x2d, 0x20, (coverage * 255.0) as u8]);
+        }
+    }
+    // The text, centred: the glyphs four times larger for one digit, three
+    // times for two.
+    let scale = if text.len() == 1 { 4 } else { 3 };
+    let glyphs: Vec<[u8; 5]> = text
+        .chars()
+        .filter_map(|c| GLYPHS.iter().find(|(g, _)| *g == c).map(|(_, rows)| *rows))
+        .collect();
+    let width = glyphs.len() * 3 * scale + (glyphs.len().saturating_sub(1)) * scale;
+    let height = 5 * scale;
+    let left = (size - width) / 2;
+    let top = (size - height) / 2;
+    for (index, rows) in glyphs.iter().enumerate() {
+        let x0 = left + index * 4 * scale;
+        for (row, bits) in rows.iter().enumerate() {
+            for column in 0..3 {
+                if bits & (0b100 >> column) == 0 {
+                    continue;
+                }
+                for dy in 0..scale {
+                    for dx in 0..scale {
+                        let x = x0 + column * scale + dx;
+                        let y = top + row * scale + dy;
+                        let at = (y * size + x) * 4;
+                        pixels[at..at + 4].copy_from_slice(&[0xff, 0xff, 0xff, 0xff]);
+                    }
+                }
+            }
+        }
+    }
+    pixels
 }
 
 /// `text` without control characters, cut at [`MAX_TEXT_CHARS`].
@@ -342,6 +423,32 @@ mod tests {
         assert_eq!(watched.take(start + Duration::from_secs(62)), None);
         watched.free(third.unwrap());
         assert!(watched.take(start + Duration::from_secs(62)).is_some());
+    }
+
+    #[test]
+    fn the_overlay_of_windows_is_a_red_disc_with_the_count() {
+        let size = BADGE_SIZE as usize;
+        let pixel = |image: &[u8], x: usize, y: usize| {
+            let at = (y * size + x) * 4;
+            [image[at], image[at + 1], image[at + 2], image[at + 3]]
+        };
+        let one = badge_image(1);
+        assert_eq!(one.len(), size * size * 4);
+        // Transparent in the corners, red on the edge of the disc.
+        assert_eq!(pixel(&one, 0, 0)[3], 0);
+        assert_eq!(pixel(&one, 1, size / 2), [0xd9, 0x2d, 0x20, 0xff]);
+        let white = |image: &[u8]| {
+            image
+                .chunks(4)
+                .filter(|p| *p == [0xff, 0xff, 0xff, 0xff])
+                .count()
+        };
+        // "1" has 8 lit cells of 4 × 4 pixels, "8" has 13.
+        assert_eq!(white(&one), 8 * 16);
+        assert_eq!(white(&badge_image(8)), 13 * 16);
+        // Past nine, "9+": 12 and 5 cells of 3 × 3 pixels.
+        assert_eq!(white(&badge_image(10)), (12 + 5) * 9);
+        assert_eq!(badge_image(10), badge_image(250));
     }
 
     #[test]

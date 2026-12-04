@@ -1,7 +1,8 @@
+import { type ActivityFilter, nextFilter } from "../attention/activity";
 import { attentionQueue } from "../attention/agent";
 import { AttentionMonitor } from "../attention/monitor";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
-import { NotificationPrefs } from "../attention/notificationPrefs";
+import { AlertPrefs } from "../attention/alertPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
 import { NO_UPDATES, type UpdatesBackend } from "../updates/backend";
 import { UpdateStore } from "../updates/updateStore";
@@ -78,7 +79,9 @@ export type DialogState =
   /** Asks before removing the Claude Code integration. */
   | { kind: "claudeRemove" }
   /** The settings: `config.toml`, as a form. */
-  | { kind: "settings" };
+  | { kind: "settings"; section?: string }
+  /** The activity inbox: what needs the user, failed, finished or works. */
+  | { kind: "activity" };
 
 /** Something said once: `id` tells two equal texts apart. */
 export interface Message {
@@ -101,6 +104,8 @@ export interface UiState {
   announcement: Message | null;
   /** A short hint on screen, such as "No session needs you right now". */
   hint: Message | null;
+  /** Which sessions the sidebar shows, by what they do. */
+  activityFilter: ActivityFilter;
 }
 
 const INITIAL_UI: UiState = {
@@ -112,6 +117,7 @@ const INITIAL_UI: UiState = {
   restoreDismissed: false,
   announcement: null,
   hint: null,
+  activityFilter: "all",
 };
 
 export interface WorkbenchOptions {
@@ -139,8 +145,8 @@ export class Workbench {
   readonly claude: ClaudeIntegrationStore;
   /** `config.toml`, as the Rust side read it. */
   readonly config: ConfigStore;
-  /** When to send OS notifications. */
-  readonly notificationPrefs: NotificationPrefs;
+  /** What each status sets off: notifications, the badge, sounds. */
+  readonly alertPrefs: AlertPrefs;
   /** Whether the system shows them. */
   readonly notificationPermission: NotificationPermissionStore;
   /** Notifications, the badge and announcements about sessions that wait. */
@@ -164,13 +170,13 @@ export class Workbench {
   ) {
     this.claude = new ClaudeIntegrationStore(options.claude ?? NO_CLAUDE);
     this.config = new ConfigStore(options.config ?? NO_CONFIG);
-    this.notificationPrefs = new NotificationPrefs(this.config);
+    this.alertPrefs = new AlertPrefs(this.config);
     this.focus = options.focus ?? windowFocusSource();
     this.notificationPermission = new NotificationPermissionStore(this.claude.backend);
     this.attention = new AttentionMonitor({
       workspace,
       claude: this.claude,
-      prefs: this.notificationPrefs,
+      prefs: this.alertPrefs,
       focus: this.focus,
       announce: this.announce,
     });
@@ -221,8 +227,26 @@ export class Workbench {
     this.setUi({ dialog: { kind: "newSession" } });
   };
 
-  openSettings = (): void => {
-    this.setUi({ dialog: { kind: "settings" } });
+  /** Opens the settings, at `section` (`alerts`) when given. */
+  openSettings = (section?: string): void => {
+    this.setUi({
+      dialog: section === undefined ? { kind: "settings" } : { kind: "settings", section },
+    });
+  };
+
+  /** Opens the activity inbox. */
+  openActivity = (): void => {
+    this.setUi({ dialog: { kind: "activity" } });
+  };
+
+  /** The next filter of the sidebar: all, waiting, working, done or failed. */
+  cycleActivityFilter = (): void => {
+    this.setUi({ activityFilter: nextFilter(this.ui.activityFilter) });
+  };
+
+  /** Shows every session in the sidebar again. */
+  clearActivityFilter = (): void => {
+    if (this.ui.activityFilter !== "all") this.setUi({ activityFilter: "all" });
   };
 
   /** Keeps the width the sidebar was dragged to, in `config.toml`. */
@@ -605,6 +629,22 @@ export class Workbench {
         return;
       }
     }
+  };
+
+  /**
+   * Opens a session from the activity inbox: closes it, shows the session
+   * and marks it seen, even when it is already in the focused pane (a
+   * `done` or an `error` is then dimmed).
+   */
+  openFromActivity = async (id: SessionId): Promise<void> => {
+    if (this.ui.dialog.kind === "activity") this.setUi({ dialog: { kind: "none" } });
+    const workspace = this.current;
+    if (!workspace || !this.session(id)) return;
+    if (paneOfSession(workspace.layout, id) === workspace.layout.focused) {
+      // Focusing the focused pane again is how the user says they saw it.
+      await this.run("focus-pane", () => this.backend.focusPane(workspace.layout.focused));
+    }
+    await this.activate(id);
   };
 
   /** The user clicked a notification about `id`: show it, or say it is gone. */

@@ -432,9 +432,9 @@ describe("notifications from the window", () => {
     expect(fake.callsOf("notify")).toEqual([]);
     // Kept in config.toml, and only that key.
     expect(view.config.callsOf("setConfig")).toEqual([
-      [[{ op: "set", key: "notifications.enabled", value: false }]],
+      [[{ op: "set", key: "alerts.waiting_notify", value: false }]],
     ]);
-    expect(view.config.view.effective.config.notifications.enabled).toBe(false);
+    expect(view.config.view.effective.config.alerts.waiting_notify).toBe(false);
   });
 });
 

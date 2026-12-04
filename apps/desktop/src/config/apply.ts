@@ -1,4 +1,3 @@
-import type { NotificationSettings } from "../attention/notificationPrefs";
 import { DEFAULT_HOVER_SETTINGS, type HoverSettings } from "../filePreview/hoverStore";
 import {
   type Binding,
@@ -106,11 +105,6 @@ export function bindingsOf(
     }
   }
   return resolved;
-}
-
-/** When to notify. */
-export function notificationSettingsOf(config: Config): NotificationSettings {
-  return { waiting: config.notifications.enabled, done: config.notifications.on_done };
 }
 
 /** The card shown when the pointer rests on a path: `[preview]` of `config.toml`. */

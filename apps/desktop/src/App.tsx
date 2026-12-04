@@ -26,6 +26,7 @@ import {
   ConfirmQuitDialog,
   ConfirmRestartDialog,
 } from "./components/ConfirmCloseDialog";
+import { ActivityInbox } from "./components/ActivityInbox";
 import { EdgeResizer } from "./components/EdgeResizer";
 import { HoverCard } from "./filePreview/HoverCard";
 import { PreviewPane } from "./filePreview/PreviewPane";
@@ -243,6 +244,13 @@ function Window() {
         case "nextWaitingSession":
           void workbench.nextWaiting();
           return;
+        case "cycleActivityFilter":
+          showSidebar(true);
+          workbench.cycleActivityFilter();
+          return;
+        case "openActivity":
+          workbench.openActivity();
+          return;
         case "openSettings":
           workbench.openSettings();
           return;
@@ -437,6 +445,7 @@ function Window() {
       {ui.dialog.kind === "claudeSetup" && <ClaudeSetupDialog />}
       {ui.dialog.kind === "claudeRemove" && <ClaudeRemoveDialog />}
       {ui.dialog.kind === "settings" && <SettingsDialog />}
+      {ui.dialog.kind === "activity" && <ActivityInbox />}
       {ui.dialog.kind === "confirmQuit" && (
         // A repeated close or quit shows it afresh, with the focus on Quit.
         <ConfirmQuitDialog key={ui.dialog.asked} running={ui.dialog.running} />

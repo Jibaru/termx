@@ -123,16 +123,22 @@ pub fn import_changes(prefs: &ImportedPrefs, set_keys: &[String]) -> Vec<PatchOp
     }
     if let Some(waiting) = prefs.notify_when_waiting {
         add(
-            "notifications.enabled",
+            "alerts.waiting_notify",
             waiting.into(),
-            defaults.notifications.enabled.into(),
+            defaults.alerts.waiting_notify.into(),
         );
     }
     if let Some(done) = prefs.notify_when_done {
+        // "Also when a session is done" covered the sessions that failed.
         add(
-            "notifications.on_done",
+            "alerts.done_notify",
             done.into(),
-            defaults.notifications.on_done.into(),
+            defaults.alerts.done_notify.into(),
+        );
+        add(
+            "alerts.error_notify",
+            done.into(),
+            defaults.alerts.error_notify.into(),
         );
     }
     changes
@@ -260,7 +266,7 @@ mod tests {
             notify_when_waiting: Some(false),
             notify_when_done: Some(true),
         };
-        let changes = import_changes(&prefs, &["notifications.on_done".to_owned()]);
+        let changes = import_changes(&prefs, &["alerts.done_notify".to_owned()]);
         assert_eq!(
             changes,
             vec![
@@ -269,7 +275,7 @@ mod tests {
                     value: 520.into()
                 },
                 PatchOp::Set {
-                    key: "notifications.enabled".into(),
+                    key: "alerts.waiting_notify".into(),
                     value: false.into()
                 },
             ]

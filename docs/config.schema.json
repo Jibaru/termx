@@ -1,5 +1,83 @@
 {
   "$defs": {
+    "Alerts": {
+      "description": "How termx tells you about sessions, per status.\n\n`notifications.enabled` and `notifications.on_done`, from termx 0.1, are still read (see [`DEPRECATED_KEYS`]).",
+      "properties": {
+        "done_badge": {
+          "default": true,
+          "description": "Sessions that finished count in the badge of the app icon until you have seen them.",
+          "title": "Count sessions done and not seen on the app icon",
+          "type": "boolean"
+        },
+        "done_notify": {
+          "default": false,
+          "description": "A notification of the system when a session finishes what it was asked and you are not looking at it.",
+          "title": "Notify when a session is done",
+          "type": "boolean"
+        },
+        "done_sound": {
+          "default": false,
+          "title": "Play a sound when a session is done",
+          "type": "boolean"
+        },
+        "error_badge": {
+          "default": true,
+          "description": "Sessions that failed count in the badge of the app icon until you have seen them.",
+          "title": "Count sessions failed and not seen on the app icon",
+          "type": "boolean"
+        },
+        "error_notify": {
+          "default": true,
+          "description": "A notification of the system when a session reports an error and you are not looking at it.",
+          "title": "Notify when a session fails",
+          "type": "boolean"
+        },
+        "error_sound": {
+          "default": false,
+          "title": "Play a sound when a session fails",
+          "type": "boolean"
+        },
+        "sound_volume": {
+          "default": 60,
+          "description": "0 is silent. The sounds are short, built into termx, and follow the limits of the notifications: once per wait, never for a session you are looking at, never more than one every few seconds.",
+          "format": "uint32",
+          "maximum": 100,
+          "minimum": 0,
+          "title": "Sound volume",
+          "type": "integer"
+        },
+        "waiting_badge": {
+          "default": true,
+          "description": "Sessions that wait for you count in the badge of the app icon.",
+          "title": "Count sessions that need me on the app icon",
+          "type": "boolean"
+        },
+        "waiting_notify": {
+          "default": true,
+          "description": "A notification of the system when a session waits for your permission, your answer or your sign-in, and you are not looking at it.",
+          "title": "Notify when a session needs me",
+          "type": "boolean"
+        },
+        "waiting_sound": {
+          "default": false,
+          "title": "Play a sound when a session needs me",
+          "type": "boolean"
+        }
+      },
+      "type": "object",
+      "x-termx-order": [
+        "waiting_notify",
+        "waiting_badge",
+        "waiting_sound",
+        "done_notify",
+        "done_badge",
+        "done_sound",
+        "error_notify",
+        "error_badge",
+        "error_sound",
+        "sound_volume"
+      ]
+    },
     "CursorStyle": {
       "description": "The shape of the cursor.",
       "oneOf": [
@@ -127,6 +205,18 @@
             "linux": "ctrl+shift+w",
             "macos": "cmd+shift+w",
             "windows": "ctrl+shift+w"
+          },
+          "x-termx-scope": "global"
+        },
+        "cycle_activity_filter": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Filter the sidebar: all, waiting, working, done or failed. Default: cmd+period on macOS, ctrl+shift+period on Windows and Linux.",
+          "title": "Filter the sidebar: all, waiting, working, done or failed",
+          "x-termx-command": "cycleActivityFilter",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+period",
+            "macos": "cmd+period",
+            "windows": "ctrl+shift+period"
           },
           "x-termx-scope": "global"
         },
@@ -370,6 +460,18 @@
           },
           "x-termx-scope": "global"
         },
+        "open_activity": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Open the activity inbox. Default: cmd+shift+i on macOS, ctrl+shift+l on Windows and Linux.",
+          "title": "Open the activity inbox",
+          "x-termx-command": "openActivity",
+          "x-termx-defaults": {
+            "linux": "ctrl+shift+l",
+            "macos": "cmd+shift+i",
+            "windows": "ctrl+shift+l"
+          },
+          "x-termx-scope": "global"
+        },
         "open_changes": {
           "$ref": "#/$defs/KeyBinding",
           "description": "Show the changes of the repository. Default: cmd+shift+g on macOS, ctrl+shift+g on Windows and Linux.",
@@ -507,6 +609,8 @@
         "rename_session",
         "jump_to_waiting_session",
         "next_waiting_session",
+        "cycle_activity_filter",
+        "open_activity",
         "open_settings",
         "toggle_preview",
         "open_changes",
@@ -562,28 +666,6 @@
           "description": "Everything.",
           "type": "string"
         }
-      ]
-    },
-    "Notifications": {
-      "description": "When termx sends a notification.",
-      "properties": {
-        "enabled": {
-          "default": true,
-          "description": "A notification when a Claude Code session waits for your permission or your answer and you are not looking at it.",
-          "title": "Notify when a session needs me",
-          "type": "boolean"
-        },
-        "on_done": {
-          "default": false,
-          "description": "A notification when a Claude Code session finishes and you are not looking at it.",
-          "title": "Also when a session is done",
-          "type": "boolean"
-        }
-      },
-      "type": "object",
-      "x-termx-order": [
-        "enabled",
-        "on_done"
       ]
     },
     "OptionAsMeta": {
@@ -799,6 +881,23 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "description": "The configuration of termx.",
   "properties": {
+    "alerts": {
+      "$ref": "#/$defs/Alerts",
+      "default": {
+        "done_badge": true,
+        "done_notify": false,
+        "done_sound": false,
+        "error_badge": true,
+        "error_notify": true,
+        "error_sound": false,
+        "sound_volume": 60,
+        "waiting_badge": true,
+        "waiting_notify": true,
+        "waiting_sound": false
+      },
+      "description": "How termx tells you about a session that needs you, is done or failed while you look elsewhere: a notification of the system, a count on the icon of the app (the Dock on macOS, the taskbar on Windows, launchers that support it on Linux), and a short sound. Each status takes any combination of them.",
+      "title": "Alerts"
+    },
     "editor": {
       "$ref": "#/$defs/Editor",
       "default": {
@@ -827,14 +926,6 @@
         "level": "info"
       },
       "title": "Log"
-    },
-    "notifications": {
-      "$ref": "#/$defs/Notifications",
-      "default": {
-        "enabled": true,
-        "on_done": false
-      },
-      "title": "Notifications"
     },
     "preview": {
       "$ref": "#/$defs/Preview",
@@ -914,7 +1005,7 @@
     "shell",
     "editor",
     "preview",
-    "notifications",
+    "alerts",
     "sidebar",
     "keybindings",
     "log",

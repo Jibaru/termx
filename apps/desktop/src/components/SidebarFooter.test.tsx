@@ -80,7 +80,8 @@ describe("the notifications popover", () => {
     expect(bell).toHaveAttribute("aria-controls", popover.id);
     expect(document.activeElement).toBe(within(popover).getByTestId("notify-waiting"));
     expect(within(popover).getByLabelText("When a session needs me")).toBeChecked();
-    expect(within(popover).getByLabelText("Also when it’s done")).not.toBeChecked();
+    expect(within(popover).getByLabelText("When it’s done")).not.toBeChecked();
+    expect(within(popover).getByLabelText("When it fails")).toBeChecked();
     expect(
       within(popover).getByRole("button", { name: "Send test notification" }),
     ).toBeInTheDocument();
@@ -148,6 +149,7 @@ describe("the notifications popover", () => {
 
     const popover = await openNotifications();
     fireEvent.click(within(popover).getByTestId("notify-waiting"));
+    fireEvent.click(within(popover).getByTestId("notify-error"));
     await flush();
 
     const bell = screen.getByTestId("notifications-button");

@@ -434,7 +434,7 @@ const CONFIG_KEYS = {
   shell: true,
   editor: true,
   preview: true,
-  notifications: true,
+  alerts: true,
   sidebar: true,
   keybindings: true,
   log: true,
