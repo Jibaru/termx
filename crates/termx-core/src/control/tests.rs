@@ -157,6 +157,36 @@ fn the_configuration_is_read_whole_or_by_key() {
 }
 
 #[test]
+fn a_tool_of_an_older_termx_reads_back_what_it_wrote() {
+    let f = fixture();
+    let _ = f.controller.answer(
+        Op::ConfigSet {
+            patches: vec![patch("notifications.on_done", Some(json!(true)))],
+            dry_run: false,
+        },
+        None,
+    );
+    let read = |key: &str| -> ConfigValue {
+        f.controller
+            .answer(
+                Op::ConfigGet {
+                    key: Some(key.to_owned()),
+                },
+                None,
+            )
+            .result_as()
+            .unwrap()
+    };
+    assert_eq!(read("notifications.on_done").value, json!(true));
+    assert_eq!(read("alerts.error_notify").value, json!(true));
+    assert_eq!(read("notifications.enabled").value, json!(true));
+    assert_eq!(
+        read("notifications").value,
+        json!({ "enabled": true, "on_done": true })
+    );
+}
+
+#[test]
 fn a_change_is_validated_written_and_reports_its_diff() {
     let f = fixture();
 

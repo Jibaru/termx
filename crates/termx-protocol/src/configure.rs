@@ -439,8 +439,10 @@ impl<A: ConfigApi> ConfigService for TermxConfig<A> {
         let Some(key) = key.map(str::trim).filter(|key| !key.is_empty()) else {
             return Ok((config, !snapshot.set_keys.is_empty()));
         };
+        // A key of an older termx reads as the key that replaced it.
         let value = at(&config, key)
             .cloned()
+            .or_else(|| termx_config::deprecated_value(&config, key))
             .ok_or_else(|| ConfigError::NotFound(format!("{key} is not a setting of termx")))?;
         let set = snapshot.set_keys.iter().any(|set| {
             set == key || set.starts_with(&format!("{key}.")) || key.starts_with(&format!("{set}."))
