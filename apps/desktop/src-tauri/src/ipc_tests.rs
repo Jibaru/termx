@@ -95,6 +95,31 @@ impl Harness {
             .map(|body| body.deserialize::<Value>().unwrap())
     }
 
+    /// Invokes a command that answers with bytes, not JSON.
+    fn invoke_raw(&self, command: &str, arguments: Value) -> Result<Vec<u8>, Value> {
+        let request = InvokeRequest {
+            cmd: command.to_owned(),
+            callback: CallbackFn(0),
+            error: CallbackFn(1),
+            url: if cfg!(any(windows, target_os = "android")) {
+                "http://tauri.localhost"
+            } else {
+                "tauri://localhost"
+            }
+            .parse()
+            .unwrap(),
+            body: InvokeBody::Json(arguments),
+            headers: Default::default(),
+            invoke_key: INVOKE_KEY.to_owned(),
+        };
+        tauri::test::get_ipc_response(&self.webview, request).map(|body| match body {
+            tauri::ipc::InvokeResponseBody::Raw(bytes) => bytes,
+            tauri::ipc::InvokeResponseBody::Json(json) => {
+                panic!("{command} answered with JSON, not bytes: {json}")
+            }
+        })
+    }
+
     fn ok(&self, command: &str, arguments: Value) -> Value {
         self.invoke(command, arguments)
             .unwrap_or_else(|error| panic!("{command} failed: {error}"))
@@ -724,6 +749,81 @@ fn links_to_files_are_resolved_and_previewed_by_token() {
     app.ok("session_close", json!({ "id": id }));
     let closed = app
         .invoke("preview_read", json!({ "token": readme }))
+        .unwrap_err();
+    assert_eq!(closed["kind"], "tokenExpired");
+}
+
+#[test]
+fn the_card_shown_on_hover_and_pdf_documents_go_by_token() {
+    let home = tempfile::tempdir().unwrap();
+    let project = home.path().join("project");
+    std::fs::create_dir_all(project.join("docs")).unwrap();
+    let pdf = b"%PDF-1.7\n%%EOF\n";
+    std::fs::write(project.join("docs").join("design.pdf"), pdf).unwrap();
+    std::fs::write(project.join("notes.md"), "# Notes\n").unwrap();
+    std::fs::write(project.join(".env"), "SECRET=1\n").unwrap();
+    let app = Harness::new(home.path());
+    let session = app.ok(
+        "session_create",
+        json!({ "request": { "kind": "shell", "cwd": text(&project), "show": false } }),
+    );
+    let id = session["id"].as_str().unwrap().to_owned();
+    let answers = app.ok(
+        "preview_resolve_paths",
+        json!({ "sessionId": id, "candidates": ["docs/design.pdf", "notes.md", ".env"] }),
+    );
+    let token = |index: usize| {
+        answers[index]["resolved"]["token"]
+            .as_str()
+            .unwrap()
+            .to_owned()
+    };
+    let (design, notes, secret) = (token(0), token(1), token(2));
+    assert_eq!(answers[2]["resolved"]["outside"], true);
+
+    let peek = app.ok("preview_peek", json!({ "token": notes, "sessionId": id }));
+    assert_eq!(peek["kind"], "markdown");
+    assert_eq!(peek["text"], "# Notes\n");
+    let peek = app.ok("preview_peek", json!({ "token": design }));
+    assert_eq!(peek["kind"], "pdf");
+    assert_eq!(peek["mediaType"], "application/pdf");
+    let refused = app
+        .invoke("preview_peek", json!({ "token": secret }))
+        .unwrap_err();
+    assert_eq!(refused["kind"], "notPermitted");
+    assert_eq!(refused["command"], "preview_peek");
+
+    assert_eq!(
+        app.invoke_raw("preview_pdf", json!({ "token": design, "sessionId": id }))
+            .unwrap(),
+        pdf
+    );
+    let not_pdf = app
+        .invoke_raw("preview_pdf", json!({ "token": notes }))
+        .unwrap_err();
+    assert_eq!(not_pdf["kind"], "notPermitted");
+    let by_path = app
+        .invoke_raw(
+            "preview_pdf",
+            json!({ "token": text(&project.join("docs").join("design.pdf")) }),
+        )
+        .unwrap_err();
+    assert_eq!(by_path["kind"], "notPermitted");
+    let other_session = app
+        .invoke_raw(
+            "preview_pdf",
+            json!({ "token": design, "sessionId": "s-other" }),
+        )
+        .unwrap_err();
+    assert_eq!(other_session["kind"], "notPermitted");
+
+    app.ok("session_close", json!({ "id": id }));
+    let closed = app
+        .invoke_raw("preview_pdf", json!({ "token": design }))
+        .unwrap_err();
+    assert_eq!(closed["kind"], "tokenExpired");
+    let closed = app
+        .invoke("preview_peek", json!({ "token": notes }))
         .unwrap_err();
     assert_eq!(closed["kind"], "tokenExpired");
 }

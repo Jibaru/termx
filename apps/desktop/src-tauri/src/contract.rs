@@ -36,8 +36,8 @@ use termx_core::config::{
 };
 use termx_core::preview::git::{ChangeStatus, DiffLine, FileDiff, Hunk, LineKind, Unavailable};
 use termx_core::preview::{
-    ChangedFile, DirEntry, EntryKind, FoundKind, Opened, Preview, PreviewKind, RepoChanges,
-    Resolution, Resolved, TextEncoding,
+    ChangedFile, Dimensions, DirEntry, EntryKind, FoundKind, Opened, Preview, PreviewKind,
+    RepoChanges, Resolution, Resolved, TextEncoding,
 };
 
 use crate::commands::claude::ClaudePreview;
@@ -390,6 +390,8 @@ fn preview(kind: PreviewKind) -> Preview {
         image_url: None,
         entries: None,
         modified_at: 1_795_716_005_000,
+        media_type: None,
+        dimensions: None,
     }
 }
 
@@ -416,6 +418,11 @@ fn previews() -> Vec<Preview> {
             path: "/work/app/docs/logo.png".to_owned(),
             display_path: "docs/logo.png".to_owned(),
             image_url: Some(format!("termx-preview://localhost/{TOKEN}?v=1795716005000")),
+            media_type: Some("image/png"),
+            dimensions: Some(Dimensions {
+                width: 1280,
+                height: 640,
+            }),
             ..preview(PreviewKind::Image)
         },
         Preview {
@@ -429,6 +436,7 @@ fn previews() -> Vec<Preview> {
         Preview {
             path: "/work/app/app.db".to_owned(),
             display_path: "app.db".to_owned(),
+            media_type: Some("application/vnd.sqlite3"),
             ..preview(PreviewKind::Binary)
         },
         Preview {
@@ -454,6 +462,13 @@ fn previews() -> Vec<Preview> {
                 },
             ]),
             ..preview(PreviewKind::Directory)
+        },
+        Preview {
+            path: "/work/app/docs/design.pdf".to_owned(),
+            display_path: "docs/design.pdf".to_owned(),
+            media_type: Some("application/pdf"),
+            size_bytes: 482_133,
+            ..preview(PreviewKind::Pdf)
         },
     ]
 }
@@ -826,6 +841,7 @@ fn preview_enums() -> Value {
             PreviewKind::Text,
             PreviewKind::Binary,
             PreviewKind::Directory,
+            PreviewKind::Pdf,
         ],
         "textEncoding": [TextEncoding::Utf8, TextEncoding::Utf16le, TextEncoding::Utf16be],
         "entryKind": [EntryKind::File, EntryKind::Directory, EntryKind::Symlink, EntryKind::Other],

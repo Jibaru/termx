@@ -167,6 +167,10 @@
           "enabled": true,
           "on_done": false
         },
+        "preview": {
+          "hover": true,
+          "hover_delay_ms": 350
+        },
         "sessions": {
           "kill_grace_ms": 3000
         },
@@ -508,7 +512,10 @@
     "generation": 3,
     "path": "~/.config/termx/config.toml",
     "previewing": false,
-    "setKeys": ["version", "font.size"],
+    "setKeys": [
+      "version",
+      "font.size"
+    ],
     "warnings": [
       {
         "column": null,
@@ -542,6 +549,10 @@
           "notifications": {
             "enabled": true,
             "on_done": false
+          },
+          "preview": {
+            "hover": true,
+            "hover_delay_ms": 350
           },
           "sessions": {
             "kill_grace_ms": 3000
@@ -884,7 +895,10 @@
       "generation": 3,
       "path": "~/.config/termx/config.toml",
       "previewing": false,
-      "setKeys": ["version", "font.size"],
+      "setKeys": [
+        "version",
+        "font.size"
+      ],
       "warnings": [
         {
           "column": null,
@@ -955,10 +969,17 @@
           "root": "/work/app"
         }
       ],
-      "recentFolders": ["/work/app"],
-      "removed": ["s-killed"],
+      "recentFolders": [
+        "/work/app"
+      ],
+      "removed": [
+        "s-killed"
+      ],
       "revision": 43,
-      "sessionOrder": ["s-claude", "s-shell"],
+      "sessionOrder": [
+        "s-claude",
+        "s-shell"
+      ],
       "sessions": [
         {
           "agent": {
@@ -1014,7 +1035,10 @@
     }
   ],
   "enums": {
-    "agentSource": ["hooks", "programStatus"],
+    "agentSource": [
+      "hooks",
+      "programStatus"
+    ],
     "agentStatus": [
       "working",
       "waitingForPermission",
@@ -1025,8 +1049,18 @@
       "idle",
       "unknown"
     ],
-    "changeStatus": ["modified", "added", "deleted", "renamed", "untracked"],
-    "consent": ["unasked", "accepted", "declined"],
+    "changeStatus": [
+      "modified",
+      "added",
+      "deleted",
+      "renamed",
+      "untracked"
+    ],
+    "consent": [
+      "unasked",
+      "accepted",
+      "declined"
+    ],
     "diagnosticKind": [
       "io",
       "syntax",
@@ -1039,11 +1073,32 @@
       "requiresUser",
       "more"
     ],
-    "diffLineKind": ["context", "add", "del"],
-    "direction": ["row", "column"],
-    "edge": ["left", "right", "top", "bottom", "center"],
-    "entryKind": ["file", "directory", "symlink", "other"],
-    "foundKind": ["file", "directory"],
+    "diffLineKind": [
+      "context",
+      "add",
+      "del"
+    ],
+    "direction": [
+      "row",
+      "column"
+    ],
+    "edge": [
+      "left",
+      "right",
+      "top",
+      "bottom",
+      "center"
+    ],
+    "entryKind": [
+      "file",
+      "directory",
+      "symlink",
+      "other"
+    ],
+    "foundKind": [
+      "file",
+      "directory"
+    ],
     "gitUnavailable": [
       "gitMissing",
       "notARepository",
@@ -1062,16 +1117,61 @@
       "notFound",
       "io"
     ],
-    "launchMode": ["fresh", "resume"],
-    "opened": ["editor", "vscode", "default", "revealed"],
-    "placement": ["before", "after"],
-    "pluginStatus": ["notInstalled", "installed", "outdated", "conflict", "blocked", "error"],
-    "previewKind": ["markdown", "code", "image", "text", "binary", "directory"],
-    "projectKind": ["git", "folder"],
-    "sessionKind": ["claude", "shell", "background"],
-    "sessionStatus": ["dormant", "starting", "running", "exited"],
-    "severity": ["error", "warning"],
-    "textEncoding": ["utf8", "utf16le", "utf16be"]
+    "launchMode": [
+      "fresh",
+      "resume"
+    ],
+    "opened": [
+      "editor",
+      "vscode",
+      "default",
+      "revealed"
+    ],
+    "placement": [
+      "before",
+      "after"
+    ],
+    "pluginStatus": [
+      "notInstalled",
+      "installed",
+      "outdated",
+      "conflict",
+      "blocked",
+      "error"
+    ],
+    "previewKind": [
+      "markdown",
+      "code",
+      "image",
+      "text",
+      "binary",
+      "directory",
+      "pdf"
+    ],
+    "projectKind": [
+      "git",
+      "folder"
+    ],
+    "sessionKind": [
+      "claude",
+      "shell",
+      "background"
+    ],
+    "sessionStatus": [
+      "dormant",
+      "starting",
+      "running",
+      "exited"
+    ],
+    "severity": [
+      "error",
+      "warning"
+    ],
+    "textEncoding": [
+      "utf8",
+      "utf16le",
+      "utf16be"
+    ]
   },
   "exitEvents": [
     {
@@ -1153,7 +1253,12 @@
   "notificationClicked": {
     "sessionId": "s-claude"
   },
-  "notificationPermission": ["granted", "denied", "prompt", "unbundled"],
+  "notificationPermission": [
+    "granted",
+    "denied",
+    "prompt",
+    "unbundled"
+  ],
   "openedExternal": [
     {
       "opened": "editor"
@@ -1248,10 +1353,15 @@
       "truncated": true
     },
     {
+      "dimensions": {
+        "height": 640,
+        "width": 1280
+      },
       "displayPath": "docs/logo.png",
       "imageUrl": "termx-preview://localhost/6f1c0d2e9a4b47c8b3e5f60718293a4b?v=1795716005000",
       "kind": "image",
       "lossy": false,
+      "mediaType": "image/png",
       "modifiedAt": 1795716005000,
       "path": "/work/app/docs/logo.png",
       "sizeBytes": 1834,
@@ -1272,6 +1382,7 @@
       "displayPath": "app.db",
       "kind": "binary",
       "lossy": false,
+      "mediaType": "application/vnd.sqlite3",
       "modifiedAt": 1795716005000,
       "path": "/work/app/app.db",
       "sizeBytes": 1834,
@@ -1302,6 +1413,16 @@
       "modifiedAt": 1795716005000,
       "path": "/work/app/src",
       "sizeBytes": 0,
+      "truncated": false
+    },
+    {
+      "displayPath": "docs/design.pdf",
+      "kind": "pdf",
+      "lossy": false,
+      "mediaType": "application/pdf",
+      "modifiedAt": 1795716005000,
+      "path": "/work/app/docs/design.pdf",
+      "sizeBytes": 482133,
       "truncated": false
     }
   ],
@@ -1443,7 +1564,10 @@
         "root": "/work/notes"
       }
     ],
-    "recentFolders": ["/work/app", "/work/notes"],
+    "recentFolders": [
+      "/work/app",
+      "/work/notes"
+    ],
     "revision": 42,
     "sessions": [
       {

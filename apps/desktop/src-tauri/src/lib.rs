@@ -88,6 +88,8 @@ macro_rules! command_handlers {
             crate::commands::layout::layout_show_session,
             crate::commands::preview::preview_resolve_paths,
             crate::commands::preview::preview_read,
+            crate::commands::preview::preview_peek,
+            crate::commands::preview::preview_pdf,
             crate::commands::preview::git_file_diff,
             crate::commands::preview::git_repo_changes,
             crate::commands::preview::preview_open_external,
