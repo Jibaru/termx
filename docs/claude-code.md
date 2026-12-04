@@ -203,7 +203,10 @@ _working_ that nothing ends.
   or losing the focus, do not count), clicked into its pane, or picked it
   for the focused pane. Resizing or splitting panes does not count. They
   are then dimmed, and ask for nothing, until the next report.
-- **Idle** stays until it is replaced, and goes with the process.
+- **Idle** stays until it is replaced, and goes with the process or when
+  the shell prints a new prompt. An idle alone never hides a wait the
+  plugin reports (a permission, a question, a sign-in): a stray idle left
+  by another program cannot swallow it.
 - A full reset of the terminal clears everything a program reported.
   Stopping or restarting the session forgets everything. Nothing of it is
   saved.

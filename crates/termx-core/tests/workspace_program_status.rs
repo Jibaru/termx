@@ -173,6 +173,27 @@ fn a_new_shell_prompt_ends_what_worked() {
 }
 
 #[test]
+fn a_stray_idle_and_a_new_prompt_never_hide_a_permission_wait() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(WorkspaceConfig::in_memory());
+    let (key, _, mut filter) = running(&workspace, SessionKind::Claude, dir.path());
+    let t = termx_core::workspace::now_ms();
+
+    filter.filter(b"\x1b]7501;id=tool:state=idle\x07".to_vec());
+    assert_eq!(status(&workspace, &key), Some(AgentStatus::Idle));
+    filter.filter(b"\x1b]133;A\x07$ ".to_vec());
+    assert_eq!(status(&workspace, &key), None);
+    workspace
+        .report_hook(&key, &hook("PermissionRequest", t))
+        .unwrap();
+    let agent = agent_of(&workspace, &key).unwrap();
+    assert_eq!(
+        (agent.status, agent.source),
+        (AgentStatus::WaitingForPermission, AgentSource::Hooks)
+    );
+}
+
+#[test]
 fn the_program_speaks_for_itself_once_it_reports() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(WorkspaceConfig::in_memory());
