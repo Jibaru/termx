@@ -154,20 +154,26 @@ describe("the card shown on hover", () => {
     expect(screen.queryByTestId("hover-card")).toBeNull();
   });
 
-  it("closes when the pointer is rows away from the link, should the link not say it left", async () => {
+  it("closes once the pointer moves off the link, even after the card appeared under it", async () => {
     const target = resolved("a.txt");
     await hover(target, { [target.token]: content("a.txt") });
+    // A pointer that did not move when the card appeared under it: an
+    // enter, and no leave will come.
+    act(() => {
+      card().dispatchEvent(new PointerEvent("pointerenter"));
+    });
+    // On the row of the link: it stays.
     act(() => {
       document.body.dispatchEvent(
         new MouseEvent("mousemove", { bubbles: true, clientX: 40, clientY: 60 }),
       );
     });
     await rest();
-    // Still on the row of the link.
     expect(screen.getByTestId("hover-card")).toBeInTheDocument();
+    // Rows away, on the terminal: as on Windows, where xterm.js says nothing.
     act(() => {
       document.body.dispatchEvent(
-        new MouseEvent("mousemove", { bubbles: true, clientX: 40, clientY: 200 }),
+        new PointerEvent("pointermove", { bubbles: true, clientX: 40, clientY: 200 }),
       );
     });
     await rest();

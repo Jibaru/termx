@@ -54,9 +54,6 @@ export function HoverCard() {
   );
 }
 
-/** How far above or below the link the pointer may go before it has left it. */
-const ROW_SLACK_PX = 28;
-
 const MODIFIERS = new Set(["Shift", "Control", "Alt", "Meta", "CapsLock", "Fn", "OS", "Hyper"]);
 
 function Card({
@@ -118,14 +115,14 @@ function Card({
     const onBlur = () => {
       store.dismiss();
     };
-    // xterm.js tells the link when the pointer leaves it; this is in case it
-    // does not (an event it missed): a pointer rows away from the link, and
-    // not on the card, has left it.
+    // Where the pointer is decides, on every move, before any element sees
+    // it: enter and leave events can be missed (xterm.js not telling the
+    // link, a card appearing under a pointer that does not move).
     const onMove = (event: MouseEvent) => {
-      if (inside(event)) return;
-      if (Math.abs(event.clientY - point.y) > ROW_SLACK_PX) store.leave();
+      store.pointerAt(event.clientX, event.clientY, inside(event));
     };
     window.addEventListener("keydown", onKey, true);
+    window.addEventListener("pointermove", onMove, { capture: true, passive: true });
     window.addEventListener("mousemove", onMove, { capture: true, passive: true });
     window.addEventListener("pointerdown", onPointer, true);
     window.addEventListener("wheel", onWheel, { capture: true, passive: true });
@@ -133,13 +130,14 @@ function Card({
     window.addEventListener("resize", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("pointermove", onMove, { capture: true });
       window.removeEventListener("mousemove", onMove, { capture: true });
       window.removeEventListener("pointerdown", onPointer, true);
       window.removeEventListener("wheel", onWheel, { capture: true });
       window.removeEventListener("blur", onBlur);
       window.removeEventListener("resize", onBlur);
     };
-  }, [store, point]);
+  }, [store]);
 
   const keys = linkModifier(platform);
   return (

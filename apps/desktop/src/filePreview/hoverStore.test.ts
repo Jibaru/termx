@@ -166,6 +166,48 @@ describe("the card shown on hover, in time", () => {
     expect(store.getState().status).toBe("hidden");
   });
 
+  it("goes by where the pointer is: on the link or the card it stays, elsewhere it closes", async () => {
+    const { store } = setup({ contents: { [NOTES.token]: content("notes.md") } });
+    const link = { left: 90, right: 190, top: 110, bottom: 130 };
+    store.enter("s-1", NOTES, POINT, undefined, link);
+    await vi.advanceTimersByTimeAsync(350);
+    await settle();
+
+    // The card appeared under a pointer that then never moved: an enter
+    // event, and no leave.
+    store.cardEnter();
+    store.pointerAt(150, 125, false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().status).toBe("shown");
+
+    // Along the row, past the end of the link.
+    store.pointerAt(400, 120, false);
+    await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS - 1);
+    // Back on the link in time.
+    store.pointerAt(120, 120, false);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().status).toBe("shown");
+
+    store.pointerAt(400, 120, true);
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(store.getState().status).toBe("shown");
+    store.pointerAt(120, 300, false);
+    await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS);
+    expect(store.getState().status).toBe("hidden");
+  });
+
+  it("without where the link is drawn, a pointer rows away has left it", async () => {
+    const { store } = setup({ contents: { [NOTES.token]: content("notes.md") } });
+    store.enter("s-1", NOTES, POINT);
+    await vi.advanceTimersByTimeAsync(350);
+    store.pointerAt(900, POINT.y + 10, false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(store.getState().status).toBe("shown");
+    store.pointerAt(POINT.x, POINT.y + 60, false);
+    await vi.advanceTimersByTimeAsync(LEAVE_GRACE_MS);
+    expect(store.getState().status).toBe("hidden");
+  });
+
   it("coming back onto the link of the card keeps it, without reading again", async () => {
     const { store, peeks } = setup({ contents: { [NOTES.token]: content("notes.md") } });
     store.enter("s-1", NOTES, POINT);

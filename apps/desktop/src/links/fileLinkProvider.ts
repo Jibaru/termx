@@ -1,6 +1,6 @@
 import type { IBufferRange, ILink, ILinkProvider } from "@xterm/xterm";
 
-import type { LinkHover } from "../filePreview/hoverStore";
+import type { LinkHover, Rect } from "../filePreview/hoverStore";
 import type { ResolvedPath, SessionId } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import {
@@ -44,6 +44,7 @@ export interface LinkHost {
 
 export interface TerminalLike {
   readonly rows: number;
+  readonly cols: number;
   readonly element: HTMLElement | undefined;
   readonly buffer: { readonly active: BufferLike & { readonly viewportY: number } };
 }
@@ -156,12 +157,38 @@ export class FileLinkProvider implements ILinkProvider {
           () => {
             this.hideTooltip();
           },
+          this.rectOf(range),
         );
       },
       leave: () => {
         this.hideTooltip();
         this.host.hover?.leave();
       },
+    };
+  }
+
+  /**
+   * Where `range` is drawn, in the coordinates of the window: its cells on
+   * one row, or the full width of the rows of a link that wraps. `undefined`
+   * when the terminal is not laid out.
+   */
+  rectOf(range: IBufferRange): Rect | undefined {
+    const screen = this.terminal.element?.querySelector(".xterm-screen");
+    if (!screen) return undefined;
+    const bounds = screen.getBoundingClientRect();
+    const { cols, rows } = this.terminal;
+    if (bounds.width <= 0 || bounds.height <= 0 || cols <= 0 || rows <= 0) return undefined;
+    const cellWidth = bounds.width / cols;
+    const cellHeight = bounds.height / rows;
+    const top = this.terminal.buffer.active.viewportY;
+    const first = range.start.y - 1 - top;
+    const last = range.end.y - 1 - top;
+    const oneRow = first === last;
+    return {
+      left: oneRow ? bounds.left + (range.start.x - 1) * cellWidth : bounds.left,
+      right: oneRow ? bounds.left + range.end.x * cellWidth : bounds.right,
+      top: bounds.top + first * cellHeight,
+      bottom: bounds.top + (last + 1) * cellHeight,
     };
   }
 

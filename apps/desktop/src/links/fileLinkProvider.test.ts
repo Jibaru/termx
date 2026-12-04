@@ -25,7 +25,7 @@ function setup(
   const buffer = fakeBuffer(rows, cols);
   const element = document.createElement("div");
   document.body.appendChild(element);
-  const terminal = { rows: 24, element, buffer: { active: buffer } };
+  const terminal = { rows: 24, cols, element, buffer: { active: buffer } };
   const preview = fakePreview({
     files: Object.fromEntries((options.files ?? []).map((path) => [path, resolved(path)])),
   });
@@ -143,12 +143,21 @@ describe("file links in the terminal", () => {
     await vi.runAllTimersAsync();
     const [link] = (await found) ?? [];
 
-    link?.hover?.(click({ clientX: 30, clientY: 40 }), "src/a.ts:7");
+    // The screen of xterm.js, laid out: 80 columns of 8 px, 24 rows of 20 px.
+    const screen = document.createElement("div");
+    screen.className = "xterm-screen";
+    screen.getBoundingClientRect = () =>
+      ({ left: 100, top: 50, right: 740, bottom: 530, width: 640, height: 480 }) as DOMRect;
+    element.appendChild(screen);
+
+    link?.hover?.(click({ clientX: 130, clientY: 60 }), "src/a.ts:7");
     expect(hover.enter).toHaveBeenCalledWith(
       "s1",
       { ...resolved("src/a.ts"), line: 7 },
-      { x: 30, y: 40 },
+      { x: 130, y: 60 },
       expect.any(Function),
+      // `src/a.ts:7`, cells 1 to 10 of the first row.
+      { left: 100, right: 180, top: 50, bottom: 70 },
     );
     // Once the card shows, the tooltip goes: the card says what it said.
     expect(element.querySelector('[role="tooltip"]')).not.toBeNull();

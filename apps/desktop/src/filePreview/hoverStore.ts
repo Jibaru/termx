@@ -117,17 +117,45 @@ interface Cached {
   at: number;
 }
 
+/** Where a link is drawn, in the coordinates of the window. */
+export interface Rect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/**
+ * Without the rectangle of its link, the pointer has left it once it is
+ * this far above or below where it came onto it.
+ */
+export const ROW_SLACK_PX = 28;
+
+/** How far around the rectangle of its link the pointer is still on it. */
+const ANCHOR_SLACK_PX = 2;
+
 interface Pending {
   sessionId: SessionId;
   target: ResolvedPath;
   point: Point;
   onShow?: () => void;
+  anchor?: Rect;
 }
 
 /** What a link of a terminal tells the card. `FileLinkProvider` calls it. */
 export interface LinkHover {
-  /** The pointer came onto the link of `target`, at `point`. `onShow`: the card is shown. */
-  enter(sessionId: SessionId, target: ResolvedPath, point: Point, onShow?: () => void): void;
+  /**
+   * The pointer came onto the link of `target`, at `point`. `onShow`: the
+   * card is shown. `anchor`: where the link is drawn, which the pointer
+   * leaves it by.
+   */
+  enter(
+    sessionId: SessionId,
+    target: ResolvedPath,
+    point: Point,
+    onShow?: () => void,
+    anchor?: Rect,
+  ): void;
   /** The pointer left the link. */
   leave(): void;
   /**
@@ -147,6 +175,8 @@ export class HoverStore implements LinkHover {
   private pending: Pending | null = null;
   private loading: AbortController | null = null;
   private onCard = false;
+  /** Where the link of the card shown is drawn. */
+  private anchor: Rect | null = null;
   private readonly cache = new Map<string, Cached>();
   private readonly thumbnail: ThumbnailMaker;
   private readonly now: () => number;
@@ -190,7 +220,13 @@ export class HoverStore implements LinkHover {
 
   // --- What the link and the card say ----------------------------------------
 
-  enter = (sessionId: SessionId, target: ResolvedPath, point: Point, onShow?: () => void): void => {
+  enter = (
+    sessionId: SessionId,
+    target: ResolvedPath,
+    point: Point,
+    onShow?: () => void,
+    anchor?: Rect,
+  ): void => {
     if (!this.settings.enabled) return;
     this.clearClose();
     const shown = this.state.status === "shown" ? this.state : null;
@@ -199,7 +235,13 @@ export class HoverStore implements LinkHover {
       return;
     }
     this.clearShow();
-    this.pending = { sessionId, target, point, ...(onShow ? { onShow } : {}) };
+    this.pending = {
+      sessionId,
+      target,
+      point,
+      ...(onShow ? { onShow } : {}),
+      ...(anchor ? { anchor } : {}),
+    };
     this.showTimer = setTimeout(this.showPending, this.settings.delayMs);
   };
 
@@ -210,6 +252,31 @@ export class HoverStore implements LinkHover {
       this.pending = null;
     }
     if (this.state.status === "shown" && !this.onCard) this.closeSoon();
+  };
+
+  /**
+   * The pointer moved to `x`, `y`, on the card or not. What it is over now
+   * decides, whatever enter and leave events said before (a card that
+   * appears under a pointer that does not move gets an enter, and no leave
+   * may follow): on the card or on its link, the card stays; anywhere else,
+   * it closes after `LEAVE_GRACE_MS`.
+   */
+  pointerAt = (x: number, y: number, overCard: boolean): void => {
+    if (this.state.status !== "shown") return;
+    if (overCard) {
+      this.cardEnter();
+      return;
+    }
+    this.onCard = false;
+    const anchor = this.anchor;
+    const onLink =
+      anchor !== null &&
+      x >= anchor.left - ANCHOR_SLACK_PX &&
+      x <= anchor.right + ANCHOR_SLACK_PX &&
+      y >= anchor.top - ANCHOR_SLACK_PX &&
+      y <= anchor.bottom + ANCHOR_SLACK_PX;
+    if (onLink) this.clearClose();
+    else if (this.closeTimer === null) this.closeSoon();
   };
 
   /** The pointer came onto the card: it stays. */
@@ -279,6 +346,12 @@ export class HoverStore implements LinkHover {
     this.abort();
     this.onCard = false;
     const { sessionId, target, point } = pending;
+    this.anchor = pending.anchor ?? {
+      left: -Infinity,
+      right: Infinity,
+      top: point.y - ROW_SLACK_PX,
+      bottom: point.y + ROW_SLACK_PX,
+    };
     const shown = (content: HoverContent) => {
       this.set({ status: "shown", sessionId, target, point, content });
     };
