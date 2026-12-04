@@ -4,6 +4,130 @@ All notable changes to termx are documented in this file. It is generated
 from the change files in `.changeset/` when a release is cut, so do not edit
 it by hand. See [CONTRIBUTING.md](CONTRIBUTING.md#changelog-and-commits).
 
+## 0.2.0 (2026-12-04)
+
+### Features
+
+#### An activity inbox, a filter for the sidebar, and alerts per status
+
+**Activity** (Shift+Cmd+I, Ctrl+Shift+L on Windows and Linux) lists in one
+place the sessions that wait for you (a permission or a sign-in first), those
+that failed, those done that you have not seen, and those that report their
+progress, with the project, the state, the message and how long. The arrows
+or Tab move, Enter opens the session and marks it seen, Escape closes; it
+updates while open.
+
+Cmd+. (Ctrl+Shift+.) filters the sidebar: the sessions that wait, then those
+that work, then those done or failed, then all again. A chip at the top of
+the sidebar says which and how many; a click on it shows everything. Both
+shortcuts can be changed in `[keybindings]`.
+
+Each status (waiting, done, error) now chooses what it sets off in the new
+`[alerts]` section, or **Settings › Alerts**: a notification, a count on the
+badge of the app icon, a short built-in sound (with `sound_volume`), or any
+mix. By default a wait and an error notify and count, a finished session only
+counts, and nothing plays a sound. The badge counts the waits and what is done
+or failed and not seen yet, and now shows on Windows too, as an overlay on the
+taskbar button. `notifications.enabled` and `notifications.on_done` still
+work, read as the new keys with a deprecation warning.
+
+If you never changed the notification settings, two defaults change: a
+session that fails now sends a notification, and a finished session you have
+not seen now counts on the badge. Turn them off in **Settings › Alerts**
+(`alerts.error_notify`, `alerts.done_badge`). A file that set
+`notifications.on_done` keeps its choice for errors too.
+
+A stray `idle` report of a program no longer hides a permission the Claude
+Code plugin reports: a new shell prompt drops `idle` reports, and an `idle`
+alone never overrides a wait.
+
+#### Claude titles its session, and can watch other sessions
+
+Claude Code now gives its session a short title for the task it works on,
+three to seven words such as "Fix login redirect bug", shown in the
+sidebar. It only ever titles the session it runs in, and never replaces a
+name you gave a session. Turn it off with **Claude titles its session**
+(`claude.auto_title`) in Settings.
+
+Claude can also read what another session of the same project shows and
+wait for it: until a dev server prints that it is listening, or until
+another Claude Code is done (the MCP tools `read_session` and
+`wait_for_session`, and `termx session read` and `termx session wait`).
+**Sessions Claude may read** (`mcp.read_scope`) opens every session.
+
+Typing into another session (`send_to_session`, `termx session send`) is
+off. Only you can turn it on, with **Allow typing into other sessions**
+(`mcp.allow_send`); even then termx shows you the session and the exact
+text, and types nothing unless you choose **Allow** within a minute. A
+change to `mcp.*` made in `config.toml` outside Settings waits for you to
+confirm it in the window.
+
+#### Preview a path on hover, and PDF documents in the preview pane
+
+Resting the pointer on a file path in a terminal for a moment shows a card
+next to it with a quick look at the file: an image with its size, the first
+page of a PDF, the first lines of a file (around the line the path points
+at), a short excerpt of Markdown, the first entries of a folder, or the type,
+size and date of anything else. The keyboard stays in the terminal; moving
+away, scrolling, typing or Escape closes the card, and **Open in preview
+pane** opens the file in the pane. A path outside the folders of the session
+is never read on hover. `preview.hover` turns the card off, and
+`preview.hover_delay_ms` sets how long to wait (350 ms by default), in
+`config.toml` and in the settings.
+
+The preview pane now shows PDF documents, a page at a time, with the way to
+the other pages and a zoom. They are drawn with pdf.js, which comes with
+termx: nothing in a document is run, and nothing is fetched.
+
+#### Show what programs report about themselves (OSC 7501)
+
+termx now reads the Program Status Protocol (`OSC 7501`) in the output of
+every session: Claude Code 2.1.295 and later, and any other program, can say
+that it works (with a progress), waits for a permission, a sign-in or an
+answer, is done or failed. The sidebar and the header of the pane show it,
+with the program's one-line message, with or without the Claude Code plugin.
+When the plugin also reports, what the program says about itself wins.
+
+Two new states come with it: **Needs sign-in**, as loud as a permission, and
+**Error**. Working and waiting end when the program exits or the shell shows
+a new prompt; done and error stay until you have seen the session, then
+dim. The 60-second guess that a silent agent stopped working now only
+applies to what the plugin reports, never to a program's own report.
+
+Reports are untrusted: oversized ones, invalid ones and text with control
+characters are refused, messages are shown as plain text, and notifications
+keep their limits and never use a title the program set.
+
+#### Resume sessions safely, and say why one is not resumed
+
+A Claude Code session can now be started with launch flags, in the new-session
+dialog. Only `--model`, `--fallback-model`, `--permission-mode` (never with
+`bypassPermissions`), `--add-dir`, `--disallowedTools` and `--verbose` are used
+again when it resumes or restarts: flags that skip permissions, such as
+`--dangerously-skip-permissions`, or that may carry a secret, such as
+`--mcp-config`, are never replayed, and only their names are kept.
+
+A resume that fails is not tried again on its own: the session says "Resume
+failed", shows its conversation, and offers to try resuming anyway or to start
+fresh in its folder. A conversation that Claude Code no longer
+has is not resumed either. A background command run through `sudo`, `doas` or
+the like, and anything started while termx ran as root or as an administrator,
+is never started again by termx. The pane of each such session says why it is
+not resumed.
+
+The state file is now readable by your user only on Windows too, and a state
+file left readable by others by an older termx is made private when termx
+starts.
+
+### Fixes
+
+#### Remove the dark frame around the terminal in light themes
+
+In a light theme, a dark band showed around the terminal: the margin between
+the terminal and the edges of its pane kept the background of the default dark
+theme. The pane now takes the background of the active theme, and follows it
+when the theme changes or `config.toml` is edited, without a restart.
+
 ## 0.1.1 (2026-11-30)
 
 ### Features
