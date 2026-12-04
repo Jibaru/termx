@@ -26,6 +26,9 @@ export function session(id: SessionId, overrides: Partial<Session> = {}): Sessio
     agent: null,
     claudeSessionId: null,
     warning: null,
+    resumeArgs: [],
+    droppedFlags: [],
+    resumeBlock: null,
     ...overrides,
   };
 }

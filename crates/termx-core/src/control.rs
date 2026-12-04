@@ -893,6 +893,9 @@ impl Controller {
             command,
             name,
             show: true,
+            // Flags are only given from the window: one that skips the
+            // permission prompts must come from the user.
+            claude_args: Vec::new(),
         })?;
         let shown = vec![session.id.clone()];
         Ok(Response::with_result(&SessionCreated {

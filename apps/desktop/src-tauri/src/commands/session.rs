@@ -29,6 +29,7 @@ use tauri::{Runtime, State, Webview};
 use termx_core::diagnostics::tracing::debug;
 use termx_core::pty::{PtyError, PtySize};
 use termx_core::session::{ACK_BATCH_BYTES, SessionId};
+use termx_core::workspace::resume::split_arguments;
 use termx_core::workspace::{
     LaunchMode, NewSession, Session, SessionKey, SessionKind, WorkspaceError,
 };
@@ -55,6 +56,11 @@ pub struct CreateSessionRequest {
     /// Whether to show the session in the focused pane. Yes when omitted.
     #[serde(default)]
     pub show: Option<bool>,
+    /// The launch flags of a Claude Code session, as typed: split like a
+    /// shell does, without expanding anything. See
+    /// [`termx_core::workspace::resume`] for which are replayed later.
+    #[serde(default)]
+    pub args: Option<String>,
 }
 
 /// How the frontend wants a session started.
@@ -110,12 +116,18 @@ pub fn session_create(
                 ))?
                 .to_owned(),
         };
+        let claude_args = match request.args.as_deref().map(str::trim) {
+            Some(args) if !args.is_empty() => split_arguments(args)
+                .map_err(|error| Failure::new(ErrorKind::InvalidArgument, error.to_string()))?,
+            _ => Vec::new(),
+        };
         let session = state.workspace().create_session(NewSession {
             kind: request.kind,
             cwd,
             command: request.command,
             name: request.name,
             show: request.show.unwrap_or(true),
+            claude_args,
         })?;
         Ok::<_, Failure>(session)
     })
@@ -542,6 +554,7 @@ mod tests {
                 command: None,
                 name: None,
                 show: None,
+                args: None,
             }
         );
 

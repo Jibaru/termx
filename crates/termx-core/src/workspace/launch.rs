@@ -524,6 +524,10 @@ pub struct LaunchRequest<'a> {
     pub command: Option<&'a str>,
     /// The identifier of the Claude Code conversation, when it is known.
     pub claude_session_id: Option<&'a str>,
+    /// The launch flags of Claude Code, before `--resume` or `--continue`.
+    /// Each is quoted for the shell: they can be anything. Ignored for the
+    /// other kinds.
+    pub claude_args: &'a [String],
     /// From scratch, or carrying on.
     pub mode: LaunchMode,
     /// The token of this start, for the script to print its markers with
@@ -654,22 +658,30 @@ impl Launcher {
         kind != SessionKind::Shell
     }
 
-    /// The arguments of `claude` for this request.
-    fn claude_arguments(request: &LaunchRequest<'_>) -> String {
+    /// The arguments of `claude` for this request, each preceded by a
+    /// space.
+    fn claude_arguments(&self, request: &LaunchRequest<'_>) -> String {
+        let family = self.shell.script_family();
+        let mut arguments: String = request
+            .claude_args
+            .iter()
+            .map(|arg| format!(" {}", super::resume::quote(arg, family)))
+            .collect();
         match (request.mode, request.claude_session_id) {
-            (LaunchMode::Fresh, _) => String::new(),
+            (LaunchMode::Fresh, _) => {}
             // The identifier is written into a script: one that is not
             // plainly an identifier is not used.
             (LaunchMode::Resume, Some(id)) if is_valid_claude_session_id(id) => {
-                format!(" --resume {id}")
+                arguments.push_str(&format!(" --resume {id}"));
             }
-            (LaunchMode::Resume, _) => " --continue".to_owned(),
+            (LaunchMode::Resume, _) => arguments.push_str(" --continue"),
         }
+        arguments
     }
 
     fn claude_script(&self, request: &LaunchRequest<'_>) -> String {
         let program = &self.claude_program;
-        let arguments = Self::claude_arguments(request);
+        let arguments = self.claude_arguments(request);
         let say = |kind| self.print_marker(request.token, kind);
         let exec = say(LaunchMarker::Exec);
         let missing = say(LaunchMarker::ClaudeMissing);
@@ -906,6 +918,7 @@ mod tests {
 
     fn request<'a>(kind: SessionKind, cwd: &'a Path) -> LaunchRequest<'a> {
         LaunchRequest {
+            claude_args: &[],
             kind,
             cwd,
             command: None,
@@ -1037,6 +1050,40 @@ mod tests {
         resume.mode = LaunchMode::Fresh;
         let fresh = described(&launcher.command(&resume).unwrap());
         assert!(fresh.contains("exec claude ;;"), "{fresh}");
+    }
+
+    #[test]
+    fn launch_flags_come_before_the_resume_and_are_quoted() {
+        let dir = tempfile::tempdir().unwrap();
+        let args = vec![
+            "--model".to_owned(),
+            "opus".to_owned(),
+            "--add-dir".to_owned(),
+            "it's $(here)".to_owned(),
+        ];
+        let mut resume = request(SessionKind::Claude, dir.path());
+        resume.mode = LaunchMode::Resume;
+        resume.claude_args = &args;
+        resume.claude_session_id = Some("conv-1");
+
+        let flags = r"'--model' 'opus' '--add-dir' 'it'\''s $(here)'";
+        let script = format!(
+            "case \"$(command -v claude 2>/dev/null)\" in \
+             /*) exec claude {flags} --resume conv-1 ;; '') exit 127 ;; \
+             *) claude {flags} --resume conv-1 ;; esac"
+        );
+        assert_eq!(
+            launcher("/bin/bash").command(&resume).unwrap(),
+            PtyCommand::new("/bin/bash")
+                .args(["-l", "-i", "-c", &script])
+                .end_leftovers_on_exit(true)
+                .cwd(dir.path())
+        );
+
+        resume.mode = LaunchMode::Fresh;
+        let fresh = described(&launcher("/bin/bash").command(&resume).unwrap());
+        assert!(fresh.contains("exec claude '--model' 'opus'"), "{fresh}");
+        assert!(!fresh.contains("--resume"), "{fresh}");
     }
 
     #[test]

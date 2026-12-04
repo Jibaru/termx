@@ -107,6 +107,11 @@
     },
     {
       "command": "session_start",
+      "kind": "resumeBlocked",
+      "message": "what happened, for the user"
+    },
+    {
+      "command": "session_start",
       "kind": "invalidSettings",
       "message": "what happened, for the user"
     },
@@ -1046,6 +1051,9 @@
           "command": null,
           "createdAt": 1795716000000,
           "cwd": "/work/app-review",
+          "droppedFlags": [
+            "--dangerously-skip-permissions"
+          ],
           "git": {
             "branch": "review",
             "commit": null,
@@ -1062,6 +1070,11 @@
             "name": "app",
             "root": "/work/app"
           },
+          "resumeArgs": [
+            "--model",
+            "opus"
+          ],
+          "resumeBlock": null,
           "state": {
             "status": "running"
           },
@@ -1201,6 +1214,12 @@
     "projectKind": [
       "git",
       "folder"
+    ],
+    "resumeBlockKind": [
+      "folderMissing",
+      "conversationNotFound",
+      "resumeFailed",
+      "elevated"
     ],
     "sessionKind": [
       "claude",
@@ -1537,6 +1556,11 @@
         "kind": "background",
         "name": "dev server",
         "show": false
+      },
+      {
+        "args": "--model opus --add-dir '../shared lib'",
+        "cwd": "/work/app",
+        "kind": "claude"
       }
     ],
     "importPrefs": [
@@ -1658,6 +1682,9 @@
         "command": null,
         "createdAt": 1795716000000,
         "cwd": "/work/app-review",
+        "droppedFlags": [
+          "--dangerously-skip-permissions"
+        ],
         "git": {
           "branch": "review",
           "commit": null,
@@ -1674,6 +1701,11 @@
           "name": "app",
           "root": "/work/app"
         },
+        "resumeArgs": [
+          "--model",
+          "opus"
+        ],
+        "resumeBlock": null,
         "state": {
           "status": "running"
         },
@@ -1689,6 +1721,7 @@
         "command": null,
         "createdAt": 1795700000000,
         "cwd": "/work/notes",
+        "droppedFlags": [],
         "git": null,
         "id": "s-shell",
         "kind": "shell",
@@ -1701,6 +1734,8 @@
           "name": "notes",
           "root": "/work/notes"
         },
+        "resumeArgs": [],
+        "resumeBlock": null,
         "state": {
           "status": "dormant"
         },
@@ -1716,6 +1751,7 @@
         "command": "ngrok http 3000",
         "createdAt": 1795700000000,
         "cwd": "/work/app",
+        "droppedFlags": [],
         "git": {
           "branch": null,
           "commit": "0123456",
@@ -1732,6 +1768,8 @@
           "name": "app",
           "root": "/work/app"
         },
+        "resumeArgs": [],
+        "resumeBlock": null,
         "state": {
           "status": "starting"
         },
@@ -1750,6 +1788,7 @@
         "command": null,
         "createdAt": 1795700000000,
         "cwd": "/work/notes",
+        "droppedFlags": [],
         "git": null,
         "id": "s-failed",
         "kind": "claude",
@@ -1762,6 +1801,8 @@
           "name": "notes",
           "root": "/work/notes"
         },
+        "resumeArgs": [],
+        "resumeBlock": null,
         "state": {
           "code": 127,
           "failure": {
@@ -1783,6 +1824,7 @@
         "command": null,
         "createdAt": 1795700000000,
         "cwd": "/work/notes",
+        "droppedFlags": [],
         "git": null,
         "id": "s-killed",
         "kind": "shell",
@@ -1795,6 +1837,8 @@
           "name": "notes",
           "root": "/work/notes"
         },
+        "resumeArgs": [],
+        "resumeBlock": null,
         "state": {
           "code": null,
           "failure": null,
@@ -1823,6 +1867,7 @@
         "command": null,
         "createdAt": 1795700000000,
         "cwd": "/work/notes",
+        "droppedFlags": [],
         "git": null,
         "id": "s-brew",
         "kind": "shell",
@@ -1835,12 +1880,78 @@
           "name": "notes",
           "root": "/work/notes"
         },
+        "resumeArgs": [],
+        "resumeBlock": null,
         "state": {
           "status": "running"
         },
         "taskTitle": "Tidy the notes",
         "terminalId": 9,
         "title": "Tidy the notes",
+        "warning": null
+      },
+      {
+        "agent": null,
+        "autoTitle": null,
+        "claudeSessionId": null,
+        "command": null,
+        "createdAt": 1795700000000,
+        "cwd": "/work/notes",
+        "droppedFlags": [],
+        "git": null,
+        "id": "s-blocked",
+        "kind": "claude",
+        "lastActivityAt": 1795700100000,
+        "liveCwd": null,
+        "name": null,
+        "project": {
+          "key": "/work/notes",
+          "kind": "folder",
+          "name": "notes",
+          "root": "/work/notes"
+        },
+        "resumeArgs": [],
+        "resumeBlock": {
+          "kind": "resumeFailed",
+          "message": "Resuming the conversation failed (Claude Code exited with code 1); termx will not try again."
+        },
+        "state": {
+          "status": "dormant"
+        },
+        "terminalId": null,
+        "title": "Claude Code",
+        "warning": null
+      },
+      {
+        "agent": null,
+        "autoTitle": null,
+        "claudeSessionId": null,
+        "command": "sudo tail -f /var/log/system.log",
+        "createdAt": 1795700000000,
+        "cwd": "/work/notes",
+        "droppedFlags": [],
+        "git": null,
+        "id": "s-sudo",
+        "kind": "background",
+        "lastActivityAt": 1795700100000,
+        "liveCwd": null,
+        "name": null,
+        "project": {
+          "key": "/work/notes",
+          "kind": "folder",
+          "name": "notes",
+          "root": "/work/notes"
+        },
+        "resumeArgs": [],
+        "resumeBlock": {
+          "kind": "elevated",
+          "message": "This command runs with elevated privileges (through sudo): termx never starts it again. Run it yourself from a shell."
+        },
+        "state": {
+          "status": "dormant"
+        },
+        "terminalId": null,
+        "title": "sudo tail -f /var/log/system.log",
         "warning": null
       }
     ]

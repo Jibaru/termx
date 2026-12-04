@@ -131,13 +131,19 @@ impl WorkspaceState {
     pub fn start() -> Self {
         let home = std::env::home_dir();
         let dir = state_dir();
-        let config = match dir {
+        let mut config = match dir {
             Some(dir) => WorkspaceConfig::new(dir),
             None => {
                 warn!("no directory for the state could be determined; nothing will be saved");
                 WorkspaceConfig::in_memory()
             }
         };
+        // To tell that a conversation is gone before resuming it. Only
+        // the names of its files are looked at.
+        config.claude_dir = Some(termx_core::claude::config_dir_from(
+            std::env::var_os("CLAUDE_CONFIG_DIR"),
+            home.as_deref(),
+        ));
         Self::with_workspace(Workspace::open(config), home)
     }
 

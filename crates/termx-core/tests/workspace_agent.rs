@@ -156,6 +156,7 @@ fn the_conversation_is_saved_and_resumed_but_the_agent_state_is_not() {
     let expected = workspace
         .launcher()
         .command(&LaunchRequest {
+            claude_args: &[],
             kind: SessionKind::Claude,
             cwd: &restored.cwd,
             command: None,
@@ -168,6 +169,7 @@ fn the_conversation_is_saved_and_resumed_but_the_agent_state_is_not() {
     let unknown = workspace
         .launcher()
         .command(&LaunchRequest {
+            claude_args: &[],
             kind: SessionKind::Claude,
             cwd: &restored.cwd,
             command: None,

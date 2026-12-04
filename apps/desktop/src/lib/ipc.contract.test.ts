@@ -48,6 +48,8 @@ import {
   type GitInfo,
   LAUNCH_FAILURE_KINDS,
   type LaunchFailure,
+  RESUME_BLOCK_KINDS,
+  type ResumeBlock,
   type LaunchMode,
   type Layout,
   type LayoutNode,
@@ -137,6 +139,9 @@ const SESSION_KEYS = {
   agent: true,
   claudeSessionId: true,
   warning: true,
+  resumeArgs: true,
+  droppedFlags: true,
+  resumeBlock: true,
 } satisfies Record<keyof Session, true>;
 
 const PROJECT_KEYS = {
@@ -382,6 +387,7 @@ export const EXHAUSTIVE: [
   Exhaustive<SessionKind, typeof SESSION_KINDS>,
   Exhaustive<SessionState["status"], typeof SESSION_STATUSES>,
   Exhaustive<LaunchFailure["kind"], typeof LAUNCH_FAILURE_KINDS>,
+  Exhaustive<ResumeBlock["kind"], typeof RESUME_BLOCK_KINDS>,
   Exhaustive<Project["kind"], typeof PROJECT_KINDS>,
   Exhaustive<LaunchMode, typeof LAUNCH_MODES>,
   Exhaustive<SplitDirection, typeof DIRECTIONS>,
@@ -548,6 +554,14 @@ function expectSession(value: unknown): void {
     expect(AGENT_STATUSES).toContain((session.agent as Json).status);
     expect(AGENT_SOURCES).toContain((session.agent as Json).source);
   }
+  for (const list of [session.resumeArgs, session.droppedFlags]) {
+    expect(Array.isArray(list)).toBe(true);
+    for (const each of list as unknown[]) expect(typeof each).toBe("string");
+  }
+  if (session.resumeBlock !== null) {
+    expectKeys(session.resumeBlock, FAILURE_KEYS);
+    expect(RESUME_BLOCK_KINDS).toContain((session.resumeBlock as Json).kind);
+  }
 }
 
 function expectFailure(value: unknown): void {
@@ -644,6 +658,7 @@ describe("the contract with the Rust side", () => {
       edge: EDGES,
       agentStatus: AGENT_STATUSES,
       agentSource: AGENT_SOURCES,
+      resumeBlockKind: RESUME_BLOCK_KINDS,
       pluginStatus: CLAUDE_PLUGIN_STATUSES,
       consent: CLAUDE_CONSENTS,
       integrationErrorKind: CLAUDE_INTEGRATION_ERROR_KINDS,
@@ -855,6 +870,7 @@ describe("the contract with the Rust side", () => {
         name: "dev server",
         show: false,
       },
+      { kind: "claude", cwd: "/work/app", args: "--model opus --add-dir '../shared lib'" },
     ];
     const startSession: StartSessionOptions[] = [
       { cols: 120, rows: 40 },

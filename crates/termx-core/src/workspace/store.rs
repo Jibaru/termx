@@ -83,6 +83,7 @@ use serde_json::Value;
 use super::layout::Layout;
 use super::model::{SessionKey, SessionKind, now_ms};
 use super::project::{GitInfo, Project};
+use super::resume::ResumeBlock;
 use crate::diagnostics::tracing::{debug, warn};
 use crate::pty::lock;
 
@@ -221,6 +222,34 @@ pub struct StoredSession {
     /// The identifier of the Claude Code conversation, when it is known.
     #[serde(default)]
     pub claude_session_id: Option<String>,
+    /// The launch flags of Claude Code that are replayed: only those
+    /// [`filter_resume_args`](super::resume::filter_resume_args) keeps.
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_texts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub resume_args: Vec<String>,
+    /// The names of the launch flags that are not replayed.
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_texts",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub dropped_flags: Vec<String>,
+    /// Why the session will not be resumed, when it is something termx
+    /// cannot see again by looking: see
+    /// [`ResumeBlock::is_remembered`](super::resume::ResumeBlock::is_remembered).
+    #[serde(
+        default,
+        deserialize_with = "super::resume::lenient_block",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub resume_block: Option<ResumeBlock>,
+    /// Whether the session was started while termx ran as root or as an
+    /// elevated administrator: it is never resumed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub elevated: bool,
 }
 
 /// Everything that is remembered between two runs.
@@ -1229,6 +1258,19 @@ mod tests {
             created_at: 1_000,
             last_activity_at: 2_000,
             claude_session_id: (kind == SessionKind::Claude).then(|| "abc-123".to_owned()),
+            resume_args: if kind == SessionKind::Claude {
+                vec!["--model".to_owned(), "opus".to_owned()]
+            } else {
+                Vec::new()
+            },
+            dropped_flags: if kind == SessionKind::Claude {
+                vec!["--dangerously-skip-permissions".to_owned()]
+            } else {
+                Vec::new()
+            },
+            resume_block: (kind == SessionKind::Claude)
+                .then(|| ResumeBlock::resume_failed("Claude Code exited with code 1")),
+            elevated: false,
         }
     }
 

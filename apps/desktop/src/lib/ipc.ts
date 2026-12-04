@@ -46,6 +46,8 @@ export interface FrontendEvent {
  * - `notFound`: the session, project, pane or split does not exist.
  * - `invalidArgument`: an argument is not acceptable.
  * - `sessionRunning`: the session runs, and the operation needs it stopped.
+ * - `resumeBlocked`: the session is not started again; its `resumeBlock`
+ *   says why.
  * - `tokenExpired`: the link to a file expired, or its session was closed:
  *   resolve it again from the terminal.
  * - `notPermitted`: the link belongs to another session, or is no link.
@@ -62,6 +64,7 @@ export type CommandErrorKind =
   | "notFound"
   | "invalidArgument"
   | "sessionRunning"
+  | "resumeBlocked"
   | "invalidSettings"
   | "conflict"
   | "permissionDenied"
@@ -81,6 +84,7 @@ export const COMMAND_ERROR_KINDS = [
   "notFound",
   "invalidArgument",
   "sessionRunning",
+  "resumeBlocked",
   "invalidSettings",
   "conflict",
   "permissionDenied",
@@ -211,6 +215,33 @@ export interface LaunchFailure {
   kind: "claudeNotFound" | "folderMissing" | "invalidCommand" | "spawnFailed" | "launchUnconfirmed";
   message: string;
 }
+
+/**
+ * Why a session will not be resumed. `message` is written for the user and
+ * can be shown as it is. Mirrors `ResumeBlock` in Rust.
+ *
+ * - `folderMissing`: its folder is gone; cleared once it is back.
+ * - `conversationNotFound`: Claude Code no longer has its conversation.
+ *   Offer to start a new one in the folder.
+ * - `resumeFailed`: resuming failed once, and is never tried again. Offer
+ *   to start a new conversation in the folder.
+ * - `elevated`: it runs an elevated command (`sudo` and the like), or
+ *   termx ran as root or as an administrator. A background command is
+ *   never started again; Claude Code can start a new conversation.
+ *
+ * More kinds may be added: show the message of one you do not know.
+ */
+export interface ResumeBlock {
+  kind: "folderMissing" | "conversationNotFound" | "resumeFailed" | "elevated";
+  message: string;
+}
+
+export const RESUME_BLOCK_KINDS = [
+  "folderMissing",
+  "conversationNotFound",
+  "resumeFailed",
+  "elevated",
+] as const satisfies readonly ResumeBlock["kind"][];
 
 export const LAUNCH_FAILURE_KINDS = [
   "claudeNotFound",
@@ -404,6 +435,16 @@ export interface Session {
    * them: for now only `launchUnconfirmed`. `null` otherwise.
    */
   warning: LaunchFailure | null;
+  /**
+   * The launch flags of Claude Code that are used again when it is resumed
+   * or restarted: those of the user that are safe to replay. Empty for the
+   * other kinds.
+   */
+  resumeArgs: string[];
+  /** The names of the launch flags that are not replayed, never their values. */
+  droppedFlags: string[];
+  /** Why the session will not be resumed; `null` when nothing stops it. */
+  resumeBlock: ResumeBlock | null;
 }
 
 /** How a split arranges its children: side by side, or stacked. */
@@ -594,6 +635,12 @@ export interface NewSession {
   name?: string;
   /** Whether to show it in the focused pane. Yes when omitted. */
   show?: boolean;
+  /**
+   * The launch flags of Claude Code, as typed (split like a shell does,
+   * nothing expanded). All are used for the first start; only those that
+   * are safe to replay afterwards.
+   */
+  args?: string;
 }
 
 /**

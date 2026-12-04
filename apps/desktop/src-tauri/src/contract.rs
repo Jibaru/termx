@@ -22,8 +22,8 @@ use termx_core::pty::ExitStatus;
 use termx_core::workspace::launch::CLAUDE_MISSING_EXIT_CODE;
 use termx_core::workspace::{
     AgentSource, AgentState, AgentStatus, Delta, Direction, Edge, GitInfo, LaunchFailure,
-    LaunchMode, Layout, PersistenceMode, Placement, Project, ProjectKind, Session, SessionKey,
-    SessionKind, SessionState, Snapshot,
+    LaunchMode, Layout, PersistenceMode, Placement, Project, ProjectKind, ResumeBlock, Session,
+    SessionKey, SessionKind, SessionState, Snapshot,
 };
 
 use termx_core::claude::{
@@ -211,6 +211,10 @@ fn running_claude() -> Session {
         )),
         claude_session_id: Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10".to_owned()),
         warning: None,
+        // Created with `--model opus --dangerously-skip-permissions`.
+        resume_args: vec!["--model".to_owned(), "opus".to_owned()],
+        dropped_flags: vec!["--dangerously-skip-permissions".to_owned()],
+        resume_block: None,
     }
 }
 
@@ -235,6 +239,9 @@ fn dormant_shell() -> Session {
         agent: None,
         claude_session_id: None,
         warning: None,
+        resume_args: Vec::new(),
+        dropped_flags: Vec::new(),
+        resume_block: None,
     }
 }
 
@@ -272,6 +279,43 @@ fn failed_claude() -> Session {
         },
         ..dormant_shell()
     }
+}
+
+/// A Claude Code session restored from the previous run whose resume
+/// failed: it is not resumed again.
+fn blocked_claude() -> Session {
+    Session {
+        id: key("s-blocked"),
+        kind: SessionKind::Claude,
+        title: "Claude Code".to_owned(),
+        resume_block: Some(ResumeBlock::resume_failed("Claude Code exited with code 1")),
+        ..dormant_shell()
+    }
+}
+
+/// A background command that runs through `sudo`: never started again.
+fn elevated_background() -> Session {
+    Session {
+        id: key("s-sudo"),
+        kind: SessionKind::Background,
+        command: Some("sudo tail -f /var/log/system.log".to_owned()),
+        title: "sudo tail -f /var/log/system.log".to_owned(),
+        resume_block: Some(ResumeBlock::elevated(Some("sudo"))),
+        ..dormant_shell()
+    }
+}
+
+/// The kinds of [`ResumeBlock`], as the frontend sees them.
+fn resume_block_kinds() -> Vec<Value> {
+    [
+        ResumeBlock::folder_missing(),
+        ResumeBlock::conversation_not_found(),
+        ResumeBlock::resume_failed("x"),
+        ResumeBlock::elevated(None),
+    ]
+    .iter()
+    .map(|block| serde_json::to_value(block).unwrap()["kind"].clone())
+    .collect()
 }
 
 /// A shell that was ended by a signal.
@@ -334,6 +378,8 @@ fn snapshot() -> Snapshot {
             failed_claude(),
             killed_shell(),
             reporting_shell(),
+            blocked_claude(),
+            elevated_background(),
         ],
         projects: vec![git_project(), folder_project()],
         layout: layout(),
@@ -598,6 +644,7 @@ fn contract() -> Value {
         ErrorKind::NotFound,
         ErrorKind::InvalidArgument,
         ErrorKind::SessionRunning,
+        ErrorKind::ResumeBlocked,
         ErrorKind::InvalidSettings,
         ErrorKind::Conflict,
         ErrorKind::PermissionDenied,
@@ -791,6 +838,7 @@ fn contract() -> Value {
                 AgentStatus::Unknown,
             ],
             "agentSource": [AgentSource::Hooks, AgentSource::ProgramStatus],
+            "resumeBlockKind": resume_block_kinds(),
         },
         // What the frontend sends. The test checks that the Rust side reads
         // each of them as intended.
@@ -803,6 +851,11 @@ fn contract() -> Value {
                     "command": "pnpm dev",
                     "name": "dev server",
                     "show": false,
+                },
+                {
+                    "kind": "claude",
+                    "cwd": "/work/app",
+                    "args": "--model opus --add-dir '../shared lib'",
                 },
             ],
             "startSession": [
@@ -968,6 +1021,7 @@ fn the_requests_of_the_frontend_are_read_as_intended() {
                 command: None,
                 name: None,
                 show: None,
+                args: None,
             },
             CreateSessionRequest {
                 kind: SessionKind::Background,
@@ -975,6 +1029,15 @@ fn the_requests_of_the_frontend_are_read_as_intended() {
                 command: Some("pnpm dev".to_owned()),
                 name: Some("dev server".to_owned()),
                 show: Some(false),
+                args: None,
+            },
+            CreateSessionRequest {
+                kind: SessionKind::Claude,
+                cwd: Some(PathBuf::from("/work/app")),
+                command: None,
+                name: None,
+                show: None,
+                args: Some("--model opus --add-dir '../shared lib'".to_owned()),
             },
         ]
     );

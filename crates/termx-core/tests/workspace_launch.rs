@@ -203,6 +203,7 @@ impl Setup {
         // Leaked so that the request can borrow it: a test runs once.
         let cwd: &'static Path = Box::leak(self.project().into_boxed_path());
         LaunchRequest {
+            claude_args: &[],
             kind,
             cwd,
             command: None,
@@ -851,5 +852,107 @@ fn a_shell_whose_start_up_leaves_a_job_holding_its_output_does_not_hang_the_laun
             sleeping(9_876_543).is_empty(),
             "the job of the probe survived"
         );
+    });
+}
+
+/// Starts the existing session `key` in `mode`, as the application does,
+/// and waits for it to end. Returns what it printed and its exit.
+fn run_again(
+    workspace: &Arc<Workspace>,
+    setup: &Setup,
+    key: &SessionKey,
+    mode: LaunchMode,
+) -> (String, ExitStatus) {
+    let launch = workspace.begin_launch(key, mode).unwrap();
+    let recorder = Recorder {
+        report_to: Some((Arc::clone(workspace), key.clone(), launch.generation)),
+        ..Recorder::default()
+    };
+    let manager = SessionManager::new().unwrap();
+    let filter = workspace.output_filter(key, &launch);
+    let terminal = manager
+        .create_filtered(
+            &SessionOptions::new(setup.isolate(launch.command)),
+            filter,
+            recorder.clone(),
+        )
+        .unwrap();
+    assert!(workspace.terminal_started(key, launch.generation, terminal.as_u64()));
+    recorder.wait_for_exit()
+}
+
+#[test]
+fn a_resume_that_fails_is_never_tried_again() {
+    use termx_core::workspace::{ResumeBlock, WorkspaceError};
+
+    guarded(|| {
+        let setup = Setup::new();
+        // Exits with code 7 at once, as Claude Code does when it cannot
+        // resume a conversation.
+        setup.install_stand_in();
+        let shell = shells().remove(0);
+        let state = setup.dir.path().join("state");
+        let config = || {
+            let mut config = WorkspaceConfig::new(&state);
+            config.launcher = Launcher::new(shell.clone()).claude_program(Setup::STAND_IN);
+            config
+        };
+        let workspace = Arc::new(Workspace::open(config()));
+        let mut new = NewSession::new(SessionKind::Claude, setup.project());
+        new.claude_args = vec![
+            "--model".to_owned(),
+            "opus".to_owned(),
+            "--dangerously-skip-permissions".to_owned(),
+        ];
+        let key = workspace.create_session(new).unwrap().id;
+
+        // A fresh start that exits with an error is not a failed resume.
+        let (output, _) = run_again(&workspace, &setup, &key, LaunchMode::Fresh);
+        assert!(
+            output.contains("stand-in-ran:--model opus --dangerously-skip-permissions"),
+            "{output:?}"
+        );
+        assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+
+        let (output, exit) = run_again(&workspace, &setup, &key, LaunchMode::Resume);
+        assert!(
+            output.contains("stand-in-ran:--model opus --continue"),
+            "{output:?}"
+        );
+        assert_eq!(exit.code(), Some(7));
+        let block = workspace.session(&key).unwrap().resume_block;
+        let Some(ResumeBlock::ResumeFailed { message }) = block else {
+            panic!("{block:?}");
+        };
+        assert!(message.contains("code 7"), "{message}");
+
+        // Never again: not now, and not after a restart.
+        assert!(matches!(
+            workspace.begin_launch(&key, LaunchMode::Resume),
+            Err(WorkspaceError::ResumeBlocked(
+                ResumeBlock::ResumeFailed { .. }
+            ))
+        ));
+        workspace.shutdown();
+        drop(workspace);
+        let workspace = Arc::new(Workspace::open(config()));
+        assert!(matches!(
+            workspace.session(&key).unwrap().resume_block,
+            Some(ResumeBlock::ResumeFailed { .. })
+        ));
+        assert!(matches!(
+            workspace.begin_launch(&key, LaunchMode::Resume),
+            Err(WorkspaceError::ResumeBlocked(
+                ResumeBlock::ResumeFailed { .. }
+            ))
+        ));
+
+        // Starting fresh in the folder is offered instead, with the flags
+        // that are safe to replay.
+        let (output, _) = run_again(&workspace, &setup, &key, LaunchMode::Fresh);
+        assert!(output.contains("stand-in-ran:--model opus"), "{output:?}");
+        assert!(!output.contains("dangerously"), "{output:?}");
+        assert_eq!(workspace.session(&key).unwrap().resume_block, None);
+        workspace.shutdown();
     });
 }
