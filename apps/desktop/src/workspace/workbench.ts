@@ -33,6 +33,7 @@ import {
 } from "../lib/ipc";
 import { type SessionStore, sessionToRestore } from "../terminal/sessionStore";
 import { blocksResume, describeCommandError, isLive } from "./describe";
+import { FocusHistory } from "./focusHistory";
 import { beforeFor, buildSidebar } from "./grouping";
 import {
   type Direction,
@@ -82,12 +83,22 @@ export type DialogState =
   /** The settings: `config.toml`, as a form. */
   | { kind: "settings"; section?: string }
   /** The activity inbox: what needs the user, failed, finished or works. */
-  | { kind: "activity" };
+  | { kind: "activity" }
+  /** The command palette: every command, every session, their shortcuts. */
+  | { kind: "palette" };
 
 /** Something said once: `id` tells two equal texts apart. */
 export interface Message {
   id: number;
   text: string;
+}
+
+/** A session the user just closed, offered back by the undo toast. */
+export interface ClosedToast {
+  /** Tells two closes of the same session apart. */
+  id: number;
+  session: SessionId;
+  title: string;
 }
 
 export interface UiState {
@@ -107,6 +118,8 @@ export interface UiState {
   hint: Message | null;
   /** Which sessions the sidebar shows, by what they do. */
   activityFilter: ActivityFilter;
+  /** The session just closed, for the toast that offers to undo it. */
+  closed: ClosedToast | null;
 }
 
 const INITIAL_UI: UiState = {
@@ -119,6 +132,7 @@ const INITIAL_UI: UiState = {
   announcement: null,
   hint: null,
   activityFilter: "all",
+  closed: null,
 };
 
 export interface WorkbenchOptions {
@@ -165,6 +179,8 @@ export class Workbench {
   readonly links: LinkHost;
   /** New versions of termx, and what the user chose about them. */
   readonly updates: UpdateStore;
+  /** The sessions the user focused, to go back and forward through them. */
+  readonly history = new FocusHistory();
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -205,6 +221,11 @@ export class Workbench {
     this.links = { resolver, openPath: this.openPath, hover: this.hover };
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     terminals.setLinkHost(this.links);
+    // Every session that gets the focus, whatever moved it there.
+    workspace.subscribe(() => {
+      const focused = this.focusedSession();
+      if (focused) this.history.visit(focused.id);
+    });
   }
 
   private get backend() {
@@ -241,6 +262,11 @@ export class Workbench {
   /** Opens the activity inbox. */
   openActivity = (): void => {
     this.setUi({ dialog: { kind: "activity" } });
+  };
+
+  /** Opens the command palette. */
+  openPalette = (): void => {
+    this.setUi({ dialog: { kind: "palette" } });
   };
 
   /** The next filter of the sidebar: all, waiting, working, done or failed. */
@@ -510,10 +536,76 @@ export class Workbench {
     await this.close(session.id);
   };
 
+  /**
+   * Closes a session: its process is killed. For a minute it can be
+   * reopened (`reopenClosed`), which a toast offers.
+   */
   close = async (id: SessionId): Promise<void> => {
     if (this.ui.dialog.kind === "confirmClose") this.setUi({ dialog: { kind: "none" } });
-    await this.run("close-session", () => this.backend.closeSession(id));
+    const session = this.session(id);
+    const closed = await this.run("close-session", async () => {
+      await this.backend.closeSession(id);
+      return true;
+    });
+    if (closed && session) {
+      this.setUi({ closed: { id: this.nextMessage++, session: id, title: session.title } });
+    }
   };
+
+  /** Hides the undo toast `id`, if it is still the one shown. */
+  dismissClosed = (id: number): void => {
+    if (this.ui.closed?.id === id) this.setUi({ closed: null });
+  };
+
+  /**
+   * Reopens a session closed less than a minute ago, `id` or the one closed
+   * last, where it was, and starts it again: Claude Code resumes its
+   * conversation, a shell starts in the same folder, a command runs again,
+   * unless termx does not resume it (an elevated command, a conversation
+   * that is gone), in which case its pane says why.
+   */
+  reopenClosed = async (id?: SessionId): Promise<void> => {
+    const session = await this.run("reopen-session", () =>
+      this.backend.reopenClosedSession(id ?? null),
+    );
+    if (session === undefined) return;
+    const toast = this.ui.closed;
+    if (toast && (session === null || toast.session === session.id || toast.session === id)) {
+      this.setUi({ closed: null });
+    }
+    if (session === null) {
+      this.hint("No session was closed in the last minute.");
+      return;
+    }
+    this.announce(`${session.title} reopened.`);
+    const reopened = await this.whenKnown(session.id);
+    if (!reopened) return;
+    this.resume(reopened.id);
+    this.terminals.get(reopened.id)?.focus();
+  };
+
+  /**
+   * The session `id` once the delta that adds it has arrived, so that what
+   * is made for it is not let go of by the window still drawing the
+   * workspace without it. `undefined` if it does not come.
+   */
+  private whenKnown(id: SessionId, timeoutMs = 5_000): Promise<Session | undefined> {
+    const known = this.session(id);
+    if (known) return Promise.resolve(known);
+    return new Promise((resolve) => {
+      const stop = this.workspace.subscribe(() => {
+        const session = this.session(id);
+        if (!session) return;
+        clearTimeout(timer);
+        stop();
+        resolve(session);
+      });
+      const timer = setTimeout(() => {
+        stop();
+        resolve(this.session(id));
+      }, timeoutMs);
+    });
+  }
 
   stop = async (id: SessionId): Promise<void> => {
     await this.run("stop-session", () => this.backend.stopSession(id));
@@ -609,6 +701,26 @@ export class Workbench {
         : order[(index + step + order.length) % order.length];
     if (next !== undefined) await this.activate(next);
   };
+
+  /** Back to the session focused before, skipping those closed since. */
+  goBack = async (): Promise<void> => {
+    await this.goThroughHistory(-1);
+  };
+
+  /** Forward to the session focused after, once gone back. */
+  goForward = async (): Promise<void> => {
+    await this.goThroughHistory(1);
+  };
+
+  private async goThroughHistory(step: 1 | -1): Promise<void> {
+    const exists = (id: SessionId) => this.session(id) !== undefined;
+    const id = step === -1 ? this.history.back(exists) : this.history.forward(exists);
+    if (id === null) {
+      this.hint(step === -1 ? "No earlier session to go back to." : "No later session to go to.");
+      return;
+    }
+    await this.activate(id);
+  }
 
   /** The `n`th session of the sidebar, counting from 1. */
   jumpTo = async (n: number): Promise<void> => {

@@ -40,6 +40,7 @@ import { Sidebar } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
+import { UndoToast } from "./components/UndoToast";
 import {
   type Binding,
   COMMAND_LABELS,
@@ -207,6 +208,9 @@ function Window() {
         case "closeSession":
           void workbench.requestClose();
           return;
+        case "reopenClosedSession":
+          void workbench.reopenClosed();
+          return;
         case "splitRight":
           void workbench.split("row");
           return;
@@ -233,6 +237,12 @@ function Window() {
           return;
         case "previousSession":
           void workbench.cycle(-1);
+          return;
+        case "focusBack":
+          void workbench.goBack();
+          return;
+        case "focusForward":
+          void workbench.goForward();
           return;
         case "toggleSidebar":
           showSidebar(!sidebarVisible);
@@ -419,6 +429,7 @@ function Window() {
           )}
         </div>
         <Notices />
+        <UndoToast />
         <SendRequests />
         <Hint />
       </main>

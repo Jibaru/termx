@@ -3250,3 +3250,36 @@ body {
 .md-image-outside .link-button {
   font-size: inherit;
 }
+
+/* --- The undo toast ----------------------------------------------------- */
+
+/* Above the hint, which can show at the same time. */
+.undo-toast {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  max-width: calc(100% - 24px);
+  padding: 4px 6px 4px 12px;
+  border: 1px solid var(--color-border-strong);
+  border-radius: 8px;
+  background-color: var(--color-surface-raised);
+  box-shadow: 0 4px 16px rgb(0 0 0 / 25%);
+  transform: translateX(-50%);
+}
+
+.undo-toast-text {
+  overflow: hidden;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.undo-toast .button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
