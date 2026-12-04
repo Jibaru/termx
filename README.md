@@ -274,6 +274,12 @@ conversation (`claude --resume`), and a shell or a command starts again in the
 same folder. Nothing printed or typed in a terminal is ever saved;
 [What termx remembers](docs/state.md) lists what is.
 
+A resume is never risky: only safe launch flags of Claude Code are replayed
+(never `--dangerously-skip-permissions`), a resume that failed is not tried
+again, and a command run through `sudo` or the like is never started again.
+The pane says why a session is not resumed, and offers to start fresh in its
+folder instead.
+
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 

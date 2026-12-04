@@ -19,7 +19,11 @@ Setting the `TERMX_STATE_DIR` environment variable to a directory makes termx
 keep its state there instead. That is how to try termx without touching your
 own state, or to run a second, independent termx.
 
-On macOS and Linux the file can only be read by your user account.
+Only your user account can read the file: on macOS and Linux it has mode
+`0600`, and on Windows its access list has a single entry, for you, and
+inherits nothing from its folder. A file left readable by others by an older
+termx, and the copies described [below](#if-the-file-cannot-be-used), are
+brought to that when termx starts.
 
 ## What is in it
 
@@ -27,7 +31,12 @@ On macOS and Linux the file can only be read by your user account.
   command), its folder, the name you gave it, the last title its program set,
   its project and Git branch as last seen, when it was created and last
   active and, once known, the identifier of its Claude Code conversation. For
-  a background command, also its command line.
+  a background command, also its command line. For Claude Code, the launch
+  flags that are replayed (see [below](#launch-flags-of-claude-code)) and the
+  names of those that are not, and why the session is not resumed when that
+  is something termx cannot see again by looking (a resume that failed, a
+  conversation found gone). Whether termx ran as root or as an administrator
+  when the session was started.
 - **Their order**, and the order of the projects.
 - **The layout**: how the main area is split into panes, and which session
   each pane shows.
@@ -68,6 +77,51 @@ so a background command or Claude Code does not run again behind your back.
 | Claude Code        | Runs `claude --resume <conversation>` when termx knows the conversation, otherwise `claude --continue`, which resumes the most recent conversation of the folder. |
 | Shell              | Starts a new shell in the same folder.                                                                                                                            |
 | Background command | Runs the same command again in the same folder.                                                                                                                   |
+
+### What is never resumed
+
+Some sessions are not resumed, and their pane says why instead of offering
+**Resume**:
+
+| Reason                   | What happens                                                                                                                                                                                                                                                                                       | What the pane offers         |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------- |
+| The folder is gone       | Checked when termx starts and when you resume. The reason goes away once the folder is back.                                                                                                                                                                                                       | Nothing                      |
+| The conversation is gone | termx looks for the file of the conversation in the `projects` folder of Claude Code (`$CLAUDE_CONFIG_DIR`, else `~/.claude`), by name only: it never opens it. When it is not there, the conversation is not resumed.                                                                             | Start fresh in this folder   |
+| The resume failed        | When `claude --resume` (or `--continue`) exits with an error within 30 seconds, before Claude Code reported anything to termx, the conversation is marked as failed. termx never tries it again, even after a restart.                                                                             | Start fresh in this folder   |
+| The command is elevated  | A background command run through `sudo`, `doas`, `su`, `pkexec`, `run0`, `gsudo`, `runas`, PowerShell's `Start-Process -Verb RunAs`, `osascript ... with administrator privileges` and the like, anywhere in the command line, runs once, when you create it, and is never started again by termx. | Open a shell in this folder  |
+| termx runs elevated      | Claude Code and background commands started while termx ran as root (Unix) or as an elevated administrator (Windows), and every one when it runs so now, are not resumed.                                                                                                                          | Start fresh, for Claude Code |
+
+Starting fresh begins a new conversation in the same folder and forgets the
+old one, so that the next resume carries on with the new conversation. The
+check for elevated commands errs on the side of caution: `echo "sudo is great"` counts
+too.
+
+Claude Code keeps which folders you trusted in `~/.claude.json`, together with
+your account and possibly secrets (an API key, the environment of MCP
+servers). termx does not read that file, so it does not know which folders
+are trusted; Claude Code asks again itself when it needs to.
+
+### Launch flags of Claude Code
+
+A Claude Code session can be started with flags, in the **Flags** field of
+the new-session dialog. They are split as a shell would, without expanding
+anything, and used as typed for the first start only. Every later start,
+resuming or not, in the same run or after a restart, uses only these:
+
+| Flag                                      | Replayed                                                                      |
+| ----------------------------------------- | ----------------------------------------------------------------------------- |
+| `--model`, `--fallback-model`             | With their value                                                              |
+| `--permission-mode`                       | Only `default`, `acceptEdits`, `plan` or `dontAsk`: never `bypassPermissions` |
+| `--add-dir`                               | With its folders                                                              |
+| `--disallowedTools`, `--disallowed-tools` | With their tools                                                              |
+| `--verbose`                               | Yes                                                                           |
+
+Everything else is dropped: flags that skip permission prompts
+(`--dangerously-skip-permissions`, `--allowedTools`), flags that may carry a
+secret (`--mcp-config`, `--settings`), a prompt, and any flag termx does not
+know, with the words that follow it. Only the flags that are replayed are
+saved; of the others, only their names, which the pane lists as "Not
+replayed". The values of flags that are dropped are never saved.
 
 Claude Code and background commands are started by your shell, the same way
 it starts for a terminal, so they find what your shell profile puts on
