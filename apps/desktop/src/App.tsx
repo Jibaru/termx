@@ -37,6 +37,7 @@ import { NewSessionDialog } from "./components/NewSessionDialog";
 import { SettingsDialog } from "./components/Settings";
 import { Sidebar } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
+import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
 import {
   type Binding,
@@ -416,6 +417,7 @@ function Window() {
           )}
         </div>
         <Notices />
+        <SendRequests />
         <Hint />
       </main>
       {preview.visible && (

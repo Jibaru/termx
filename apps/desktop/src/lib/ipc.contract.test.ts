@@ -18,6 +18,8 @@ import {
   type ClaudeIntegrationErrorKind,
   type ClaudePluginStatus,
   type NotificationClicked,
+  type SessionSendEnded,
+  type SessionSendRequested,
   type NotificationPermission,
   type RestartAnswer,
   UPDATE_STATES,
@@ -331,6 +333,21 @@ const CLAUDE_PREVIEW_KEYS = {
 const NOTIFICATION_CLICKED_KEYS = {
   sessionId: true,
 } satisfies Record<keyof NotificationClicked, true>;
+
+const SEND_REQUESTED_KEYS = {
+  id: true,
+  sessionId: true,
+  sessionTitle: true,
+  callerId: true,
+  callerTitle: true,
+  text: true,
+  keys: true,
+  timeoutMs: true,
+} satisfies Record<keyof SessionSendRequested, true>;
+
+const SEND_ENDED_KEYS = {
+  id: true,
+} satisfies Record<keyof SessionSendEnded, true>;
 
 const NOTIFICATION_PERMISSIONS = [
   "granted",
@@ -674,6 +691,8 @@ describe("the contract with the Rust side", () => {
     expect(typeof preview.note).toBe("string");
     for (const change of preview.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
+    expectKeys(contract.sendRequested, SEND_REQUESTED_KEYS);
+    expectKeys(contract.sendEnded, SEND_ENDED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
   });
 

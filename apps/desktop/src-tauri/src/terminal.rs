@@ -505,6 +505,54 @@ impl TerminalState {
         }
     }
 
+    /// What the terminal `id` printed, as far as it is kept for a replay,
+    /// and its size: for the programs that read another session
+    /// (`sessionRead`). Never logged.
+    #[must_use]
+    pub fn output(&self, id: SessionId) -> Option<termx_core::control::TerminalOutput> {
+        let attachment = Arc::clone(&lock(&self.owners).get(&id)?.attachment);
+        let attachment = lock_attachment(&attachment);
+        Some(termx_core::control::TerminalOutput {
+            output: attachment.replay.output(),
+            total: attachment.replay.total(),
+            cols: attachment.size.cols,
+            rows: attachment.size.rows,
+        })
+    }
+
+    /// What the terminal `id` printed after the position `total`, as far as
+    /// it is kept, and the position now (`sessionWait`). Never logged.
+    #[must_use]
+    pub fn output_since(&self, id: SessionId, total: u64) -> Option<(Vec<u8>, u64)> {
+        let attachment = Arc::clone(&lock(&self.owners).get(&id)?.attachment);
+        let attachment = lock_attachment(&attachment);
+        Some((attachment.replay.since(total), attachment.replay.total()))
+    }
+
+    /// The process the terminal `id` started, while it runs.
+    #[must_use]
+    pub fn process_id(&self, id: SessionId) -> Option<u32> {
+        if !lock(&self.owners).contains_key(&id) {
+            return None;
+        }
+        self.manager().ok()?.process_id(id)
+    }
+
+    /// Types `bytes` into the terminal `id`, as the keyboard would: for a
+    /// send the user allowed (`sessionSend`).
+    ///
+    /// # Errors
+    ///
+    /// When the terminal is gone or cannot be written.
+    pub fn type_into(&self, id: SessionId, bytes: &[u8]) -> Result<(), String> {
+        if !lock(&self.owners).contains_key(&id) {
+            return Err("the session does not run any more".to_owned());
+        }
+        let manager = self.manager()?;
+        self.report_input(id, bytes);
+        manager.write(id, bytes).map_err(|error| error.to_string())
+    }
+
     /// The window a terminal belongs to.
     #[cfg(test)]
     fn owner_of(&self, id: SessionId) -> Option<String> {
@@ -812,6 +860,31 @@ mod tests {
             cols: 0,
             rows: 0
         }));
+    }
+
+    #[test]
+    fn a_running_terminal_is_read_and_typed_into_for_the_socket() {
+        let state = TerminalState::start();
+        let (channel, messages) = channel();
+        let id = state.create("main", &echoing_program(), channel).unwrap();
+        wait_for_output(&messages, "ready");
+        let start = state.output(id).unwrap();
+        assert!(String::from_utf8_lossy(&start.output).contains("ready"));
+        assert!(state.process_id(id).is_some());
+
+        state.type_into(id, b"typed\r").unwrap();
+        wait_for_output(&messages, "got typed");
+        let (since, total) = state.output_since(id, start.total).unwrap();
+        assert!(
+            String::from_utf8_lossy(&since).contains("got typed"),
+            "{since:?}"
+        );
+        assert!(total > start.total);
+
+        assert!(state.close(id));
+        assert_eq!(state.output(id), None);
+        assert_eq!(state.process_id(id), None);
+        assert!(state.type_into(id, b"x").is_err());
     }
 
     /// A program that prints `ready`, then `got <line>` for every line it

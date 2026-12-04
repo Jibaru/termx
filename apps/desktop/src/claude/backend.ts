@@ -20,6 +20,9 @@ export interface ClaudeBackend {
   openNotificationSettings: typeof ipc.openNotificationSettings;
   onNotificationClicked: typeof ipc.onNotificationClicked;
   onClaudeIntegrationChanged: typeof ipc.onClaudeIntegrationChanged;
+  onSessionSendRequested: typeof ipc.onSessionSendRequested;
+  onSessionSendEnded: typeof ipc.onSessionSendEnded;
+  answerSessionSend: typeof ipc.answerSessionSend;
 }
 
 /**
@@ -40,6 +43,9 @@ export const NO_CLAUDE: ClaudeBackend = {
   openNotificationSettings: unavailable,
   onNotificationClicked: () => Promise.resolve(() => undefined),
   onClaudeIntegrationChanged: () => Promise.resolve(() => undefined),
+  onSessionSendRequested: () => Promise.resolve(() => undefined),
+  onSessionSendEnded: () => Promise.resolve(() => undefined),
+  answerSessionSend: () => Promise.resolve(false),
 };
 
 /** What `NO_CLAUDE` rejects with: there is no integration to ask. */
@@ -69,4 +75,7 @@ export const TAURI_CLAUDE: ClaudeBackend = {
   openNotificationSettings: ipc.openNotificationSettings,
   onNotificationClicked: ipc.onNotificationClicked,
   onClaudeIntegrationChanged: ipc.onClaudeIntegrationChanged,
+  onSessionSendRequested: ipc.onSessionSendRequested,
+  onSessionSendEnded: ipc.onSessionSendEnded,
+  answerSessionSend: ipc.answerSessionSend,
 };

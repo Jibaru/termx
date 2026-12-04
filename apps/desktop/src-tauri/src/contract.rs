@@ -40,6 +40,7 @@ use termx_core::preview::{
     RepoChanges, Resolution, Resolved, TextEncoding,
 };
 
+use crate::claude::{SendEnded, SendRequested};
 use crate::commands::claude::ClaudePreview;
 use crate::commands::config::{ConfigChange, ImportedPrefs};
 use crate::commands::error::{CommandError, ErrorKind};
@@ -656,6 +657,17 @@ fn contract() -> Value {
         "notificationClicked": NotificationClicked {
             session_id: "s-claude".to_owned(),
         },
+        "sendRequested": SendRequested {
+            id: 3,
+            session_id: "s-shell".to_owned(),
+            session_title: "Dev server".to_owned(),
+            caller_id: Some("s-claude".to_owned()),
+            caller_title: Some("Login work".to_owned()),
+            text: "npm test".to_owned(),
+            keys: vec!["enter".to_owned()],
+            timeout_ms: 60_000,
+        },
+        "sendEnded": SendEnded { id: 3 },
         "notificationPermission": [
             NotificationPermission::Granted,
             NotificationPermission::Denied,

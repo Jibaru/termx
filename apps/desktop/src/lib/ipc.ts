@@ -1043,6 +1043,56 @@ export interface NotificationClicked {
   sessionId: SessionId;
 }
 
+/**
+ * The payload of `session-send-requested`: a program (Claude, through
+ * `send_to_session`) asks to type into a session. The window asks the user,
+ * without blocking anything, and answers with `answerSessionSend`; no
+ * answer within `timeoutMs` is a no.
+ */
+export interface SessionSendRequested {
+  id: number;
+  /** The session typed into. */
+  sessionId: SessionId;
+  sessionTitle: string;
+  /** The session that asks, when it said. */
+  callerId: SessionId | null;
+  callerTitle: string | null;
+  /** Exactly what would be typed. Show it as text, never as markup. */
+  text: string;
+  /** Keys pressed after it, by name: `enter`, `ctrl+c`... */
+  keys: string[];
+  timeoutMs: number;
+}
+
+/** The payload of `session-send-ended`: a send no longer waits for an answer. */
+export interface SessionSendEnded {
+  id: number;
+}
+
+/**
+ * Answers the send `id`: `allow` types it, else nothing is typed. Resolves
+ * with whether it was still waiting.
+ */
+export function answerSessionSend(id: number, allow: boolean): Promise<boolean> {
+  return call("session_send_answer", { id, allow });
+}
+
+/** Calls `handler` for every `session-send-requested`. Resolves with how to stop listening. */
+export function onSessionSendRequested(
+  handler: (request: SessionSendRequested) => void,
+): Promise<() => void> {
+  return listen<SessionSendRequested>("session-send-requested", (event) => {
+    handler(event.payload);
+  });
+}
+
+/** Calls `handler` for every `session-send-ended`. Resolves with how to stop listening. */
+export function onSessionSendEnded(handler: (id: number) => void): Promise<() => void> {
+  return listen<SessionSendEnded>("session-send-ended", (event) => {
+    handler(event.payload.id);
+  });
+}
+
 /** Whether Claude Code and the plugin are installed, and what the user answered. */
 export function getClaudeIntegration(): Promise<ClaudeIntegration> {
   return call("get_claude_integration");

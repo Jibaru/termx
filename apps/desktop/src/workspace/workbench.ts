@@ -9,6 +9,7 @@ import { UpdateStore } from "../updates/updateStore";
 import { type ConfigBackend, NO_CONFIG } from "../config/backend";
 import { ConfigStore } from "../config/configStore";
 import { ClaudeIntegrationStore } from "../claude/integration";
+import { SendRequestStore } from "../claude/sendRequests";
 import { NO_PREVIEW, type PreviewBackend } from "../filePreview/backend";
 import { HoverStore } from "../filePreview/hoverStore";
 import { PreviewStore } from "../filePreview/previewStore";
@@ -143,6 +144,8 @@ export class Workbench {
   private bootstrapped: Promise<void> | null = null;
   /** The Claude Code integration: whether agents report, and its setup. */
   readonly claude: ClaudeIntegrationStore;
+  /** What programs ask to type into sessions, waiting for the user. */
+  readonly sends: SendRequestStore;
   /** `config.toml`, as the Rust side read it. */
   readonly config: ConfigStore;
   /** What each status sets off: notifications, the badge, sounds. */
@@ -169,6 +172,7 @@ export class Workbench {
     options: WorkbenchOptions = {},
   ) {
     this.claude = new ClaudeIntegrationStore(options.claude ?? NO_CLAUDE);
+    this.sends = new SendRequestStore(this.claude.backend);
     this.config = new ConfigStore(options.config ?? NO_CONFIG);
     this.alertPrefs = new AlertPrefs(this.config);
     this.focus = options.focus ?? windowFocusSource();
@@ -379,6 +383,7 @@ export class Workbench {
     this.attention.start();
     this.notificationPermission.start(this.focus);
     this.claude.start(this.focus);
+    this.sends.start();
     void this.previewBackend.onPreviewOpenRequested(this.previewRequested);
     const workspace = await this.workspace.start();
     if (!workspace) {

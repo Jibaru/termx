@@ -1563,6 +1563,21 @@
       "running": 2
     }
   ],
+  "sendEnded": {
+    "id": 3
+  },
+  "sendRequested": {
+    "callerId": "s-claude",
+    "callerTitle": "Login work",
+    "id": 3,
+    "keys": [
+      "enter"
+    ],
+    "sessionId": "s-shell",
+    "sessionTitle": "Dev server",
+    "text": "npm test",
+    "timeoutMs": 60000
+  },
   "snapshot": {
     "layout": {
       "focused": 2,
