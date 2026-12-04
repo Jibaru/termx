@@ -128,7 +128,7 @@ the plugin's `bin/termx` runs its copy of it.
 | `set_keybinding`    | Binds a key to an action, or the default back (`key: null`).                                  |
 | `list_sessions`     | The sessions, without anything they printed; `userNamed` says which ones you named.           |
 | `rename_session`    | Titles this session after its task (3 to 7 words); never another, never over your name.       |
-| `read_session`      | What another session shows, as plain text: its screen and up to 500 lines above it.           |
+| `read_session`      | What another session of the project shows, as plain text: screen and up to 500 lines above.   |
 | `wait_for_session`  | Waits (at most 10 min) for an agent state, any change, or a new line matching a pattern.      |
 | `send_to_session`   | Types into another session; off by default, and each send waits for your Allow.               |
 | `open_session`      | Opens a Claude Code or shell session in a folder; never a command (that needs you, in termx). |

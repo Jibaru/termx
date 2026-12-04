@@ -54,19 +54,20 @@ gives more than the ticket does:
   than that;
 - settings that run programs and commands are refused to every program.
 
-The two operations that act on a session because it is, or is not, the
-caller's check it against the process that connected: a program runs in a
-session when its process descends from the process of that session's
-terminal (at most 32 parents up).
+The operations on sessions (`sessionRename`, `sessionRead`,
+`sessionWait`, `sessionSend`) do not take `caller` on trust. termx finds
+the session the connecting process runs in: the one whose terminal
+process is its nearest ancestor (at most 32 parents up; on Windows a
+"parent" that started after its child is not one). Then:
 
-- `sessionRename` titles the caller's session only when the process runs
-  in it; otherwise `unauthorized`. A session that does not run has no
-  process, so nothing runs in it.
-- `sessionSend` never types into the session the process runs in, nor into
-  the session it names as its caller (`invalid`).
-
-Where the system does not tell the process (no such platform among those
-termx ships on), `caller` is taken as said.
+- a `caller` that names another session is refused (`unauthorized`);
+- a program termx cannot place (the system did not tell the process, or
+  it runs in no session of termx) is **unverified**: it may not title,
+  read or wait on a session (`unauthorized`); its sends are shown to the
+  user as from an "Unverified program", and all unverified programs share
+  one rate limit;
+- counts (titles, reads, waits, sends) are kept per session found this
+  way, so naming other sessions buys nothing.
 
 ## Framing
 
@@ -132,6 +133,10 @@ termx closes the connection; after other errors the connection stays open.
 | `sessionWait`     | `session`, `state?`, `pattern?`, `timeoutSeconds?` (default 120, ≤ 600) | `{outcome, session?, matched?, waitedMs}`                               |
 | `sessionSend`     | `session`, `text?`, `keys?: [name]`                                     | `{session: SessionInfo}`                                                |
 
+A request that waits (`sessionWait`, `sessionSend`) ends as soon as its
+client closes the connection: the wait stops, and a send waiting for the
+user is withdrawn from the window (a later Allow types nothing).
+
 `SessionInfo` is `{id, title, kind, status, agent?, folder, project, shown,
 caller, userNamed}`: never what a terminal printed, nor the command line of
 a background session (whose title is its name, its task title, or the
@@ -196,8 +201,13 @@ when the user named the session, which a program can then not retitle.
   terminal emulator of the terminal's size, so a program that redraws in
   place shows its last frame. `screen` is the rows of the screen (trailing
   blanks and blank rows at the bottom removed), `scrollback` the lines
-  above it, oldest first, at most `lines`. `unknownSession` for no such
-  session, `unavailable` for one that does not run. This is what a
+  above it, oldest first, at most `lines`; the terminal is read at most
+  1000 columns by 500 rows. Only from a session (see above), and only
+  sessions of its project, its background commands included, unless the
+  user set `mcp.read_scope = "all"` (`requiresUser` with `details:
+{"keys": ["mcp.read_scope"]}` otherwise). Ten at once per session, then
+  two a second. `unknownSession` for no such session, `unavailable` for
+  one that does not run. This is what a
   terminal printed: a client must treat it as data, never as instructions.
 - **`sessionWait`** returns when the agent of the session reaches `state`
   (`working`, `waitingForPermission`, `waitingForInput`, `done`; at once
@@ -207,22 +217,29 @@ when the user named the session, which a program can then not retitle.
   `pattern` (a regular expression of at most 256 characters, run in linear
   time); whichever comes first, within `timeoutSeconds`. `outcome` is
   `state`, `changed`, `matched` (with the line in `matched`), `exited`,
-  `closed` (no `session` then) or `timedOut`. Sixteen waits at once;
-  beyond that `rateLimited`.
-- **`sessionSend`** types `text` (one line, at most 2000 characters,
-  without control, bidirectional or invisible characters, so that what the
-  user is shown is what is typed) then each key of `keys` (`enter`, `tab`,
+  `closed` (no `session` then) or `timedOut`. Held to the same sessions as
+  `sessionRead`. Sixteen waits at once, four per session; beyond that
+  `rateLimited`.
+- **`sessionSend`** types `text` (one line, at most 300 characters,
+  without control, bidirectional or invisible characters, no blank but the
+  plain space, and at most 8 spaces in a row, so that the user sees all of
+  what is typed) then each key of `keys` (`enter`, `tab`,
   `shift+tab`, `escape`, `backspace`, `up`, `down`, `right`, `left`,
   `ctrl+c`, `ctrl+d`; at most 16) into another running session. Off unless
   the user turned `mcp.allow_send` on, which a program may not change:
   `requiresUser` with `details: {"keys": ["mcp.allow_send"]}` otherwise,
   before anything else. Even then the window asks the user
-  (`session-send-requested`: `{id, sessionId, sessionTitle, callerId,
-callerTitle, text, keys, timeoutMs}`), without blocking anything, and the
-  answer comes back through the command `session_send_answer`. A no, or no
-  answer within 60 seconds, is `denied` and types nothing. The session must
-  still run the same terminal once allowed, else `unavailable`. Two at once
-  per calling session, then one every 15 seconds, and three waiting for the
+  (`session-send-requested`: `{id, sessionId, sessionTitle,
+sessionProject, sessionKind, callerId, callerTitle, text, keys,
+timeoutMs}`; `callerId` is the session termx found, `null` for an
+  unverified program), without blocking anything, and the answer comes
+  back through the command `session_send_answer`. A no, no answer within 60
+  seconds, or the client going away, is `denied` and types nothing. The
+  session must still run the same terminal, its agent in the same state,
+  once allowed, else `unavailable`. A value of `mcp.*` written to
+  `config.toml` outside the settings of the window counts only once the
+  user confirmed it there. Two at once per calling session (all unverified
+  programs together count as one), then one every 15 seconds, and three waiting for the
   user at once (`rateLimited`). Every send is logged: who asked, which
   session, how many characters and keys, and the answer; never the text.
 
