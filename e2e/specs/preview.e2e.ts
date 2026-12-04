@@ -178,19 +178,9 @@ describe("links and the preview", () => {
       ),
     ).toBe(true);
 
-    // Away from the link and the card: a corner of the terminal that the
-    // card does not cover (it goes above the pointer near the bottom).
-    const away = await app.driver.execute<{ x: number; y: number } | null>(
-      `const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
-       const card = document.querySelector('[data-testid="hover-card"]').getBoundingClientRect();
-       const corners = [
-         { x: screen.left + 4, y: screen.top + 4 },
-         { x: screen.right - 4, y: screen.top + 4 },
-         { x: screen.right - 4, y: screen.bottom - 4 },
-         { x: screen.left + 4, y: screen.bottom - 4 },
-       ];
-       return corners.find((p) => p.x < card.left || p.x > card.right || p.y < card.top || p.y > card.bottom) ?? null;`,
-    );
+    // Off the link, on its own row a few cells past it: the card is drawn
+    // below or above that row, never on it.
+    const away = await terminal.pointOf(name, name.length + 3);
     expect(away).not.toBeNull();
     if (away) await terminal.mouse("mousemove", away);
     await waitFor(async () => (await hoverCard(app.driver)) === null, {
