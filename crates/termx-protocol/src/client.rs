@@ -63,9 +63,11 @@ pub fn send(address: &str, line: Vec<u8>, timeout: Duration) -> Result<Response,
 }
 
 /// As [`send`], but gives up as soon as `cancel` is set: the connection is
-/// then closed (on macOS and Linux at once, so that termx sees the client
-/// leave and stops what it does for it), and the answer is
-/// [`ClientError::Cancelled`].
+/// then closed, so that termx sees the client leave and stops what it does
+/// for it, and the answer is [`ClientError::Cancelled`]. On macOS and Linux
+/// the socket is shut down; on Windows the read of the thread that holds the
+/// pipe is cancelled (`CancelSynchronousIo`), which ends it and closes the
+/// pipe.
 ///
 /// # Errors
 ///
@@ -83,7 +85,8 @@ pub fn send_cancellable(
     #[cfg(unix)]
     let (stream_sender, stream_receiver) = mpsc::channel::<std::os::unix::net::UnixStream>();
     let address = address.to_owned();
-    thread::Builder::new()
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    let thread = thread::Builder::new()
         .name("termx-client".to_owned())
         .spawn(move || {
             let answer = connect(&address, deadline)
@@ -113,8 +116,31 @@ pub fn send_cancellable(
             if let Ok(stream) = stream_receiver.try_recv() {
                 let _ = stream.shutdown(std::net::Shutdown::Both);
             }
+            #[cfg(windows)]
+            interrupt(&thread);
             return Err(ClientError::Cancelled);
         }
+    }
+}
+
+/// Cancels the I/O `thread` is blocked in, until it ends: a synchronous
+/// read of a pipe cannot be stopped otherwise. A cancel can come before the
+/// read starts, hence the retries; after a second the thread is left to
+/// its deadline.
+#[cfg(windows)]
+#[allow(unsafe_code)]
+fn interrupt(thread: &thread::JoinHandle<()>) {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::CancelSynchronousIo;
+
+    for _ in 0..100 {
+        if thread.is_finished() {
+            return;
+        }
+        // SAFETY: the handle is that of a thread that has not been joined,
+        // so it is open; cancelling I/O it does not have is harmless.
+        unsafe { CancelSynchronousIo(thread.as_raw_handle()) };
+        thread::sleep(Duration::from_millis(10));
     }
 }
 
