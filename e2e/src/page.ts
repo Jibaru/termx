@@ -150,6 +150,7 @@ export function pageLibrary() {
     renderer: "webgl" | "dom";
     getStatus(): TerminalStatus;
     focus(): void;
+    fitsItsPane(): boolean;
   }
   interface Hook {
     store: {
@@ -489,6 +490,14 @@ export function pageLibrary() {
           composed: true,
         }),
       );
+    },
+
+    /**
+     * Whether the terminal has the size its pane gives it now, and no refit
+     * is pending: `false` for a moment after another pane opens beside it.
+     */
+    fitsItsPane(): boolean {
+      return controller().fitsItsPane();
     },
 
     /** Whether the pointer is over a link of the terminal (xterm.js shows a hand). */

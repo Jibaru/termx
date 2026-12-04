@@ -1014,18 +1014,39 @@ export class TerminalController implements WebglHolder {
 
   /** Resizes the terminal to its pane, if the pane has a usable size. */
   private fit(): void {
+    const size = this.paneSize();
+    if (!size || (size.cols === this.terminal.cols && size.rows === this.terminal.rows)) return;
+    // Fires `onResize`, which tells the session.
+    this.terminal.resize(size.cols, size.rows);
+  }
+
+  /** The size in cells the pane holds now, or `null` when it is too small or not measurable. */
+  private paneSize(): { cols: number; rows: number } | null {
     const container = this.container;
-    if (!container) return;
+    if (!container) return null;
     if (container.clientWidth < MIN_FIT_WIDTH_PX || container.clientHeight < MIN_FIT_HEIGHT_PX) {
-      return;
+      return null;
     }
     const proposed = this.fitAddon.proposeDimensions();
-    if (!proposed || !Number.isFinite(proposed.cols) || !Number.isFinite(proposed.rows)) return;
-    const cols = Math.max(2, Math.floor(proposed.cols));
-    const rows = Math.max(1, Math.floor(proposed.rows));
-    if (cols === this.terminal.cols && rows === this.terminal.rows) return;
-    // Fires `onResize`, which tells the session.
-    this.terminal.resize(cols, rows);
+    if (!proposed || !Number.isFinite(proposed.cols) || !Number.isFinite(proposed.rows))
+      return null;
+    return {
+      cols: Math.max(2, Math.floor(proposed.cols)),
+      rows: Math.max(1, Math.floor(proposed.rows)),
+    };
+  }
+
+  /**
+   * Whether the terminal has the size its pane gives it now. `false` from
+   * the moment the pane changes size (another pane opened beside it, the
+   * window resized) until the terminal is refitted to it, `RESIZE_DEBOUNCE_MS`
+   * after the pane settles, or later on a busy page. The end-to-end suite
+   * waits on it: a refit reflows the rows and drops the link under the pointer.
+   */
+  fitsItsPane(): boolean {
+    if (this.resizeTimer !== null) return false;
+    const size = this.paneSize();
+    return size === null || (size.cols === this.terminal.cols && size.rows === this.terminal.rows);
   }
 
   /** Tells the session the size of the terminal, if it does not know it. */

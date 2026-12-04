@@ -128,6 +128,19 @@ export class Terminal {
     await this.call("mouse", type, point.x, point.y, modifiers);
   }
 
+  /**
+   * Waits until the terminal has the size its pane gives it. Opening the
+   * preview pane narrows the terminal's pane at once, but the terminal is
+   * refitted (its rows reflowed) only once the size settles, which on a
+   * busy machine can be a second or more later.
+   */
+  async waitForFit(): Promise<void> {
+    await waitFor(() => this.call("fitsItsPane"), {
+      what: "the terminal to fit its pane",
+      describe: () => this.state(),
+    });
+  }
+
   /** Whether the pointer is over a link (xterm.js shows a hand). */
   pointerOnLink(): Promise<boolean> {
     return this.call("pointerOnLink");

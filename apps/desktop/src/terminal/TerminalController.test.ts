@@ -723,6 +723,33 @@ describe("resizing", () => {
     expect(resizes).toEqual([{ id: 1, cols: 120, rows: 30 }]);
   });
 
+  it("says whether the terminal has the size of its pane, until it is refitted", async () => {
+    const { controller, container } = await attached();
+    expect(controller.fitsItsPane()).toBe(true);
+
+    // Another pane opened beside it: the pane is narrower before the
+    // observer has said so.
+    FakeFitAddon.proposed = { cols: 50, rows: 24 };
+    expect(controller.fitsItsPane()).toBe(false);
+
+    // The observer said so: refitted once the size settles.
+    observer().trigger();
+    vi.advanceTimersByTime(RESIZE_DEBOUNCE_MS - 1);
+    expect(controller.fitsItsPane()).toBe(false);
+    vi.advanceTimersByTime(1);
+    expect(controller.fitsItsPane()).toBe(true);
+
+    // A refit pending is not fitted, even when the size in cells is the same.
+    observer().trigger();
+    expect(controller.fitsItsPane()).toBe(false);
+    vi.advanceTimersByTime(RESIZE_DEBOUNCE_MS);
+    expect(controller.fitsItsPane()).toBe(true);
+
+    // A pane too small to hold a terminal is never refitted: nothing to wait for.
+    resizePane(container, 0, 0);
+    expect(controller.fitsItsPane()).toBe(true);
+  });
+
   it("sends nothing when the size in cells did not change", async () => {
     const { terminal, resizes } = await attached();
 
