@@ -1787,7 +1787,7 @@ fn launch_flags_are_used_once_then_only_the_safe_ones() {
         let session = claude_with(
             &workspace,
             &app,
-            "--model opus --dangerously-skip-permissions --mcp-config '{\"env\":{\"T\":\"sk-1\"}}' --add-dir ../lib",
+            "--model opus --dangerously-skip-permissions --mcp-config '{env:{T:sk-1}}' --add-dir ../lib",
         );
         assert_eq!(
             session.resume_args,
@@ -1807,7 +1807,7 @@ fn launch_flags_are_used_once_then_only_the_safe_ones() {
             "opus",
             "--dangerously-skip-permissions",
             "--mcp-config",
-            "{\"env\":{\"T\":\"sk-1\"}}",
+            "{env:{T:sk-1}}",
             "--add-dir",
             "../lib",
         ];

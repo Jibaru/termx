@@ -321,7 +321,7 @@ pub fn check_arguments_for(args: &[String], windows: bool) -> Result<(), Invalid
 /// # Errors
 ///
 /// [`InvalidArguments`] for an unclosed quote and for what
-/// [`check_arguments`] refuses.
+/// [`check_arguments`] refuses on every platform.
 pub fn split_arguments(text: &str) -> Result<Vec<String>, InvalidArguments> {
     let mut args = Vec::new();
     let mut current = String::new();
@@ -374,7 +374,8 @@ pub fn split_arguments(text: &str) -> Result<Vec<String>, InvalidArguments> {
     if started {
         args.push(current);
     }
-    check_arguments(&args)?;
+    // What the platform refuses is told when the session is created.
+    check_arguments_for(&args, false)?;
     Ok(args)
 }
 
