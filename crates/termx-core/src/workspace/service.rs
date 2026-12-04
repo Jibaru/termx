@@ -873,6 +873,12 @@ impl Shared {
             if entry.generation != generation || !entry.session.state.is_active() {
                 return;
             }
+            // The program reported in: a resume it was asked for worked.
+            if !events.is_empty()
+                && let Some(launch) = &mut entry.launch
+            {
+                launch.heard = true;
+            }
             if entry.agent.apply_status(events, now_ms()) {
                 entry.session.agent = entry.agent.state().cloned();
                 mutation.changes.session(key);
