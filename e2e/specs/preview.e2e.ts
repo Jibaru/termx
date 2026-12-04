@@ -53,8 +53,16 @@ function textOf(driver: WebDriver, selector: string): Promise<string | null> {
  * the links of a row as the pointer moves onto it, and the Rust side is
  * asked whether the path exists. The pointer goes back and forth between
  * two characters so that each check moves it.
+ *
+ * Not before the terminal fits its pane: a test before may have opened the
+ * preview pane beside it, and the refit that follows, which can come a
+ * second or more later on a busy machine, reflows the rows. xterm.js then
+ * drops the link under the pointer, as it should (the text moved), and
+ * asks for links again only when the pointer moves, which a test that
+ * rests the pointer never does.
  */
 async function hoverLink(terminal: Terminal, text: string): Promise<{ x: number; y: number }> {
+  await terminal.waitForFit();
   let attempt = 0;
   return waitFor(
     async () => {
