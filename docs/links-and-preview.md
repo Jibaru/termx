@@ -3,8 +3,10 @@
 When a program in a session prints the path of a file (`src/main.rs:42:7`,
 `./README.md`, `~/notes.md`, `C:\x\y.ts(12,3)`, a Python traceback, a
 `file://` address), termx can show the file in a read-only preview: Markdown
-rendered, source code highlighted at the line, images, a folder's entries, and
-what changed in it since the last commit. termx is not an editor: the preview
+rendered, source code highlighted at the line, images, PDF documents, a
+folder's entries, and what changed in it since the last commit. Resting the
+pointer on a path shows a smaller preview of it next to the pointer (see
+[A quick look on hover](#a-quick-look-on-hover)). termx is not an editor: the preview
 never writes anything. Cmd+Shift+click (Ctrl+Shift+click on Windows and
 Linux) opens the file in the editor of `editor.command` in
 [the configuration](configuration.md) when you set one (for example
@@ -15,6 +17,53 @@ only you can set it: tools acting for you cannot.
 
 **Everything happens on your machine.** Nothing is uploaded, and no network
 is used.
+
+## A quick look on hover
+
+Rest the pointer on a path that is underlined for 350 milliseconds and a card
+shows what it is, next to the pointer and inside the window:
+
+- an image, scaled down, with its size in pixels and on disk;
+- a PDF document: its first page and how many pages it has;
+- a text or source file: its first 20 lines, with colours, or the lines around
+  the line the path points at (`src/app.ts:120`);
+- a Markdown file: its beginning, rendered;
+- a folder: its first entries;
+- a video or a sound: what it is, its size and when it changed. Nothing is
+  played;
+- anything else: its type, size and when it changed.
+
+The card never takes the keyboard: what you type still goes to the terminal,
+and closes the card. Moving the pointer onto the card keeps it open; leaving
+both the card and the path closes it, and so do <kbd>Esc</kbd> (which the
+program in the terminal does not receive), scrolling, a click elsewhere and
+switching to another window. **Open in preview pane** on the card, or
+<kbd>Cmd</kbd>+click (<kbd>Ctrl</kbd>+click) on the path, opens it in the
+preview pane.
+
+Nothing is read before the pointer has rested on the path; moving on before
+that reads nothing, and an answer that comes after the card closed is dropped.
+What the card reads is kept for 30 seconds. It reads at most the first 32 KiB
+of a file and the first 50 entries of a folder, loads an image only up to
+10 MiB and 40 megapixels (its size is read from its header first, so that an
+image cannot take gigabytes once decoded), and draws the first page of a PDF
+only up to 16 MiB. Larger ones show their size, and the preview pane shows
+them. A path outside the folders of the session is never read on hover: the
+card says that it opens on a click, as below.
+
+`preview.hover = false` in [the configuration](configuration.md) turns the
+card off, and `preview.hover_delay_ms` sets the wait (100 to 3000).
+
+## PDF documents
+
+A PDF opens in the preview pane one page at a time, with the way to the other
+pages (the arrow keys and <kbd>Page Up</kbd>/<kbd>Page Down</kbd> too) and a
+zoom that fits the width of the pane by default (<kbd>+</kbd>, <kbd>-</kbd>,
+<kbd>0</kbd>). termx draws it with [pdf.js](https://mozilla.github.io/pdf.js/),
+which comes with termx, into a picture of the page: the links, forms and
+scripts of a document are never run, and nothing is fetched from anywhere
+(fonts the document does not include are taken from your system). Documents up
+to 64 MiB are shown.
 
 ## Which file a path names
 
@@ -40,7 +89,8 @@ is previewed like any other. A path anywhere else on your machine
 (`/etc/hosts`, `C:\Windows\...`, or a symbolic link in the project that points
 out of it) is found too, since it is your machine and your programs printed
 it, but it is marked as outside: termx shows it only when you click it, with
-a warning, never on hover. A program or a repository should not be able to
+a warning, never on hover: the card shown on hover does not read it, and the
+Rust side refuses to read it for the card. A program or a repository should not be able to
 lead you into opening system files without noticing.
 
 Opening with the application of your system only ever opens a regular file of
@@ -55,7 +105,8 @@ folder, which on macOS can be an application, is shown in the file manager.
   its session and ends with it, or 15 minutes after it was last used. This
   keeps a previewed file (a Markdown page, say) from reading other files.
 - **Limits.** Text is shown up to 2 MiB, folders up to 2000 entries, images up
-  to 20 MiB; longer files are shown up to there, and say so. Text in UTF-8
+  to 20 MiB, PDF documents up to 64 MiB; longer files are shown up to there,
+  and say so. The card shown on hover reads less (see above). Text in UTF-8
   and UTF-16 is shown as it is; bytes that are not valid text are shown as
   `�`, and the preview says so.
 - **Nothing is logged.** The log of termx never contains the content of a file
