@@ -78,6 +78,7 @@ pub use read::{DirEntry, EntryKind, Limits, Preview, PreviewKind, TextEncoding};
 use crate::workspace::SessionKey;
 use git::{ChangeStatus, FileDiff, Git, Unavailable};
 use grants::Grants;
+use language::ImageFormat;
 
 /// Most texts resolved in one batch. The rest are answered as not found.
 pub const MAX_BATCH: usize = 64;
@@ -108,6 +109,10 @@ pub const MAX_PEEK_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
 /// Most pixels of an image the card shown on hover loads: a small file
 /// can decode to an image of gigabytes.
 pub const MAX_PEEK_IMAGE_PIXELS: u64 = 40_000_000;
+
+/// Largest SVG or AVIF the card shown on hover loads: their size in pixels
+/// is not read from their header.
+pub const MAX_PEEK_UNSIZED_IMAGE_BYTES: u64 = 1024 * 1024;
 
 /// Why a preview cannot be given.
 #[derive(Debug, thiserror::Error)]
@@ -629,11 +634,21 @@ impl Previews {
         }
         let outcome = read::read(&grant.path, grant.display_path, grant.identity, PEEK_LIMITS)?;
         let mut preview = outcome.preview;
-        if outcome.image.is_some() {
-            let small = preview.size_bytes <= MAX_PEEK_IMAGE_BYTES
-                && preview
-                    .dimensions
-                    .is_none_or(|size| size.pixels() <= MAX_PEEK_IMAGE_PIXELS);
+        if let Some(format) = outcome.image {
+            let small = match preview.dimensions {
+                Some(size) => {
+                    preview.size_bytes <= MAX_PEEK_IMAGE_BYTES
+                        && size.pixels() <= MAX_PEEK_IMAGE_PIXELS
+                }
+                // An SVG and an AVIF say their size late or not at all: only
+                // a small file. Any other image whose size its header did not
+                // give (a frame header past the bytes read, a broken header)
+                // could decode to anything: never.
+                None => {
+                    matches!(format, ImageFormat::Svg | ImageFormat::Avif)
+                        && preview.size_bytes <= MAX_PEEK_UNSIZED_IMAGE_BYTES
+                }
+            };
             if small {
                 preview.image_url = Some(self.image_url(token, preview.modified_at));
             } else {
@@ -648,15 +663,28 @@ impl Previews {
     }
 
     /// The bytes of the PDF document behind `token`, for the webview to
-    /// draw. With `session`, only a token of that session.
+    /// draw. With `session`, only a token of that session. A path outside
+    /// the folders of the session (or a secret) is served only with
+    /// `allow_outside`: the preview pane, after a click on it, which shows
+    /// a warning; never the card shown on hover.
     ///
     /// # Errors
     ///
-    /// [`PreviewError`] when the token is not valid, the path is not a PDF
-    /// document (by its name and its bytes), or it is larger than
-    /// [`read::MAX_PDF_BYTES`].
-    pub fn pdf(&self, token: &str, session: Option<&SessionKey>) -> Result<Vec<u8>, PreviewError> {
+    /// [`PreviewError`] when the token is not valid, the path is outside and
+    /// `allow_outside` is not set, the path is not a PDF document (by its
+    /// name and its bytes), or it is larger than [`read::MAX_PDF_BYTES`].
+    pub fn pdf(
+        &self,
+        token: &str,
+        session: Option<&SessionKey>,
+        allow_outside: bool,
+    ) -> Result<Vec<u8>, PreviewError> {
         let grant = self.grant(token, session)?;
+        if grant.outside && !allow_outside {
+            return Err(PreviewError::NotPermitted(
+                "a file outside the project is shown only when you click it",
+            ));
+        }
         read::read_pdf(&grant.path, grant.identity)
     }
 
@@ -744,13 +772,14 @@ impl Previews {
                 let identity = guard::walk(&path)
                     .filter(|walked| *walked == path)
                     .and_then(|walked| guard::FileId::of_path(&walked));
+                // In the working tree of the session, but maybe a secret.
+                let outside = guard::is_sensitive(&path, places.home.as_deref());
                 let token = grants.issue(
                     Grant {
                         session: session.clone(),
                         path,
                         identity,
-                        // In the working tree of the session.
-                        outside: false,
+                        outside,
                         display_path: change.path.clone(),
                         git: Some(GitChange {
                             root: root.clone(),

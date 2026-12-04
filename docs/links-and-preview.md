@@ -46,10 +46,13 @@ that reads nothing, and an answer that comes after the card closed is dropped.
 What the card reads is kept for 30 seconds. It reads at most the first 32 KiB
 of a file and the first 50 entries of a folder, loads an image only up to
 10 MiB and 40 megapixels (its size is read from its header first, so that an
-image cannot take gigabytes once decoded), and draws the first page of a PDF
-only up to 16 MiB. Larger ones show their size, and the preview pane shows
-them. A path outside the folders of the session is never read on hover: the
-card says that it opens on a click, as below.
+image cannot take gigabytes once decoded: an image whose size its header does
+not give is not loaded, but for an SVG or AVIF of at most 1 MiB), and draws
+the first page of a PDF only up to 4 MiB and within 3 seconds. Larger ones show their size, and the preview pane shows
+them. A path outside the folders of the session, or a file that holds secrets
+(`.env` files, keys, and the tokens of `gh`, Cargo, npm, PyPI, Docker,
+Kubernetes, Git and the cloud tools in your home directory), is never read on
+hover: the card says that it opens on a click, as below.
 
 `preview.hover = false` in [the configuration](configuration.md) turns the
 card off, and `preview.hover_delay_ms` sets the wait (100 to 3000).

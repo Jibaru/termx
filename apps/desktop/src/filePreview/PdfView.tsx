@@ -36,6 +36,7 @@ export function PdfView({
   token,
   sessionId,
   revision,
+  allowOutside = false,
   open = openWithPdfJs,
 }: {
   backend: Pick<PreviewBackend, "readPdf">;
@@ -43,6 +44,8 @@ export function PdfView({
   token: string;
   sessionId: SessionId;
   revision: number;
+  /** The file is outside the session, and the user clicked it open. */
+  allowOutside?: boolean;
   open?: PdfOpener;
 }) {
   const [loaded, setLoaded] = useState<Loaded>({ status: "loading" });
@@ -62,7 +65,7 @@ export function PdfView({
     let opened: PdfDocument | null = null;
     void (async () => {
       try {
-        const bytes = await backend.readPdf({ token, sessionId });
+        const bytes = await backend.readPdf({ token, sessionId, allowOutside });
         if (aborted()) return;
         const document = await open(bytes);
         opened = document;
@@ -85,7 +88,7 @@ export function PdfView({
       run.abort();
       opened?.destroy();
     };
-  }, [backend, token, sessionId, revision, open, content.truncated]);
+  }, [backend, token, sessionId, revision, allowOutside, open, content.truncated]);
 
   // The width the page fits, followed as the pane is resized.
   useEffect(() => {

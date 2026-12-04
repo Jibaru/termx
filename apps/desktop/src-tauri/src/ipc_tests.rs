@@ -762,6 +762,7 @@ fn the_card_shown_on_hover_and_pdf_documents_go_by_token() {
     std::fs::write(project.join("docs").join("design.pdf"), pdf).unwrap();
     std::fs::write(project.join("notes.md"), "# Notes\n").unwrap();
     std::fs::write(project.join(".env"), "SECRET=1\n").unwrap();
+    std::fs::write(project.join(".env.pdf"), pdf).unwrap();
     let app = Harness::new(home.path());
     let session = app.ok(
         "session_create",
@@ -770,7 +771,7 @@ fn the_card_shown_on_hover_and_pdf_documents_go_by_token() {
     let id = session["id"].as_str().unwrap().to_owned();
     let answers = app.ok(
         "preview_resolve_paths",
-        json!({ "sessionId": id, "candidates": ["docs/design.pdf", "notes.md", ".env"] }),
+        json!({ "sessionId": id, "candidates": ["docs/design.pdf", "notes.md", ".env", ".env.pdf"] }),
     );
     let token = |index: usize| {
         answers[index]["resolved"]["token"]
@@ -778,7 +779,7 @@ fn the_card_shown_on_hover_and_pdf_documents_go_by_token() {
             .unwrap()
             .to_owned()
     };
-    let (design, notes, secret) = (token(0), token(1), token(2));
+    let (design, notes, secret, secret_pdf) = (token(0), token(1), token(2), token(3));
     assert_eq!(answers[2]["resolved"]["outside"], true);
 
     let peek = app.ok("preview_peek", json!({ "token": notes, "sessionId": id }));
@@ -809,6 +810,19 @@ fn the_card_shown_on_hover_and_pdf_documents_go_by_token() {
         )
         .unwrap_err();
     assert_eq!(by_path["kind"], "notPermitted");
+    // A secret, or a path outside the session: only for a click in the pane.
+    let hover = app
+        .invoke_raw("preview_pdf", json!({ "token": secret_pdf }))
+        .unwrap_err();
+    assert_eq!(hover["kind"], "notPermitted");
+    assert_eq!(
+        app.invoke_raw(
+            "preview_pdf",
+            json!({ "token": secret_pdf, "allowOutside": true })
+        )
+        .unwrap(),
+        pdf
+    );
     let other_session = app
         .invoke_raw(
             "preview_pdf",

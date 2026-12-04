@@ -435,11 +435,15 @@ function Content({
     case "pdf":
       view = (
         <PdfView
+          // A new document, or the same one changed on disk: drawn afresh
+          // from its first page, the one before released.
+          key={`${file.token}:${String(revision)}`}
           backend={store.backend}
           content={content}
           token={file.token}
           sessionId={sessionId}
           revision={revision}
+          allowOutside={file.outside}
         />
       );
       break;

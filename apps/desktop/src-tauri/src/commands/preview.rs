@@ -128,20 +128,27 @@ pub async fn preview_peek(
 /// The bytes of the PDF document behind `token`, for the webview to draw
 /// with pdf.js: an `ArrayBuffer` on the side of the webview, not JSON.
 ///
+/// A path outside the folders of the session (or a secret) is served only
+/// with `allow_outside`, which the preview pane sets for a file the user
+/// clicked; the card shown on hover never does.
+///
 /// # Errors
 ///
-/// When the token is not valid, the file is not a PDF document (by its
+/// When the token is not valid, the path is outside without
+/// `allow_outside` (`notPermitted`), the file is not a PDF document (by its
 /// name and its bytes), or it is larger than 64 MiB (`tooLarge`).
 #[tauri::command]
 pub async fn preview_pdf(
     state: State<'_, PreviewState>,
     token: String,
     session_id: Option<SessionKey>,
+    allow_outside: Option<bool>,
 ) -> CommandResult<tauri::ipc::Response> {
     let previews = Arc::clone(state.previews());
     logged_async("preview_pdf", async move {
         blocking(previews, move |previews| {
-            let bytes = previews.pdf(&token, session_id.as_ref())?;
+            let bytes =
+                previews.pdf(&token, session_id.as_ref(), allow_outside.unwrap_or(false))?;
             Ok(tauri::ipc::Response::new(bytes))
         })
         .await

@@ -57,7 +57,11 @@ const last = (drawn: { page: number; scale: number }[]) => drawn.at(-1);
 describe("a PDF in the preview pane", () => {
   it("reads the document by token, and draws its first page", async () => {
     const { backend, drawn } = await show();
-    expect(backend.readPdf).toHaveBeenCalledWith({ token: "t:design", sessionId: "s-1" });
+    expect(backend.readPdf).toHaveBeenCalledWith({
+      token: "t:design",
+      sessionId: "s-1",
+      allowOutside: false,
+    });
     expect(screen.getByTestId("pdf-pages")).toHaveTextContent("of 5");
     expect(last(drawn)?.page).toBe(1);
   });

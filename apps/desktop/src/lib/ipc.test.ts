@@ -277,7 +277,7 @@ describe("preview commands", () => {
       { command: "preview_read", args: { token, sessionId: undefined } },
       { command: "preview_read", args: { token, sessionId: "s-abc" } },
       { command: "preview_peek", args: { token, sessionId: "s-abc" } },
-      { command: "preview_pdf", args: { token, sessionId: undefined } },
+      { command: "preview_pdf", args: { token, sessionId: undefined, allowOutside: undefined } },
       { command: "git_file_diff", args: { token, sessionId: undefined } },
       { command: "git_repo_changes", args: { sessionId: "s-abc" } },
       {

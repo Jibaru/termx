@@ -884,8 +884,11 @@ fn pdf_documents_are_served_by_token_and_by_their_bytes() {
         f.previews.peek(&token, None).unwrap().kind,
         PreviewKind::Pdf
     );
-    assert_eq!(f.previews.pdf(&token, None).unwrap(), pdf);
-    assert_eq!(f.previews.pdf(&token, Some(&key("s-1"))).unwrap(), pdf);
+    assert_eq!(f.previews.pdf(&token, None, false).unwrap(), pdf);
+    assert_eq!(
+        f.previews.pdf(&token, Some(&key("s-1")), false).unwrap(),
+        pdf
+    );
 
     // Only a PDF, by its name and by its bytes.
     assert_eq!(
@@ -898,7 +901,7 @@ fn pdf_documents_are_served_by_token_and_by_their_bytes() {
         }
         assert!(
             matches!(
-                f.previews.pdf(&f.token(name), None),
+                f.previews.pdf(&f.token(name), None, false),
                 Err(PreviewError::NotPermitted(_))
             ),
             "{name}"
@@ -906,21 +909,21 @@ fn pdf_documents_are_served_by_token_and_by_their_bytes() {
     }
     // And by a token of the session.
     assert!(matches!(
-        f.previews.pdf(&token, Some(&key("s-2"))),
+        f.previews.pdf(&token, Some(&key("s-2")), false),
         Err(PreviewError::NotPermitted(_))
     ));
     assert!(matches!(
-        f.previews.pdf("report.pdf", None),
+        f.previews.pdf("report.pdf", None, false),
         Err(PreviewError::NotPermitted(_))
     ));
     assert!(matches!(
-        f.previews.pdf(&"0".repeat(32), None),
+        f.previews.pdf(&"0".repeat(32), None, false),
         Err(PreviewError::TokenExpired)
     ));
     // Nor a folder.
     std::fs::create_dir(f.root.join("folder.pdf")).unwrap();
     assert!(matches!(
-        f.previews.pdf(&f.token("folder.pdf"), None),
+        f.previews.pdf(&f.token("folder.pdf"), None, false),
         Err(PreviewError::NotPermitted(_))
     ));
 
@@ -933,14 +936,93 @@ fn pdf_documents_are_served_by_token_and_by_their_bytes() {
     assert_eq!(preview.kind, PreviewKind::Pdf);
     assert!(preview.truncated);
     assert!(matches!(
-        f.previews.pdf(&token, None),
+        f.previews.pdf(&token, None, false),
         Err(PreviewError::TooLarge { .. })
     ));
 
     f.close("s-1");
     assert!(matches!(
-        f.previews.pdf(&token, None),
+        f.previews.pdf(&token, None, false),
         Err(PreviewError::TokenExpired)
+    ));
+}
+
+#[test]
+fn the_card_shown_on_hover_loads_no_image_whose_size_it_cannot_tell() {
+    let f = Fixture::new();
+    // A JPEG whose EXIF runs past what is read for its size.
+    let mut jpeg = vec![0xff, 0xd8];
+    for _ in 0..5 {
+        jpeg.extend_from_slice(&[0xff, 0xe1, 0xff, 0xff]);
+        jpeg.resize(jpeg.len() + 0xffff - 2, 0);
+    }
+    jpeg.extend_from_slice(&[0xff, 0xc0, 0x00, 0x11, 0x08, 0x00, 0x10, 0x00, 0x10]);
+    assert!(jpeg.len() as u64 > read::IMAGE_HEADER_BYTES);
+    f.write("deep.jpg", &jpeg);
+    // A PNG whose header is broken.
+    f.write("broken.png", b"\x89PNG\r\n\x1a\n\0\0\0\rXXXX");
+    f.write("small.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\"/>");
+    let mut big = String::from("<svg xmlns=\"http://www.w3.org/2000/svg\">");
+    big.push_str(&"<!-- padding -->".repeat(80_000));
+    big.push_str("</svg>");
+    f.write("big.svg", &big);
+
+    for name in ["deep.jpg", "broken.png", "big.svg"] {
+        let peek = f.previews.peek(&f.token(name), None).unwrap();
+        assert_eq!(peek.kind, PreviewKind::Image, "{name}");
+        assert_eq!(peek.dimensions, None, "{name}");
+        assert_eq!(peek.image_url, None, "{name}");
+        assert!(peek.truncated, "{name}");
+    }
+    let svg = f.previews.peek(&f.token("small.svg"), None).unwrap();
+    assert!(svg.image_url.is_some());
+}
+
+#[test]
+fn a_pdf_outside_the_session_is_served_only_for_a_click() {
+    let f = Fixture::new();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let outside = normalize(elsewhere.path()).join("report.pdf");
+    std::fs::write(&outside, b"%PDF-1.7\n").unwrap();
+    let found = f.resolve(&outside.to_string_lossy()).unwrap();
+    assert!(found.outside);
+    assert!(matches!(
+        f.previews.pdf(&found.token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(f.previews.pdf(&found.token, None, true).is_ok());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pdf_replaced_by_a_pipe_or_a_link_is_not_served() {
+    let f = Fixture::new();
+    let pipe = f.write("pipe.pdf", b"%PDF-1.7\n");
+    let link = f.write("link.pdf", b"%PDF-1.7\n");
+    f.write("other.pdf", b"%PDF-1.7\nother");
+    let pipe_token = f.token("pipe.pdf");
+    let link_token = f.token("link.pdf");
+
+    std::fs::remove_file(&pipe).unwrap();
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let started = Instant::now();
+    assert!(matches!(
+        f.previews.pdf(&pipe_token, None, false),
+        Err(PreviewError::NotPermitted(_))
+    ));
+    assert!(started.elapsed() < Duration::from_secs(5));
+
+    std::fs::remove_file(&link).unwrap();
+    std::os::unix::fs::symlink(f.root.join("other.pdf"), &link).unwrap();
+    assert!(matches!(
+        f.previews.pdf(&link_token, None, false),
+        Err(PreviewError::NotPermitted(_))
     ));
 }
 
@@ -954,7 +1036,7 @@ fn a_pdf_swapped_for_a_link_is_not_served() {
     std::fs::rename(f.root.join("dir"), f.root.join("old")).unwrap();
     std::os::unix::fs::symlink(f.root.join("secret"), f.root.join("dir")).unwrap();
     assert!(matches!(
-        f.previews.pdf(&token, None),
+        f.previews.pdf(&token, None, false),
         Err(PreviewError::NotPermitted(_))
     ));
 }
@@ -1291,6 +1373,31 @@ mod git_repositories {
             .map(|(_, text)| text)
             .collect();
         assert_eq!(added, ["staged", "unstaged"]);
+    }
+
+    #[test]
+    fn a_changed_secret_is_never_read_on_hover() {
+        let f = Fixture::new();
+        let dir = repo(&f, "app");
+        std::fs::write(dir.join("notes.md"), "a\n").unwrap();
+        std::fs::write(dir.join(".env.local"), "TOKEN=1\n").unwrap();
+        let changes = f.previews.repo_changes(&key("s-1"), &places(&dir));
+        let token = |path: &str| {
+            changes
+                .files
+                .iter()
+                .find(|c| c.path == path)
+                .unwrap()
+                .token
+                .clone()
+        };
+        assert!(f.previews.peek(&token("notes.md"), None).is_ok());
+        assert!(matches!(
+            f.previews.peek(&token(".env.local"), None),
+            Err(PreviewError::NotPermitted(_))
+        ));
+        // The pane still shows it, as for a click.
+        assert!(f.previews.read(&token(".env.local"), None).is_ok());
     }
 
     #[test]

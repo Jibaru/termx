@@ -1749,13 +1749,20 @@ export function peekPreview(request: {
 /**
  * The bytes of the PDF document behind `token`, to draw with pdf.js. Fails
  * with `notPermitted` for a file that is not a PDF (by its name and its
- * bytes), `tooLarge` past 64 MiB.
+ * bytes), and for a path `outside` the session unless `allowOutside` (the
+ * preview pane, after a click on it; never the card shown on hover);
+ * `tooLarge` past 64 MiB.
  */
 export function readPdf(request: {
   token: PreviewToken;
   sessionId?: SessionId;
+  allowOutside?: boolean;
 }): Promise<ArrayBuffer> {
-  return call("preview_pdf", { token: request.token, sessionId: request.sessionId });
+  return call("preview_pdf", {
+    token: request.token,
+    sessionId: request.sessionId,
+    allowOutside: request.allowOutside,
+  });
 }
 
 /** What changed in the file behind `token` since the last commit. */
