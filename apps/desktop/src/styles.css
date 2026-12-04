@@ -3426,3 +3426,8 @@ body {
   align-items: center;
   gap: 6px;
 }
+
+.palette-actions {
+  display: flex;
+  justify-content: flex-end;
+}

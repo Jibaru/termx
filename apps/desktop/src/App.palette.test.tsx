@@ -32,7 +32,7 @@ function press(
 }
 
 const openPalette = () => {
-  press({ code: "KeyK", key: "K", ctrlKey: true, shiftKey: true }, document.body);
+  press({ code: "KeyP", key: "P", ctrlKey: true, shiftKey: true }, document.body);
 };
 
 function input(): HTMLInputElement {
@@ -69,7 +69,7 @@ describe("the command palette", () => {
     expect(split).toHaveTextContent("Split right");
     expect(split).toHaveTextContent("Ctrl+Shift+D");
     // Its own shortcut closes it again.
-    press({ code: "KeyK", key: "K", ctrlKey: true, shiftKey: true }, input());
+    press({ code: "KeyP", key: "P", ctrlKey: true, shiftKey: true }, input());
     expect(screen.queryByTestId("command-palette")).toBeNull();
   });
 
@@ -85,6 +85,18 @@ describe("the command palette", () => {
 
     expect(screen.queryByTestId("command-palette")).toBeNull();
     expect(view.callsOf("splitPane")).toEqual([[1, "row"]]);
+  });
+
+  it("is a combobox with plain options", async () => {
+    await renderApp(workspace(SESSIONS));
+    openPalette();
+    expect(input()).toHaveAttribute("aria-expanded", "true");
+    // No control inside an option.
+    for (const option of screen.getAllByRole("option")) {
+      expect(option.querySelector("button, input, a")).toBeNull();
+    }
+    type("zzzzqq");
+    expect(input()).toHaveAttribute("aria-expanded", "false");
   });
 
   it("moves with the arrows, wrapping around", async () => {
@@ -149,6 +161,10 @@ describe("changing a shortcut from the palette", () => {
 
   it("records the next chord and writes it as the settings do", async () => {
     const view = await record();
+    // The field keeps the keyboard, and takes no text meanwhile.
+    expect(input()).toHaveFocus();
+    expect(input()).not.toBeDisabled();
+    expect(input()).toHaveAttribute("readonly");
     expect(screen.getByTestId("palette-recording")).toHaveTextContent(
       "Press the new shortcut for “Split right”",
     );
@@ -156,11 +172,11 @@ describe("changing a shortcut from the palette", () => {
     // A modifier alone waits for the rest of the chord.
     press({ key: "Control", code: "ControlLeft", ctrlKey: true });
     expect(screen.getByTestId("palette-recording")).toBeInTheDocument();
-    press({ key: "Y", code: "KeyY", ctrlKey: true, shiftKey: true });
+    press({ key: "M", code: "KeyM", ctrlKey: true, shiftKey: true });
     await flush();
 
     expect(view.config.callsOf("setConfig")).toEqual([
-      [[{ op: "set", key: "keybindings.split_right", value: "shift+mod+y" }]],
+      [[{ op: "set", key: "keybindings.split_right", value: "shift+mod+m" }]],
     ]);
     expect(screen.getByTestId("palette-message")).toHaveTextContent(
       "Shortcut of “Split right” changed.",
@@ -175,7 +191,7 @@ describe("changing a shortcut from the palette", () => {
     await renderApp(workspace(SESSIONS));
     openPalette();
     type("split right");
-    fireEvent.click(within(selected()).getByTestId("palette-change"));
+    fireEvent.click(screen.getByTestId("palette-change"));
     expect(screen.getByTestId("palette-recording")).toBeInTheDocument();
   });
 
@@ -199,11 +215,12 @@ describe("changing a shortcut from the palette", () => {
 
     fireEvent.click(screen.getByTestId("palette-swap"));
     await flush();
+    // On this platform only, where they conflict.
     expect(view.config.callsOf("setConfig")).toEqual([
       [
         [
-          { op: "set", key: "keybindings.split_right", value: "shift+mod+e" },
-          { op: "set", key: "keybindings.split_down", value: "shift+mod+d" },
+          { op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+e" } },
+          { op: "set", key: "keybindings.split_down", value: { linux: "ctrl+shift+d" } },
         ],
       ],
     ]);
@@ -235,16 +252,27 @@ describe("changing a shortcut from the palette", () => {
       key: "keybindings.split_right",
       line: null,
       column: null,
-      message: '"mod+shift+y" is kept for the program in the terminal',
+      message: '"mod+shift+m" is kept for the program in the terminal',
     });
-    press({ key: "Y", code: "KeyY", ctrlKey: true, shiftKey: true }, document.body);
+    press({ key: "M", code: "KeyM", ctrlKey: true, shiftKey: true }, document.body);
     await flush();
 
     expect(view.config.callsOf("setConfig")).toEqual([
-      [[{ op: "set", key: "keybindings.split_right", value: "shift+mod+y" }]],
-      [[{ op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+y" } }]],
+      [[{ op: "set", key: "keybindings.split_right", value: "shift+mod+m" }]],
+      [[{ op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+m" } }]],
     ]);
     expect(screen.getByTestId("palette-message")).toHaveTextContent("kept for the program");
     expect(screen.getByTestId("palette-message")).toHaveAttribute("role", "alert");
+  });
+});
+
+describe("clearing the scrollback", () => {
+  it("clears the terminal of the focused pane with its shortcut", async () => {
+    const view = await renderApp(workspace(SESSIONS));
+    press({ code: "KeyK", key: "K", ctrlKey: true, shiftKey: true }, document.body);
+    expect(view.of("s-1")?.clearScrollback).toHaveBeenCalledTimes(1);
+    expect(view.of("s-2")?.clearScrollback ?? { mock: { calls: [] } }).toMatchObject({
+      mock: { calls: [] },
+    });
   });
 });

@@ -24,12 +24,36 @@ describe("changing a shortcut from the palette", () => {
   });
 
   it("gives a free chord to the command, for every platform", () => {
-    const plan = planRebind("splitRight", key("KeyY", { ctrl: true, shift: true }), linux, "linux");
+    const plan = planRebind("splitRight", key("KeyM", { ctrl: true, shift: true }), linux, "linux");
     expect(plan).toEqual({
       kind: "set",
-      shown: "Ctrl+Shift+Y",
-      changes: [{ op: "set", key: "keybindings.split_right", value: "shift+mod+y" }],
-      fallback: [{ op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+y" } }],
+      shown: "Ctrl+Shift+M",
+      changes: [{ op: "set", key: "keybindings.split_right", value: "shift+mod+m" }],
+      fallback: [{ op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+m" } }],
+    });
+  });
+
+  it("changes only this platform's entry of a chord per platform", () => {
+    const plan = planRebind(
+      "splitRight",
+      key("KeyM", { ctrl: true, shift: true }),
+      linux,
+      "linux",
+      {
+        split_right: { macos: "cmd+r", windows: "ctrl+shift+r" },
+      },
+    );
+    expect(plan).toEqual({
+      kind: "set",
+      shown: "Ctrl+Shift+M",
+      changes: [
+        {
+          op: "set",
+          key: "keybindings.split_right",
+          value: { macos: "cmd+r", windows: "ctrl+shift+r", linux: "ctrl+shift+m" },
+        },
+      ],
+      fallback: [],
     });
   });
 
@@ -45,8 +69,8 @@ describe("changing a shortcut from the palette", () => {
     });
   });
 
-  it("offers to swap with the command that has the chord", () => {
-    // Ctrl+Shift+E is "Split down" on Linux.
+  it("swaps with the command that has the chord, on this platform only", () => {
+    // Ctrl+Shift+E is "Split down" on Linux; on macOS it is free.
     const plan = planRebind("splitRight", key("KeyE", { ctrl: true, shift: true }), linux, "linux");
     expect(plan).toEqual({
       kind: "conflict",
@@ -55,17 +79,41 @@ describe("changing a shortcut from the palette", () => {
       otherLabel: "Split down",
       previous: "Ctrl+Shift+D",
       changes: [
-        { op: "set", key: "keybindings.split_right", value: "shift+mod+e" },
-        { op: "set", key: "keybindings.split_down", value: "shift+mod+d" },
-      ],
-      fallback: [
         { op: "set", key: "keybindings.split_right", value: { linux: "ctrl+shift+e" } },
         { op: "set", key: "keybindings.split_down", value: { linux: "ctrl+shift+d" } },
       ],
     });
   });
 
-  it("leaves the other command without a key when this one had none", () => {
+  it("keeps the other platforms of both commands in a swap", () => {
+    const mac = resolveBindings("macos");
+    // Shift+Cmd+D is "Split down" on macOS only.
+    const swap = planRebind("splitRight", key("KeyD", { meta: true, shift: true }), mac, "macos", {
+      split_right: { windows: "ctrl+shift+r" },
+      split_down: "mod+shift+x",
+    });
+    expect(swap).toEqual({
+      kind: "conflict",
+      shown: "⇧⌘D",
+      other: "splitDown",
+      otherLabel: "Split down",
+      previous: "⌘D",
+      changes: [
+        {
+          op: "set",
+          key: "keybindings.split_right",
+          value: { windows: "ctrl+shift+r", macos: "shift+cmd+d" },
+        },
+        {
+          op: "set",
+          key: "keybindings.split_down",
+          value: { macos: "cmd+d", windows: "mod+shift+x", linux: "mod+shift+x" },
+        },
+      ],
+    });
+  });
+
+  it("leaves the other command without a key here when this one had none", () => {
     const plan = planRebind(
       "nextWaitingSession",
       key("KeyE", { ctrl: true, shift: true }),
@@ -77,38 +125,8 @@ describe("changing a shortcut from the palette", () => {
       other: "splitDown",
       previous: null,
       changes: [
-        { op: "set", key: "keybindings.next_waiting_session", value: "shift+mod+e" },
-        { op: "set", key: "keybindings.split_down", value: "none" },
-      ],
-    });
-  });
-
-  it("keeps what the file says for the other platforms in a chord for this one", () => {
-    const mac = resolveBindings("macos");
-    const plan = planRebind("splitRight", key("KeyE", { meta: true }), mac, "macos", {
-      split_right: { windows: "ctrl+shift+r" },
-      split_down: "mod+shift+x",
-    });
-    expect(plan).toMatchObject({
-      kind: "set",
-      changes: [{ op: "set", key: "keybindings.split_right", value: "mod+e" }],
-      fallback: [
-        {
-          op: "set",
-          key: "keybindings.split_right",
-          value: { windows: "ctrl+shift+r", macos: "cmd+e" },
-        },
-      ],
-    });
-    const swap = planRebind("splitRight", key("KeyD", { meta: true, shift: true }), mac, "macos", {
-      split_down: "mod+shift+x",
-    });
-    expect(swap).toMatchObject({
-      kind: "conflict",
-      other: "splitDown",
-      fallback: [
-        { value: { macos: "shift+cmd+d" } },
-        { value: { macos: "cmd+d", windows: "mod+shift+x", linux: "mod+shift+x" } },
+        { op: "set", key: "keybindings.next_waiting_session", value: { linux: "ctrl+shift+e" } },
+        { op: "set", key: "keybindings.split_down", value: { linux: "none" } },
       ],
     });
   });

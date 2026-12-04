@@ -83,7 +83,9 @@ export function CommandPalette({ run }: CommandPaletteProps) {
 
   // The keyboard comes back to the field once a shortcut is changed.
   useEffect(() => {
-    if (mode.kind === "browse") input.current?.focus();
+    // Recording keeps the keyboard in the field too: the chord is read
+    // before it reaches it.
+    if (mode.kind === "browse" || mode.kind === "recording") input.current?.focus();
     if (mode.kind === "conflict") swapButton.current?.focus();
   }, [mode.kind]);
 
@@ -112,7 +114,7 @@ export function CommandPalette({ run }: CommandPaletteProps) {
     const label = COMMAND_LABELS[command];
     try {
       let result = await workbench.config.set(changes);
-      if (!result.applied) {
+      if (!result.applied && fallback.length > 0) {
         const here = await workbench.config.set(fallback);
         if (here.applied) result = here;
       }
@@ -261,7 +263,7 @@ export function CommandPalette({ run }: CommandPaletteProps) {
           data-autofocus
           role="combobox"
           aria-label="Type a command or the name of a session"
-          aria-expanded="true"
+          aria-expanded={results.length > 0}
           aria-controls="palette-list"
           aria-autocomplete="list"
           aria-describedby="palette-help"
@@ -270,8 +272,10 @@ export function CommandPalette({ run }: CommandPaletteProps) {
           spellCheck={false}
           autoComplete="off"
           value={query}
-          disabled={mode.kind !== "browse"}
+          readOnly={mode.kind !== "browse"}
+          aria-busy={mode.kind === "recording" || undefined}
           onChange={(event) => {
+            if (mode.kind !== "browse") return;
             setQuery(event.target.value);
             setSelectedKey(null);
             setMessage(null);
@@ -311,7 +315,7 @@ export function CommandPalette({ run }: CommandPaletteProps) {
                 onClick={() => {
                   const { command, plan } = mode;
                   setMode({ kind: "browse" });
-                  void apply(command, plan.changes, plan.fallback);
+                  void apply(command, plan.changes, []);
                 }}
               >
                 Swap
@@ -354,18 +358,30 @@ export function CommandPalette({ run }: CommandPaletteProps) {
               result={result}
               selected={result.item.key === selected?.item.key}
               recording={recording !== null && result.item.key === `command:${recording}`}
-              changeLabel={`Change shortcut (${changeKey})`}
               onChoose={() => {
                 if (mode.kind === "browse") choose(result.item);
-              }}
-              onChange={() => {
-                if (mode.kind !== "browse") return;
-                setSelectedKey(result.item.key);
-                startRecording(result.item);
               }}
             />
           ))}
         </ul>
+        <div className="palette-actions">
+          <button
+            type="button"
+            className="button button-small"
+            data-testid="palette-change"
+            disabled={mode.kind !== "browse" || selected?.item.kind !== "command"}
+            onMouseDown={(event) => {
+              // The field keeps the keyboard.
+              event.preventDefault();
+            }}
+            onClick={() => {
+              startRecording(selected?.item);
+            }}
+          >
+            Change shortcut{selected?.item.kind === "command" ? ` of “${selected.item.label}”` : ""}{" "}
+            <kbd className="palette-item-shortcut">{changeKey}</kbd>
+          </button>
+        </div>
         <p className="modal-text palette-help" id="palette-help">
           ↑ ↓ to move, Enter to run, {changeKey} to change the shortcut, Esc to close.
         </p>
@@ -390,16 +406,12 @@ function PaletteRow({
   result,
   selected,
   recording,
-  changeLabel,
   onChoose,
-  onChange,
 }: {
   result: RankedItem;
   selected: boolean;
   recording: boolean;
-  changeLabel: string;
   onChoose: () => void;
-  onChange: () => void;
 }) {
   const { item, positions } = result;
   return (
@@ -427,26 +439,8 @@ function PaletteRow({
           {item.detail}
         </span>
       )}
-      {item.kind === "command" && (
-        <>
-          {item.shortcut && <kbd className="palette-item-shortcut">{item.shortcut}</kbd>}
-          {selected && (
-            <button
-              type="button"
-              className="button button-small palette-change"
-              data-testid="palette-change"
-              tabIndex={-1}
-              aria-label={changeLabel}
-              title={changeLabel}
-              onClick={(event) => {
-                event.stopPropagation();
-                onChange();
-              }}
-            >
-              Change shortcut
-            </button>
-          )}
-        </>
+      {item.kind === "command" && item.shortcut && (
+        <kbd className="palette-item-shortcut">{item.shortcut}</kbd>
       )}
     </li>
   );

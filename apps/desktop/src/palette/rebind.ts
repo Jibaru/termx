@@ -98,15 +98,20 @@ export type RebindPlan =
   /** The command has this chord already. */
   | { kind: "unchanged"; shown: string }
   /**
-   * Nothing else has it: `changes` give it to the command, for every
-   * platform (`mod` is Cmd on macOS and Ctrl elsewhere). Should the Rust
-   * side refuse them, `fallback` gives it on this platform only: `mod+e`
-   * is Cmd+E on a Mac but Ctrl+E, a key of the terminal, elsewhere.
+   * Nothing else has it on this platform: `changes` give it to the
+   * command. For every platform (`mod` is Cmd on macOS and Ctrl elsewhere)
+   * when the file has one chord for all of them, or none; should the Rust
+   * side refuse that (`mod+e` is Ctrl+E, a key of the terminal, on Windows
+   * and Linux, or another command has it there), `fallback` gives it on
+   * this platform only. When the file has a chord per platform, `changes`
+   * set this platform's alone, and there is no fallback.
    */
   | { kind: "set"; shown: string; changes: ConfigChangeOp[]; fallback: ConfigChangeOp[] }
   /**
-   * Another command has it. `changes` (or `fallback`) swap the two: the
-   * other command takes the old chord of this one, or none if it had none.
+   * Another command has it on this platform. `changes` swap the two on
+   * this platform only, where the conflict is: the other command takes the
+   * old chord of this one, or none if it had none. The other platforms
+   * keep what they had.
    */
   | {
       kind: "conflict";
@@ -116,7 +121,6 @@ export type RebindPlan =
       /** The old chord of the command, which the other one would take. */
       previous: string | null;
       changes: ConfigChangeOp[];
-      fallback: ConfigChangeOp[];
     };
 
 /**
@@ -147,19 +151,29 @@ export function planRebind(
   };
   const current = bindings.find((binding) => binding.command === command);
   if (current && chordMatches(current.chord, keyed)) return { kind: "unchanged", shown };
-  const key = `keybindings.${configKeyOf(command)}`;
-  const set: ConfigChangeOp = { op: "set", key, value: text };
+  const ownKey = configKeyOf(command);
+  const key = `keybindings.${ownKey}`;
   const setHere: ConfigChangeOp = {
     op: "set",
     key,
-    value: onlyOn(platform, platformChordText(chord, platform) ?? text, raw[configKeyOf(command)]),
+    value: onlyOn(platform, platformChordText(chord, platform) ?? text, raw[ownKey]),
   };
   const taken = bindings.find(
     (binding) => binding.command !== command && chordMatches(binding.chord, keyed),
   );
-  if (!taken) return { kind: "set", shown, changes: [set], fallback: [setHere] };
+  if (!taken) {
+    // A chord per platform in the file: only this platform's changes.
+    if (typeof raw[ownKey] === "object") {
+      return { kind: "set", shown, changes: [setHere], fallback: [] };
+    }
+    return {
+      kind: "set",
+      shown,
+      changes: [{ op: "set", key, value: text }],
+      fallback: [setHere],
+    };
+  }
   const otherKey = configKeyOf(taken.command);
-  const previousText = current ? chordText(current.chord, platform) : null;
   const previousHere = current ? platformChordText(current.chord, platform) : null;
   return {
     kind: "conflict",
@@ -167,8 +181,7 @@ export function planRebind(
     other: taken.command,
     otherLabel: COMMAND_LABELS[taken.command],
     previous: current ? formatChord(current.chord, platform) : null,
-    changes: [set, { op: "set", key: `keybindings.${otherKey}`, value: previousText ?? "none" }],
-    fallback: [
+    changes: [
       setHere,
       {
         op: "set",
