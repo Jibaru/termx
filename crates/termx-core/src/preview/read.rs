@@ -12,6 +12,7 @@ use serde::Serialize;
 use super::PreviewError;
 use super::guard::{self, FileId};
 use super::language::{self, ImageFormat};
+use super::media::{self, Dimensions};
 
 /// Most of a text file that is shown. A larger file is shown up to there,
 /// marked [`truncated`](Preview::truncated).
@@ -26,6 +27,31 @@ pub const MAX_ENTRIES: usize = 2000;
 /// How much of the start of a file is looked at to tell text from binary
 /// data: a NUL byte in it means binary, as Git decides.
 pub const BINARY_SNIFF_BYTES: usize = 8192;
+
+/// Largest PDF document that is served to the webview, which draws it.
+pub const MAX_PDF_BYTES: u64 = 64 * 1024 * 1024;
+
+/// How much of the start of an image is read for its size: the frame header
+/// of a JPEG comes after its metadata (EXIF, a thumbnail, colour profiles).
+pub const IMAGE_HEADER_BYTES: u64 = 256 * 1024;
+
+/// How much of a file or folder a preview reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Limits {
+    /// Most bytes of text.
+    pub text_bytes: u64,
+    /// Most entries of a folder that are listed. Up to [`MAX_ENTRIES`] are
+    /// read and sorted, and the first `entries` of them kept.
+    pub entries: usize,
+}
+
+impl Limits {
+    /// The preview pane: [`MAX_TEXT_BYTES`] and [`MAX_ENTRIES`].
+    pub const FULL: Self = Self {
+        text_bytes: MAX_TEXT_BYTES,
+        entries: MAX_ENTRIES,
+    };
+}
 
 /// What a preview shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -43,6 +69,9 @@ pub enum PreviewKind {
     Binary,
     /// A folder, with its [`entries`](Preview::entries).
     Directory,
+    /// A PDF document, which the webview draws itself from the bytes of
+    /// [`Previews::pdf`](super::Previews::pdf).
+    Pdf,
 }
 
 /// How the text of a preview was decoded.
@@ -117,6 +146,15 @@ pub struct Preview {
     pub entries: Option<Vec<DirEntry>>,
     /// When it last changed, in milliseconds since 1970.
     pub modified_at: u64,
+    /// What the file holds, as a media type, when its first bytes say:
+    /// `image/png`, `application/pdf`, `video/mp4`, `audio/mpeg`,
+    /// `application/zip`... Never for text or folders.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub media_type: Option<&'static str>,
+    /// The size of an image in pixels, as its header says. Not for SVG and
+    /// AVIF.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dimensions: Option<Dimensions>,
 }
 
 /// What is read of a file: its kind and, for an image, its format.
@@ -206,18 +244,19 @@ fn open_no_follow(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-/// Reads the preview of `path`, a granted path.
+/// Reads the preview of `path`, a granted path, within `limits`.
 pub(crate) fn read(
     path: &Path,
     display_path: String,
     identity: Option<FileId>,
+    limits: Limits,
 ) -> Result<ReadOutcome, PreviewError> {
     check_unchanged(path)?;
     let metadata = fs::symlink_metadata(path).map_err(PreviewError::from_io)?;
     if metadata.is_dir() {
         check_identity(identity, FileId::of_path(path))?;
         return Ok(ReadOutcome {
-            preview: read_dir(path, display_path, &metadata)?,
+            preview: read_dir(path, display_path, &metadata, limits.entries)?,
             image: None,
         });
     }
@@ -237,6 +276,8 @@ pub(crate) fn read(
         image_url: None,
         entries: None,
         modified_at,
+        media_type: None,
+        dimensions: None,
     };
 
     let mut head = Vec::with_capacity(BINARY_SNIFF_BYTES);
@@ -251,21 +292,45 @@ pub(crate) fn read(
     {
         preview.kind = PreviewKind::Image;
         preview.truncated = size > MAX_IMAGE_BYTES;
+        preview.media_type = Some(format.mime());
+        preview.dimensions = media::image_dimensions(format, &head);
+        if preview.dimensions.is_none() && format == ImageFormat::Jpeg {
+            (&mut reader)
+                .take(IMAGE_HEADER_BYTES.saturating_sub(head.len() as u64))
+                .read_to_end(&mut head)
+                .map_err(PreviewError::from_io)?;
+            preview.dimensions = media::image_dimensions(format, &head);
+        }
         return Ok(ReadOutcome {
             preview,
             image: (size <= MAX_IMAGE_BYTES).then_some(format),
         });
     }
 
+    if let Some(media_type) = media::media_type(path, &head) {
+        // Not text: nothing more is read.
+        preview.kind = if media_type == media::PDF {
+            PreviewKind::Pdf
+        } else {
+            PreviewKind::Binary
+        };
+        preview.media_type = Some(media_type);
+        preview.truncated = media_type == media::PDF && size > MAX_PDF_BYTES;
+        return Ok(ReadOutcome {
+            preview,
+            image: None,
+        });
+    }
+
     let mut bytes = head;
     if bytes.len() as u64 == BINARY_SNIFF_BYTES as u64 {
         (&mut reader)
-            .take(MAX_TEXT_BYTES + 1 - bytes.len() as u64)
+            .take((limits.text_bytes + 1).saturating_sub(bytes.len() as u64))
             .read_to_end(&mut bytes)
             .map_err(PreviewError::from_io)?;
     }
-    let truncated = bytes.len() as u64 > MAX_TEXT_BYTES;
-    bytes.truncate(usize::try_from(MAX_TEXT_BYTES).unwrap_or(usize::MAX));
+    let truncated = bytes.len() as u64 > limits.text_bytes;
+    bytes.truncate(usize::try_from(limits.text_bytes).unwrap_or(usize::MAX));
 
     let Some(decoded) = decode(&bytes, truncated) else {
         return Ok(ReadOutcome {
@@ -322,10 +387,39 @@ pub(crate) fn read_image(
     Ok((bytes, format))
 }
 
+/// Reads a PDF document for the webview to draw: its bytes, if it is still
+/// a PDF (by its name and its first bytes) and not larger than
+/// [`MAX_PDF_BYTES`].
+pub(crate) fn read_pdf(path: &Path, identity: Option<FileId>) -> Result<Vec<u8>, PreviewError> {
+    let (file, metadata) = open_regular(path, identity)?;
+    if !media::is_pdf_name(path) {
+        return Err(PreviewError::NotPermitted("only PDF documents are served"));
+    }
+    if metadata.len() > MAX_PDF_BYTES {
+        return Err(PreviewError::TooLarge {
+            size: metadata.len(),
+        });
+    }
+    let mut bytes = Vec::new();
+    file.take(MAX_PDF_BYTES + 1)
+        .read_to_end(&mut bytes)
+        .map_err(PreviewError::from_io)?;
+    if bytes.len() as u64 > MAX_PDF_BYTES {
+        return Err(PreviewError::TooLarge {
+            size: bytes.len() as u64,
+        });
+    }
+    if !media::is_pdf(&bytes) {
+        return Err(PreviewError::NotPermitted("only PDF documents are served"));
+    }
+    Ok(bytes)
+}
+
 fn read_dir(
     path: &Path,
     display_path: String,
     metadata: &Metadata,
+    limit: usize,
 ) -> Result<Preview, PreviewError> {
     let mut entries = Vec::new();
     let mut truncated = false;
@@ -352,6 +446,10 @@ fn read_dir(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
             .then_with(|| a.name.cmp(&b.name))
     });
+    if entries.len() > limit {
+        entries.truncate(limit);
+        truncated = true;
+    }
     Ok(Preview {
         path: path.to_string_lossy().into_owned(),
         display_path,
@@ -365,6 +463,8 @@ fn read_dir(
         image_url: None,
         entries: Some(entries),
         modified_at: modified_ms(metadata),
+        media_type: None,
+        dimensions: None,
     })
 }
 

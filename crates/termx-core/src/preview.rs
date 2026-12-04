@@ -4,8 +4,9 @@
 //! the terminal and asks [`Previews::resolve`] whether it names a file,
 //! looking in the folders of the session. A path that exists comes back
 //! with a token, which is all the frontend can name afterwards: to read the
-//! file for its preview ([`Previews::read`]), to show an image
-//! ([`Previews::image`]), to see what changed in it
+//! file for its preview ([`Previews::read`]) or for the card shown on
+//! hover ([`Previews::peek`]), to show an image ([`Previews::image`]) or a
+//! PDF document ([`Previews::pdf`]), to see what changed in it
 //! ([`Previews::file_diff`]), to open it in the user's editor
 //! ([`Previews::open_external`]), and to be told when it changes
 //! ([`Previews::watch`]).
@@ -27,7 +28,10 @@
 //! way replaced by a link) is refused. Only regular files and folders are
 //! resolved and read: never a device, a pipe or a socket, which could
 //! block or never end. Reads are bounded ([`read::MAX_TEXT_BYTES`],
-//! [`read::MAX_IMAGE_BYTES`], [`read::MAX_ENTRIES`]). On Windows, paths on
+//! [`read::MAX_IMAGE_BYTES`], [`read::MAX_PDF_BYTES`],
+//! [`read::MAX_ENTRIES`]). A path outside the folders of the session is
+//! never read for the hover card ([`Previews::peek`]): only once the user
+//! clicks it. On Windows, paths on
 //! other machines (`\\server\share`) are never looked at: merely asking
 //! for one sends the user's credentials to that machine.
 //!
@@ -51,6 +55,7 @@ pub mod git;
 mod grants;
 pub mod guard;
 pub mod language;
+pub mod media;
 pub mod parse;
 pub mod program;
 pub mod read;
@@ -67,7 +72,8 @@ use serde::Serialize;
 
 pub use grants::{GRANT_TTL, GitChange, Grant, MAX_GRANTS, display_path, is_token};
 pub use guard::{is_refused_path, is_sensitive};
-pub use read::{DirEntry, EntryKind, Preview, PreviewKind, TextEncoding};
+pub use media::Dimensions;
+pub use read::{DirEntry, EntryKind, Limits, Preview, PreviewKind, TextEncoding};
 
 use crate::workspace::SessionKey;
 use git::{ChangeStatus, FileDiff, Git, Unavailable};
@@ -87,6 +93,21 @@ const MAX_CACHED: usize = 4096;
 
 /// How often the tokens of closed sessions are looked for.
 const SWEEP_INTERVAL: Duration = Duration::from_secs(1);
+
+/// What the card shown on hover reads ([`Previews::peek`]): enough text
+/// for its first lines, and the first entries of a folder.
+pub const PEEK_LIMITS: Limits = Limits {
+    text_bytes: 32 * 1024,
+    entries: 50,
+};
+
+/// Largest image the card shown on hover loads. A larger one shows its
+/// size and dimensions only: the preview pane shows it.
+pub const MAX_PEEK_IMAGE_BYTES: u64 = 10 * 1024 * 1024;
+
+/// Most pixels of an image the card shown on hover loads: a small file
+/// can decode to an image of gigabytes.
+pub const MAX_PEEK_IMAGE_PIXELS: u64 = 40_000_000;
 
 /// Why a preview cannot be given.
 #[derive(Debug, thiserror::Error)]
@@ -473,6 +494,13 @@ impl Previews {
     fn issue(&self, session: &SessionKey, bases: &Bases, found: Found) -> Resolved {
         let roots: Vec<&Path> = bases.roots.iter().map(PathBuf::as_path).collect();
         let shown = display_path(&found.path, &roots, bases.home.as_deref());
+        let outside = guard::is_sensitive(&found.path, bases.home.as_deref())
+            || !bases
+                .search
+                .iter()
+                .chain(&bases.roots)
+                .chain(&bases.home)
+                .any(|root| found.path.starts_with(root));
         let token = lock(&self.grants).issue(
             Grant {
                 session: session.clone(),
@@ -480,6 +508,7 @@ impl Previews {
                 display_path: shown.clone(),
                 git: None,
                 identity: guard::FileId::of_path(&found.path),
+                outside,
             },
             Instant::now(),
         );
@@ -487,13 +516,7 @@ impl Previews {
             path: found.path.to_string_lossy().into_owned(),
             display_path: shown,
             kind: found.kind,
-            outside: guard::is_sensitive(&found.path, bases.home.as_deref())
-                || !bases
-                    .search
-                    .iter()
-                    .chain(&bases.roots)
-                    .chain(&bases.home)
-                    .any(|root| found.path.starts_with(root)),
+            outside,
             line: found.line,
             column: found.column,
             token,
@@ -573,15 +596,68 @@ impl Previews {
     /// read.
     pub fn read(&self, token: &str, session: Option<&SessionKey>) -> Result<Preview, PreviewError> {
         let grant = self.grant(token, session)?;
-        let outcome = read::read(&grant.path, grant.display_path, grant.identity)?;
+        let outcome = read::read(
+            &grant.path,
+            grant.display_path,
+            grant.identity,
+            Limits::FULL,
+        )?;
         let mut preview = outcome.preview;
         if outcome.image.is_some() {
-            preview.image_url = Some(format!(
-                "{}{token}?v={}",
-                self.image_url_base, preview.modified_at
-            ));
+            preview.image_url = Some(self.image_url(token, preview.modified_at));
         }
         Ok(preview)
+    }
+
+    /// What the card shown when the pointer rests on a link says about the
+    /// path behind `token`: the preview of [`read`](Self::read), cut to
+    /// [`PEEK_LIMITS`]. An image is given an address only up to
+    /// [`MAX_PEEK_IMAGE_BYTES`] and [`MAX_PEEK_IMAGE_PIXELS`]; past them
+    /// it is [`truncated`](Preview::truncated), and the card shows its size.
+    ///
+    /// # Errors
+    ///
+    /// As [`read`](Self::read), and [`PreviewError::NotPermitted`] for a
+    /// path outside the folders of its session: such a path is shown only
+    /// on a click, never on hover.
+    pub fn peek(&self, token: &str, session: Option<&SessionKey>) -> Result<Preview, PreviewError> {
+        let grant = self.grant(token, session)?;
+        if grant.outside {
+            return Err(PreviewError::NotPermitted(
+                "a file outside the project is shown only when you click it",
+            ));
+        }
+        let outcome = read::read(&grant.path, grant.display_path, grant.identity, PEEK_LIMITS)?;
+        let mut preview = outcome.preview;
+        if outcome.image.is_some() {
+            let small = preview.size_bytes <= MAX_PEEK_IMAGE_BYTES
+                && preview
+                    .dimensions
+                    .is_none_or(|size| size.pixels() <= MAX_PEEK_IMAGE_PIXELS);
+            if small {
+                preview.image_url = Some(self.image_url(token, preview.modified_at));
+            } else {
+                preview.truncated = true;
+            }
+        }
+        Ok(preview)
+    }
+
+    fn image_url(&self, token: &str, modified_at: u64) -> String {
+        format!("{}{token}?v={modified_at}", self.image_url_base)
+    }
+
+    /// The bytes of the PDF document behind `token`, for the webview to
+    /// draw. With `session`, only a token of that session.
+    ///
+    /// # Errors
+    ///
+    /// [`PreviewError`] when the token is not valid, the path is not a PDF
+    /// document (by its name and its bytes), or it is larger than
+    /// [`read::MAX_PDF_BYTES`].
+    pub fn pdf(&self, token: &str, session: Option<&SessionKey>) -> Result<Vec<u8>, PreviewError> {
+        let grant = self.grant(token, session)?;
+        read::read_pdf(&grant.path, grant.identity)
     }
 
     /// The bytes and the media type of the image behind `token`, for the
@@ -673,6 +749,8 @@ impl Previews {
                         session: session.clone(),
                         path,
                         identity,
+                        // In the working tree of the session.
+                        outside: false,
                         display_path: change.path.clone(),
                         git: Some(GitChange {
                             root: root.clone(),
