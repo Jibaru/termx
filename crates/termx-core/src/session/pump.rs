@@ -131,6 +131,8 @@ pub(crate) struct Pump {
     write_offs: u32,
     /// What the output goes through first.
     filter: Option<Box<dyn OutputFilter>>,
+    /// Writes the answers of the filter back to the program.
+    replier: Option<Box<dyn FnMut(Vec<u8>) + Send>>,
 }
 
 impl Pump {
@@ -146,6 +148,7 @@ impl Pump {
             stalled_since: None,
             write_offs: 0,
             filter: None,
+            replier: None,
         }
     }
 
@@ -153,6 +156,23 @@ impl Pump {
     pub(crate) fn with_filter(mut self, filter: Option<Box<dyn OutputFilter>>) -> Self {
         self.filter = filter;
         self
+    }
+
+    /// Gives what the filter answers ([`OutputFilter::take_reply`]) to
+    /// `replier`, which must not block.
+    pub(crate) fn with_replier(mut self, replier: Box<dyn FnMut(Vec<u8>) + Send>) -> Self {
+        self.replier = Some(replier);
+        self
+    }
+
+    /// Passes on what the filter answered, if anything.
+    fn forward_reply(&mut self) {
+        if let Some(filter) = &mut self.filter
+            && let Some(reply) = filter.take_reply()
+            && let Some(replier) = &mut self.replier
+        {
+            replier(reply);
+        }
     }
 
     /// Records that the frontend has processed `bytes` of output at `now`.
@@ -219,6 +239,7 @@ impl Pump {
             if !held.is_empty() {
                 self.batcher.push(now, held);
             }
+            self.forward_reply();
         }
         loop {
             let mut progressed = false;
@@ -242,6 +263,7 @@ impl Pump {
                             Some(filter) => filter.filter(bytes),
                             None => bytes,
                         };
+                        self.forward_reply();
                         if !bytes.is_empty() {
                             self.batcher.push(now, bytes);
                         }
@@ -255,6 +277,7 @@ impl Pump {
                                 self.batcher.push(now, held);
                             }
                         }
+                        self.forward_reply();
                         self.source_closed = true;
                         progressed = true;
                     }
@@ -483,6 +506,7 @@ mod tests {
     use super::*;
     use crate::session::batch::{BATCH_WINDOW, BOUNDARY_HOLD_MAX};
     use crate::session::flow::{ACK_BATCH_BYTES, HIGH_WATERMARK_BYTES, LOW_WATERMARK_BYTES};
+    use std::sync::{Arc, Mutex};
 
     const ID: SessionId = SessionId::from_raw(7);
     const MS: Duration = Duration::from_millis(1);
@@ -562,6 +586,45 @@ mod tests {
         fn finish(&mut self) -> Vec<u8> {
             std::mem::take(&mut self.held)
         }
+    }
+
+    /// Answers every `?` it sees with `!`.
+    struct Answers {
+        pending: Option<Vec<u8>>,
+    }
+
+    impl OutputFilter for Answers {
+        fn filter(&mut self, bytes: Vec<u8>) -> Vec<u8> {
+            if bytes.contains(&b'?') {
+                self.pending = Some(b"!".to_vec());
+            }
+            bytes
+        }
+
+        fn take_reply(&mut self) -> Option<Vec<u8>> {
+            self.pending.take()
+        }
+    }
+
+    #[test]
+    fn what_a_filter_answers_goes_to_the_replier_and_not_to_the_sink() {
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let mut f = fixture();
+        f.pump = Pump::new(ID, Box::new(f.source.clone()), Box::new(f.sink.clone()))
+            .with_filter(Some(Box::new(Answers { pending: None })))
+            .with_replier(Box::new({
+                let replies = Arc::clone(&replies);
+                move |reply| replies.lock().unwrap().push(reply)
+            }));
+        f.source.push("who?");
+        f.poll();
+        f.poll_at_deadline();
+        assert_eq!(f.sink.output(), b"who?");
+        assert_eq!(*replies.lock().unwrap(), [b"!".to_vec()]);
+        f.source.push("nothing");
+        f.poll();
+        f.poll_at_deadline();
+        assert_eq!(replies.lock().unwrap().len(), 1);
     }
 
     #[test]

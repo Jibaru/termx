@@ -215,9 +215,11 @@ impl SessionManager {
         });
         let source = PtySource::new(output, Arc::downgrade(&pty));
         let process_id = pty.process_id();
-        drop(pty);
 
-        let pump = Pump::new(id, Box::new(source), Box::new(sink)).with_filter(filter);
+        let pump = Pump::new(id, Box::new(source), Box::new(sink))
+            .with_filter(filter)
+            .with_replier(replier(Arc::downgrade(&pty)));
+        drop(pty);
         if self.events.send(Event::Add(id, Box::new(pump))).is_err() {
             // The driver thread is gone: the manager was shut down.
             self.kill_and_remove(id);
@@ -479,6 +481,36 @@ impl std::fmt::Debug for SessionManager {
             .field("sessions", &self.ptys.ids())
             .finish_non_exhaustive()
     }
+}
+
+/// Writes the answers of the output filter of a terminal back to its
+/// program, each on a thread of its own so that the driver thread never
+/// waits for a program that does not read its input. One answer at a time:
+/// those that come while one is being written are dropped. Holds the
+/// terminal weakly, like the pump.
+fn replier(pty: std::sync::Weak<Pty>) -> Box<dyn FnMut(Vec<u8>) + Send> {
+    let busy = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    Box::new(move |reply: Vec<u8>| {
+        use std::sync::atomic::Ordering;
+        if busy.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let pty = pty.clone();
+        let done = Arc::clone(&busy);
+        let spawned = thread::Builder::new()
+            .name("termx-session-reply".to_owned())
+            .spawn(move || {
+                if let Some(pty) = pty.upgrade() {
+                    // A terminal that has gone in the meantime needs no
+                    // answer.
+                    let _ = pty.write(&reply);
+                }
+                done.store(false, Ordering::Release);
+            });
+        if spawned.is_err() {
+            busy.store(false, Ordering::Release);
+        }
+    })
 }
 
 #[cfg(test)]

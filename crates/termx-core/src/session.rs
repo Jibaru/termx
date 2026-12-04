@@ -158,6 +158,15 @@ pub trait OutputFilter: Send + 'static {
     fn release(&mut self) -> Vec<u8> {
         self.finish()
     }
+
+    /// Bytes to write back to the program, as a terminal answers a query
+    /// it understands. Taken after every call of the methods above, and
+    /// written to the terminal on another thread, so that a program that
+    /// does not read its input never blocks the output of any session.
+    /// While one answer is being written, the next ones are dropped.
+    fn take_reply(&mut self) -> Option<Vec<u8>> {
+        None
+    }
 }
 
 /// Receives what a session produces: its output and, at the end, how its

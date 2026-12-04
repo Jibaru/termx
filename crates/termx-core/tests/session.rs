@@ -1005,3 +1005,43 @@ fn dozens_of_sessions_run_side_by_side() {
         wait_until("every session is removed", || manager.is_empty());
     });
 }
+
+/// Answers `ping` in the output with `pong`, as a terminal answers a query.
+#[cfg(unix)]
+struct Pong {
+    pending: Option<Vec<u8>>,
+}
+
+#[cfg(unix)]
+impl termx_core::session::OutputFilter for Pong {
+    fn filter(&mut self, bytes: Vec<u8>) -> Vec<u8> {
+        if bytes.windows(4).any(|window| window == b"ping") {
+            self.pending = Some(b"pong\r".to_vec());
+        }
+        bytes
+    }
+
+    fn take_reply(&mut self) -> Option<Vec<u8>> {
+        self.pending.take()
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn what_a_filter_answers_is_written_to_the_program() {
+    guarded(|| {
+        let manager = SessionManager::new().unwrap();
+        let frontend = Frontend::default();
+        let command =
+            PtyCommand::new("/bin/sh").args(["-c", "echo ping; read line; echo \"got:$line\""]);
+        manager
+            .create_filtered(
+                &SessionOptions::new(command),
+                Some(Box::new(Pong { pending: None })),
+                frontend.clone(),
+            )
+            .unwrap();
+        frontend.wait_for("got:pong");
+        frontend.wait_for_exit();
+    });
+}
