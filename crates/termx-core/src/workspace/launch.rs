@@ -450,6 +450,73 @@ impl Shell {
         }
     }
 
+    /// The configuration directory of Claude Code as the sessions see it:
+    /// `$CLAUDE_CONFIG_DIR` in the environment this shell gives the
+    /// programs it starts, else `home/.claude`. On Unix the shell is asked
+    /// once (`<shell> -l -c 'printenv CLAUDE_CONFIG_DIR'`, within
+    /// [`PATH_CAPTURE_TIMEOUT`]) and the answer remembered: a desktop
+    /// application does not have what the shell profile exports. On
+    /// Windows the environment of termx is the user's.
+    ///
+    /// `None` when it cannot be told: the shell does not answer, or
+    /// answers something that is not a folder, or there is no home.
+    ///
+    /// This can wait for the shell: do not call it on a thread that must
+    /// stay responsive.
+    #[must_use]
+    pub fn claude_config_dir(&self, home: Option<&Path>) -> Option<PathBuf> {
+        let from = |value: Option<std::ffi::OsString>| match value.filter(|value| !value.is_empty())
+        {
+            Some(dir) => Some(PathBuf::from(dir)).filter(|dir| dir.is_absolute()),
+            None => home.map(|home| home.join(".claude")),
+        };
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let login = matches!(self.family, ShellFamily::Posix | ShellFamily::Fish);
+            let program = match self.family {
+                ShellFamily::Other | ShellFamily::PowerShell => Path::new(FALLBACK_SHELL),
+                ShellFamily::Posix | ShellFamily::Fish => self.program.as_path(),
+            };
+            let args: &[&str] = if login {
+                &[
+                    "-l",
+                    "-c",
+                    "echo termx-start; printenv CLAUDE_CONFIG_DIR; echo termx-end",
+                ]
+            } else {
+                &[
+                    "-c",
+                    "echo termx-start; printenv CLAUDE_CONFIG_DIR; echo termx-end",
+                ]
+            };
+            let output = ask_for_path(program, args, PATH_CAPTURE_TIMEOUT)?;
+            // What the start-up files print comes first; the variable, if
+            // set, is the one line between the marks.
+            let lines: Vec<&[u8]> = output
+                .split(|&b| b == b'\n')
+                .map(|line| line.strip_suffix(b"\r").unwrap_or(line))
+                .collect();
+            let end = lines.iter().rposition(|line| *line == b"termx-end")?;
+            let start = lines[..end]
+                .iter()
+                .rposition(|line| *line == b"termx-start")?;
+            let value = match &lines[start + 1..end] {
+                [] => None,
+                [line] if line.first() == Some(&b'/') => {
+                    Some(std::ffi::OsString::from_vec(line.to_vec()))
+                }
+                // Something else came between the marks: not trusted.
+                _ => return None,
+            };
+            from(value)
+        }
+        #[cfg(not(unix))]
+        {
+            from(std::env::var_os("CLAUDE_CONFIG_DIR"))
+        }
+    }
+
     /// The family the scripts are written for: that of the shell, except
     /// for one termx does not know, whose scripts `/bin/sh` runs.
     fn script_family(&self) -> ShellFamily {
@@ -1050,6 +1117,47 @@ mod tests {
         resume.mode = LaunchMode::Fresh;
         let fresh = described(&launcher.command(&resume).unwrap());
         assert!(fresh.contains("exec claude ;;"), "{fresh}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_configuration_folder_of_claude_code_is_asked_of_the_shell() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let home = dir.path().join("home");
+        // A shell named `sh`, whose profile prints things of its own.
+        let shell_with = |name: &str, script: &str| {
+            let folder = dir.path().join(name);
+            std::fs::create_dir_all(&folder).unwrap();
+            let path = folder.join("sh");
+            std::fs::write(&path, format!("#!/bin/sh\necho welcome\n{script}")).unwrap();
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            Shell::new(path)
+        };
+
+        let set = shell_with(
+            "set",
+            "echo termx-start\necho /custom/claude\necho termx-end\n",
+        );
+        assert_eq!(
+            set.claude_config_dir(Some(&home)),
+            Some(PathBuf::from("/custom/claude"))
+        );
+        let unset = shell_with("unset", "echo termx-start\necho termx-end\n");
+        assert_eq!(
+            unset.claude_config_dir(Some(&home)),
+            Some(home.join(".claude"))
+        );
+        // An answer that cannot be trusted tells nothing.
+        let noisy = shell_with(
+            "noisy",
+            "echo termx-start\necho noise\necho /x\necho termx-end\n",
+        );
+        assert_eq!(noisy.claude_config_dir(Some(&home)), None);
+        let silent = shell_with("silent", "exit 0\n");
+        assert_eq!(silent.claude_config_dir(Some(&home)), None);
+        assert_eq!(unset.claude_config_dir(None), None);
     }
 
     #[test]

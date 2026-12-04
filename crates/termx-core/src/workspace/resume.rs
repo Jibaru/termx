@@ -126,16 +126,27 @@ fn value_is_valid(flag: &str, value: &str) -> bool {
     let plain = !value.is_empty()
         && value.len() <= MAX_LAUNCH_ARG_BYTES
         && !value.starts_with('-')
-        && !value.ends_with('\\')
-        && !value
-            .chars()
-            .any(|c| c.is_control() || matches!(c, '"' | '%' | '`' | '&' | '|' | '<' | '>' | '^'));
+        && !value.chars().any(char::is_control)
+        && !breaks_out_on_windows(value);
     plain
         && match flag {
             "--permission-mode" => REPLAYED_PERMISSION_MODES.contains(&value),
             "--model" | "--fallback-model" => !value.chars().any(char::is_whitespace),
             _ => true,
         }
+}
+
+/// Whether `arg` could change the command line Claude Code receives on
+/// Windows, where it goes through PowerShell to a native program, an npm
+/// `.ps1` shim or a `.cmd` file: an embedded double quote, the characters
+/// cmd.exe gives a meaning of their own (`&`, `|`, `<`, `>`, `^`, `%`), a
+/// backquote, or a trailing backslash, which escapes the closing quote.
+#[must_use]
+pub fn breaks_out_on_windows(arg: &str) -> bool {
+    arg.ends_with('\\')
+        || arg
+            .chars()
+            .any(|c| matches!(c, '"' | '%' | '`' | '&' | '|' | '<' | '>' | '^'))
 }
 
 /// The launch flags that are replayed, and the names of those that are not.
@@ -252,15 +263,38 @@ pub enum InvalidArguments {
          {MAX_COMMAND_BYTES} in all, without control characters"
     )]
     Invalid,
+    /// An argument has a character that would change the command line on
+    /// Windows: see [`breaks_out_on_windows`].
+    #[error(
+        "on Windows a flag cannot contain a double quote, %, &, |, <, >, ^ or a backquote, \
+         nor end with a backslash: {0} does"
+    )]
+    UnsafeOnWindows(String),
 }
 
-/// Checks the launch arguments of a new Claude Code session.
+/// Checks the launch arguments of a new Claude Code session, for this
+/// platform.
 ///
 /// # Errors
 ///
 /// [`InvalidArguments::Invalid`] for too many or too long arguments, or
-/// arguments with control characters.
+/// arguments with control characters; on Windows,
+/// [`InvalidArguments::UnsafeOnWindows`] for one that
+/// [`breaks_out_on_windows`].
 pub fn check_arguments(args: &[String]) -> Result<(), InvalidArguments> {
+    check_arguments_for(args, cfg!(windows))
+}
+
+/// [`check_arguments`], for Windows when `windows`.
+///
+/// # Errors
+///
+/// As [`check_arguments`].
+pub fn check_arguments_for(args: &[String], windows: bool) -> Result<(), InvalidArguments> {
+    if windows && let Some(arg) = args.iter().find(|arg| breaks_out_on_windows(arg)) {
+        let shown: String = arg.chars().take(40).collect();
+        return Err(InvalidArguments::UnsafeOnWindows(shown));
+    }
     let total: usize = args.iter().map(String::len).sum();
     let valid = args.len() <= MAX_LAUNCH_ARGS
         && total <= MAX_COMMAND_BYTES
@@ -359,7 +393,6 @@ const ELEVATORS: &[&str] = &[
     "pbrun",
     "pfexec",
     "ksu",
-    "please",
     "calife",
     "systemd-run",
     "machinectl",
@@ -509,6 +542,20 @@ fn is_prefix_operand(word: &str) -> bool {
     switch || number || cmd_switch || is_assignment(word)
 }
 
+/// The words that follow the word `word` (compared by address) up to the
+/// end of its command.
+fn rest_of_command<'a>(tokens: &'a [Token], word: &'a str) -> impl Iterator<Item = &'a str> {
+    tokens
+        .iter()
+        .skip_while(move |token| !matches!(token, Token::Word { text, .. } if std::ptr::eq(text.as_str(), word)))
+        .skip(1)
+        .take_while(|token| matches!(token, Token::Word { .. }))
+        .filter_map(|token| match token {
+            Token::Word { text, .. } => Some(text.as_str()),
+            Token::Separator => None,
+        })
+}
+
 /// How deep [`elevation_of`] looks into quoted commands (`sh -c "..."`).
 const MAX_NESTING: usize = 3;
 
@@ -575,6 +622,11 @@ fn elevation_within(line: &str, depth: usize) -> Option<String> {
             continue;
         }
         let name = program_name(text);
+        // A unit of the user's own service manager is not elevated.
+        if name == "systemd-run" && rest_of_command(&tokens, text).any(|word| word == "--user") {
+            after_prefix = true;
+            continue;
+        }
         if ELEVATORS.contains(&name.as_str()) {
             return Some(name);
         }
@@ -671,26 +723,51 @@ pub fn claude_project_folder(cwd: &Path) -> String {
 /// elsewhere), or there were too many folders to look at.
 #[must_use]
 pub fn conversation_on_disk(claude_dir: &Path, cwd: &Path, id: &str) -> Option<bool> {
+    match find_conversation(claude_dir, cwd, id) {
+        Conversation::Found(_) => Some(true),
+        Conversation::Missing => Some(false),
+        Conversation::Unknown => None,
+    }
+}
+
+/// What [`find_conversation`] found.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Conversation {
+    /// The file of the conversation.
+    Found(std::path::PathBuf),
+    /// Claude Code keeps the conversations of the folder there, and not
+    /// this one.
+    Missing,
+    /// It cannot be told.
+    Unknown,
+}
+
+/// Looks for the file of the conversation `id`: see
+/// [`conversation_on_disk`].
+#[must_use]
+pub fn find_conversation(claude_dir: &Path, cwd: &Path, id: &str) -> Conversation {
     if !is_valid_claude_session_id(id) {
-        return None;
+        return Conversation::Unknown;
     }
     let projects = claude_dir.join("projects");
-    let entries = std::fs::read_dir(&projects).ok()?;
+    let Ok(entries) = std::fs::read_dir(&projects) else {
+        return Conversation::Unknown;
+    };
     let file = format!("{id}.jsonl");
-    let mut looked = 0;
-    for entry in entries.filter_map(Result::ok) {
-        looked += 1;
-        if looked > MAX_PROJECT_FOLDERS {
-            return None;
+    for (looked, entry) in entries.filter_map(Result::ok).enumerate() {
+        if looked >= MAX_PROJECT_FOLDERS {
+            return Conversation::Unknown;
         }
-        if entry.path().join(&file).is_file() {
-            return Some(true);
+        let path = entry.path().join(&file);
+        if path.is_file() {
+            return Conversation::Found(path);
         }
     }
-    projects
-        .join(claude_project_folder(cwd))
-        .is_dir()
-        .then_some(false)
+    if projects.join(claude_project_folder(cwd)).is_dir() {
+        Conversation::Missing
+    } else {
+        Conversation::Unknown
+    }
 }
 
 /// Why a session will not be resumed, with a message for the user. Part of
@@ -768,6 +845,16 @@ impl ResumeBlock {
                 .to_owned(),
         };
         Self::Elevated { message }
+    }
+
+    /// For a session of another run, while termx runs elevated.
+    #[must_use]
+    pub fn elevated_now() -> Self {
+        Self::Elevated {
+            message: "termx runs as root or as an administrator: this session is not resumed \
+                      while it does."
+                .to_owned(),
+        }
     }
 
     /// The message for the user.
@@ -1027,6 +1114,7 @@ mod tests {
             "Start-Process notepad -Verb:RunAs",
             "systemd-run --pty bash",
             "machinectl shell root@",
+            "systemd-run --pty bash -c 'apt upgrade'",
             "setsid sudo ./daemon",
         ] {
             assert!(elevation_of(line).is_some(), "{line}");
@@ -1050,6 +1138,8 @@ mod tests {
             "sudoers-lint",
             "docker run --rm -it ubuntu",
             "npm run su",
+            "systemd-run --user --unit=x pnpm dev",
+            "please check",
             "ls /usr/bin/sudo",
             "kubectl port-forward svc/x 8080",
         ] {
@@ -1097,6 +1187,39 @@ mod tests {
         }
         let fine = vec!["--add-dir".to_owned(), r"C:\work\lib".to_owned()];
         assert_eq!(filter_resume_args(&fine).kept, fine);
+    }
+
+    #[test]
+    fn the_first_start_refuses_on_windows_what_could_break_out() {
+        let args = |list: &[&str]| list.iter().map(|arg| (*arg).to_owned()).collect::<Vec<_>>();
+        let quote = args(&["--add-dir", "x\" --dangerously-skip-permissions \"y"]);
+        assert!(matches!(
+            check_arguments_for(&quote, true),
+            Err(InvalidArguments::UnsafeOnWindows(_))
+        ));
+        for bad in [
+            "a&b", "%PATH%", "a^b", "a|b", "a<b", "a>b", "a`b", r"C:\dir\",
+        ] {
+            assert!(
+                matches!(
+                    check_arguments_for(&args(&["--add-dir", bad]), true),
+                    Err(InvalidArguments::UnsafeOnWindows(_))
+                ),
+                "{bad}"
+            );
+            // Elsewhere every argument is quoted for the shell.
+            assert_eq!(
+                check_arguments_for(&args(&["--add-dir", bad]), false),
+                Ok(())
+            );
+        }
+        assert_eq!(
+            check_arguments_for(
+                &args(&["--add-dir", r"C:\work\lib", "--model", "opus"]),
+                true
+            ),
+            Ok(())
+        );
     }
 
     #[test]
