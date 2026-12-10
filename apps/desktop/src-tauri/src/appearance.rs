@@ -22,6 +22,8 @@
 //! created, and [`AppearanceState`] keeps what the frontend is told.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 use serde::Serialize;
 use tauri::utils::config::{WindowConfig, WindowEffectsConfig};
@@ -169,13 +171,29 @@ pub enum Material {
     Opaque,
 }
 
-/// The material of the window planned as `plan`, under the settings of
-/// accessibility `accessibility`.
+/// What can change while the window is open.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Conditions {
+    /// The settings of accessibility of the system (macOS).
+    pub accessibility: Accessibility,
+    /// The page asked for opaque colours: `forced-colors`, `prefers-contrast:
+    /// more` or `prefers-reduced-transparency` match in the webview.
+    pub page_opaque: bool,
+    /// The window is in the native full screen of macOS.
+    pub fullscreen: bool,
+}
+
+/// The material of the window planned as `plan`, under `conditions`.
 #[must_use]
-pub fn material(plan: &WindowPlan, accessibility: Accessibility) -> Material {
+pub fn material(plan: &WindowPlan, conditions: Conditions) -> Material {
+    let Accessibility {
+        reduce_transparency,
+        increase_contrast,
+    } = conditions.accessibility;
     if plan.backdrop.is_some()
-        && !accessibility.reduce_transparency
-        && !accessibility.increase_contrast
+        && !reduce_transparency
+        && !increase_contrast
+        && !conditions.page_opaque
     {
         Material::Vibrant
     } else {
@@ -192,26 +210,32 @@ pub struct Appearance {
     pub material: Material,
     pub reduce_transparency: bool,
     pub increase_contrast: bool,
+    /// In the native full screen of macOS, where the traffic lights are
+    /// hidden with the menu bar: the page needs no room for them.
+    pub fullscreen: bool,
 }
 
 impl Appearance {
     #[must_use]
-    pub fn new(plan: &WindowPlan, accessibility: Accessibility) -> Self {
+    pub fn new(plan: &WindowPlan, conditions: Conditions) -> Self {
         Self {
             platform: plan.platform,
             title_bar: plan.title_bar,
-            material: material(plan, accessibility),
-            reduce_transparency: accessibility.reduce_transparency,
-            increase_contrast: accessibility.increase_contrast,
+            material: material(plan, conditions),
+            reduce_transparency: conditions.accessibility.reduce_transparency,
+            increase_contrast: conditions.accessibility.increase_contrast,
+            fullscreen: conditions.fullscreen,
         }
     }
 }
 
-/// What the window looks like, kept for the frontend.
+/// What the window looks like, kept for the frontend, and whether it was
+/// shown yet.
 #[derive(Debug)]
 pub struct AppearanceState {
     plan: WindowPlan,
-    accessibility: Mutex<Accessibility>,
+    conditions: Mutex<Conditions>,
+    shown: AtomicBool,
 }
 
 impl AppearanceState {
@@ -219,7 +243,11 @@ impl AppearanceState {
     pub fn new(plan: WindowPlan, accessibility: Accessibility) -> Self {
         Self {
             plan,
-            accessibility: Mutex::new(accessibility),
+            conditions: Mutex::new(Conditions {
+                accessibility,
+                ..Conditions::default()
+            }),
+            shown: AtomicBool::new(false),
         }
     }
 
@@ -245,23 +273,93 @@ impl AppearanceState {
     /// Records the settings of accessibility. Returns the new appearance
     /// when it changed.
     pub fn set_accessibility(&self, accessibility: Accessibility) -> Option<Appearance> {
-        let mut current = self.lock();
-        if *current == accessibility {
-            return None;
-        }
-        *current = accessibility;
-        Some(Appearance::new(&self.plan, accessibility))
+        self.change(|conditions| conditions.accessibility = accessibility)
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, Accessibility> {
-        self.accessibility
+    /// Records whether the page asks for opaque colours. Returns the new
+    /// appearance when it changed.
+    pub fn set_page_opaque(&self, opaque: bool) -> Option<Appearance> {
+        self.change(|conditions| conditions.page_opaque = opaque)
+    }
+
+    /// Records whether the window is in full screen. Returns the new
+    /// appearance when it changed.
+    pub fn set_fullscreen(&self, fullscreen: bool) -> Option<Appearance> {
+        self.change(|conditions| conditions.fullscreen = fullscreen)
+    }
+
+    /// Whether the window is to be shown now: true once, for the first
+    /// caller, whether the page or the fallback timer.
+    pub fn take_show(&self) -> bool {
+        !self.shown.swap(true, Ordering::SeqCst)
+    }
+
+    fn change(&self, apply: impl FnOnce(&mut Conditions)) -> Option<Appearance> {
+        let mut conditions = self.lock();
+        let before = Appearance::new(&self.plan, *conditions);
+        apply(&mut conditions);
+        let after = Appearance::new(&self.plan, *conditions);
+        (after != before).then_some(after)
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Conditions> {
+        self.conditions
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
-/// Creates the window of the application from its entry in
-/// `tauri.conf.json` (which has `"create": false`), made as `plan` says.
+/// The appearance the window takes from the theme of the configuration:
+/// that of the theme, or the system's with `theme = "system"`.
+#[must_use]
+pub fn window_theme(themes: &termx_core::config::load::Themes) -> Option<tauri::Theme> {
+    if themes.follow_system {
+        return None;
+    }
+    Some(match themes.dark.appearance {
+        termx_core::config::theme::Appearance::Light => tauri::Theme::Light,
+        termx_core::config::theme::Appearance::Dark => tauri::Theme::Dark,
+    })
+}
+
+/// The entry of the main window in `tauri.conf.json` (`"create": false`),
+/// made as `plan` says. Everything else in the entry is kept: label, title,
+/// sizes, drag and drop.
+///
+/// The window starts hidden, with the appearance of the theme: the page
+/// shows it once it has painted (see [`show_main_window`]), so that no
+/// frame of the wrong colours is ever seen.
+#[must_use]
+pub fn window_config(
+    base: &WindowConfig,
+    plan: &WindowPlan,
+    material: Material,
+    theme: Option<tauri::Theme>,
+) -> WindowConfig {
+    let mut config = base.clone();
+    config.visible = false;
+    config.theme = theme;
+    if plan.transparent {
+        // An opaque background would cover the material.
+        config.transparent = true;
+        config.background_color = Some(tauri::utils::config::Color(0, 0, 0, 0));
+    }
+    if plan.title_bar == TitleBar::Overlay {
+        config.title_bar_style = tauri::TitleBarStyle::Overlay;
+        config.hidden_title = true;
+        config.traffic_light_position = Some(tauri::utils::config::LogicalPosition {
+            x: TRAFFIC_LIGHTS.0,
+            y: TRAFFIC_LIGHTS.1,
+        });
+    }
+    config.window_effects = match (plan.backdrop, material) {
+        (Some(backdrop), Material::Vibrant) => Some(backdrop.effects()),
+        _ => None,
+    };
+    config
+}
+
+/// Creates the main window, hidden: see [`window_config`].
 ///
 /// # Errors
 ///
@@ -269,35 +367,58 @@ impl AppearanceState {
 pub fn build_main_window<R: Runtime, M: Manager<R>>(
     manager: &M,
     config: &WindowConfig,
-    plan: &WindowPlan,
-    material: Material,
 ) -> tauri::Result<WebviewWindow<R>> {
-    let mut builder = WebviewWindowBuilder::from_config(manager, config)?;
-    if plan.transparent {
-        // The background of `tauri.conf.json`, which avoids a flash of
-        // white at start, would cover the material. The page paints its
-        // own colours from its first frame.
-        builder = builder
-            .transparent(true)
-            .background_color(tauri::window::Color(0, 0, 0, 0));
+    WebviewWindowBuilder::from_config(manager, config)?.build()
+}
+
+/// How long the window waits for the page before it is shown anyway.
+pub const SHOW_FALLBACK: Duration = Duration::from_millis(1_500);
+
+/// Shows the main window, once: when the page has painted with its
+/// appearance and its theme, or after [`SHOW_FALLBACK`], whichever comes
+/// first, so that termx can never stay invisible.
+pub fn show_main_window<R: Runtime>(app: &AppHandle<R>, why: &'static str) {
+    let Some(state) = app.try_state::<AppearanceState>() else {
+        return;
+    };
+    if !state.take_show() {
+        return;
     }
-    #[cfg(target_os = "macos")]
-    if plan.title_bar == TitleBar::Overlay {
-        builder = builder
-            .title_bar_style(tauri::TitleBarStyle::Overlay)
-            .hidden_title(true)
-            .traffic_light_position(tauri::LogicalPosition::new(
-                TRAFFIC_LIGHTS.0,
-                TRAFFIC_LIGHTS.1,
-            ));
+    let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) else {
+        return;
+    };
+    tracing::info!(why, "showing the window");
+    if let Err(error) = window.show() {
+        tracing::warn!(error = %error, "could not show the window");
     }
-    if let (Some(backdrop), Material::Vibrant) = (plan.backdrop, material) {
-        builder = builder.effects(backdrop.effects());
+    if let Err(error) = window.set_focus() {
+        tracing::debug!(error = %error, "could not focus the window");
     }
-    builder.build()
+}
+
+/// Shows the main window after [`SHOW_FALLBACK`] if the page has not by
+/// then.
+pub fn show_main_window_later<R: Runtime>(app: &AppHandle<R>) {
+    let app = app.clone();
+    let spawned = std::thread::Builder::new()
+        .name("termx-show-window".to_owned())
+        .spawn(move || {
+            std::thread::sleep(SHOW_FALLBACK);
+            let handle = app.clone();
+            if let Err(error) =
+                app.run_on_main_thread(move || show_main_window(&handle, "fallback"))
+            {
+                tracing::warn!(error = %error, "could not show the window");
+            }
+        });
+    if let Err(error) = spawned {
+        tracing::warn!(error = %error, "could not start the fallback that shows the window");
+    }
 }
 
 /// Turns the material behind `window` on or off to match `material`.
+/// Tauri reports no failure: the effects of an unsupported platform are
+/// left out without an error.
 pub fn apply_material<R: Runtime>(
     window: &WebviewWindow<R>,
     plan: &WindowPlan,
@@ -307,9 +428,8 @@ pub fn apply_material<R: Runtime>(
         return;
     };
     let effects = (material == Material::Vibrant).then(|| backdrop.effects());
-    if let Err(error) = window.set_effects(effects) {
-        tracing::warn!(error = %error, "could not change the material of the window");
-    }
+    // Always `Ok` in Tauri 2.12.
+    let _ = window.set_effects(effects);
 }
 
 /// The settings of accessibility that ask for no translucency, now.
@@ -325,23 +445,47 @@ pub fn read_accessibility() -> Accessibility {
 
 /// The settings of accessibility that ask for no translucency, now. Only
 /// read on macOS: Mica follows "Transparency effects" of Windows itself,
-/// and the frontend also follows `forced-colors` and `prefers-contrast`.
+/// and the page reports `forced-colors` and `prefers-contrast`
+/// ([`AppearanceState::set_page_opaque`]).
 #[cfg(not(target_os = "macos"))]
 #[must_use]
 pub fn read_accessibility() -> Accessibility {
     Accessibility::default()
 }
 
-/// Reads the settings of accessibility again, and when the appearance
-/// changed, turns the material on or off and tells the window.
+/// Reads the settings of accessibility again, and applies the result.
 pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
     let Some(state) = app.try_state::<AppearanceState>() else {
         return;
     };
-    let Some(appearance) = state.set_accessibility(read_accessibility()) else {
+    let changed = state.set_accessibility(read_accessibility());
+    publish(app, changed);
+}
+
+/// Records whether `window` is in full screen, and applies the result.
+pub fn refresh_fullscreen<R: Runtime>(window: &tauri::Window<R>) {
+    let app = window.app_handle();
+    let Some(state) = app.try_state::<AppearanceState>() else {
         return;
     };
-    tracing::info!(material = ?appearance.material, "the material of the window changed");
+    let Ok(fullscreen) = window.is_fullscreen() else {
+        return;
+    };
+    let changed = state.set_fullscreen(fullscreen);
+    publish(app, changed);
+}
+
+/// When the appearance changed, turns the material on or off and tells the
+/// window.
+pub fn publish<R: Runtime>(app: &AppHandle<R>, changed: Option<Appearance>) {
+    let (Some(appearance), Some(state)) = (changed, app.try_state::<AppearanceState>()) else {
+        return;
+    };
+    tracing::info!(
+        material = ?appearance.material,
+        fullscreen = appearance.fullscreen,
+        "the appearance of the window changed"
+    );
     if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
         apply_material(&window, &state.plan(), appearance.material);
     }
@@ -448,10 +592,28 @@ pub fn double_click<R: Runtime>(
 mod tests {
     use super::*;
 
-    const NONE: Accessibility = Accessibility {
-        reduce_transparency: false,
-        increase_contrast: false,
+    const NONE: Conditions = Conditions {
+        accessibility: Accessibility {
+            reduce_transparency: false,
+            increase_contrast: false,
+        },
+        page_opaque: false,
+        fullscreen: false,
     };
+
+    fn with(accessibility: Accessibility) -> Conditions {
+        Conditions {
+            accessibility,
+            ..NONE
+        }
+    }
+
+    /// The entry of `tauri.conf.json`, as Tauri reads it.
+    fn conf_window() -> WindowConfig {
+        let conf: serde_json::Value =
+            serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        serde_json::from_value(conf["app"]["windows"][0].clone()).unwrap()
+    }
 
     #[test]
     fn macos_is_transparent_with_the_title_bar_over_the_page() {
@@ -511,7 +673,7 @@ mod tests {
             },
         ] {
             assert_eq!(
-                material(&plan, accessibility),
+                material(&plan, with(accessibility)),
                 Material::Opaque,
                 "{accessibility:?}"
             );
@@ -519,10 +681,20 @@ mod tests {
     }
 
     #[test]
+    fn a_page_that_asks_for_opaque_colours_turns_the_material_off() {
+        let plan = plan(Platform::Windows, Some(22_631));
+        let conditions = Conditions {
+            page_opaque: true,
+            ..NONE
+        };
+        assert_eq!(material(&plan, conditions), Material::Opaque);
+    }
+
+    #[test]
     fn the_state_reports_a_change_once() {
-        let state = AppearanceState::new(plan(Platform::Macos, None), NONE);
+        let state = AppearanceState::new(plan(Platform::Macos, None), Accessibility::default());
         assert_eq!(state.appearance().material, Material::Vibrant);
-        assert_eq!(state.set_accessibility(NONE), None);
+        assert_eq!(state.set_accessibility(Accessibility::default()), None);
         let reduced = Accessibility {
             reduce_transparency: true,
             increase_contrast: false,
@@ -532,9 +704,122 @@ mod tests {
         assert!(changed.reduce_transparency);
         assert_eq!(state.set_accessibility(reduced), None);
         assert_eq!(
-            state.set_accessibility(NONE).unwrap().material,
+            state
+                .set_accessibility(Accessibility::default())
+                .unwrap()
+                .material,
             Material::Vibrant
         );
+
+        assert_eq!(
+            state.set_page_opaque(true).unwrap().material,
+            Material::Opaque
+        );
+        assert_eq!(state.set_page_opaque(true), None);
+        assert_eq!(
+            state.set_page_opaque(false).unwrap().material,
+            Material::Vibrant
+        );
+
+        assert!(state.set_fullscreen(true).unwrap().fullscreen);
+        assert_eq!(state.set_fullscreen(true), None);
+        assert!(!state.set_fullscreen(false).unwrap().fullscreen);
+    }
+
+    #[test]
+    fn the_window_is_shown_once() {
+        let state = AppearanceState::new(plan(Platform::Linux, None), Accessibility::default());
+        assert!(state.take_show());
+        assert!(!state.take_show());
+        assert!(!state.take_show());
+    }
+
+    #[test]
+    fn the_window_keeps_its_entry_in_the_configuration() {
+        let base = conf_window();
+        assert!(!base.create, "termx creates the window itself");
+        for platform in [Platform::Macos, Platform::Windows, Platform::Linux] {
+            let plan = plan(platform, Some(22_631));
+            let config = window_config(&base, &plan, material(&plan, NONE), None);
+            assert_eq!(config.label, "main");
+            assert_eq!(config.title, base.title);
+            assert_eq!((config.width, config.height), (base.width, base.height));
+            assert_eq!(
+                (config.min_width, config.min_height),
+                (base.min_width, base.min_height)
+            );
+            assert_eq!(config.drag_drop_enabled, base.drag_drop_enabled);
+            assert!(!config.drag_drop_enabled);
+            // Shown by the page once it has painted, or by the fallback.
+            assert!(!config.visible, "{platform:?}");
+        }
+    }
+
+    #[test]
+    fn the_window_is_made_as_planned() {
+        let base = conf_window();
+        let mac = plan(Platform::Macos, None);
+        let config = window_config(&base, &mac, Material::Vibrant, Some(tauri::Theme::Light));
+        assert!(config.transparent);
+        assert_eq!(
+            config.background_color,
+            Some(tauri::utils::config::Color(0, 0, 0, 0))
+        );
+        assert_eq!(config.title_bar_style, tauri::TitleBarStyle::Overlay);
+        assert!(config.hidden_title);
+        assert_eq!(
+            config
+                .traffic_light_position
+                .map(|position| (position.x, position.y)),
+            Some(TRAFFIC_LIGHTS)
+        );
+        assert_eq!(
+            config.window_effects.unwrap().effects,
+            vec![Effect::Sidebar]
+        );
+        assert_eq!(config.theme, Some(tauri::Theme::Light));
+
+        // Reduce transparency at start: no material, the rest the same.
+        let config = window_config(&base, &mac, Material::Opaque, None);
+        assert!(config.transparent);
+        assert!(config.window_effects.is_none());
+        assert_eq!(config.theme, None);
+
+        let linux = window_config(&base, &plan(Platform::Linux, None), Material::Opaque, None);
+        assert!(!linux.transparent);
+        assert_eq!(linux.background_color, base.background_color);
+        assert_eq!(linux.title_bar_style, base.title_bar_style);
+        assert!(linux.traffic_light_position.is_none());
+        assert!(linux.window_effects.is_none());
+
+        let mica = window_config(
+            &base,
+            &plan(Platform::Windows, Some(22_631)),
+            Material::Vibrant,
+            Some(tauri::Theme::Dark),
+        );
+        assert!(mica.transparent);
+        assert_eq!(mica.title_bar_style, base.title_bar_style);
+        assert_eq!(mica.window_effects.unwrap().effects, vec![Effect::Mica]);
+    }
+
+    #[test]
+    fn the_window_takes_the_appearance_of_the_theme() {
+        use termx_core::config::theme::{self, Appearance as ThemeAppearance};
+        let themes = |follow_system, appearance| termx_core::config::Themes {
+            follow_system,
+            dark: theme::base_of(appearance),
+            light: theme::base_of(ThemeAppearance::Light),
+        };
+        assert_eq!(
+            window_theme(&themes(false, ThemeAppearance::Dark)),
+            Some(tauri::Theme::Dark)
+        );
+        assert_eq!(
+            window_theme(&themes(false, ThemeAppearance::Light)),
+            Some(tauri::Theme::Light)
+        );
+        assert_eq!(window_theme(&themes(true, ThemeAppearance::Dark)), None);
     }
 
     #[test]
@@ -548,6 +833,7 @@ mod tests {
                 "material": "vibrant",
                 "reduceTransparency": false,
                 "increaseContrast": false,
+                "fullscreen": false,
             })
         );
     }

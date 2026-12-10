@@ -65,6 +65,8 @@ macro_rules! command_handlers {
             crate::commands::updates::updates_open_page,
             crate::commands::window::window_appearance,
             crate::commands::window::window_title_bar_double_click,
+            crate::commands::window::window_ready,
+            crate::commands::window::window_set_page_opaque,
             crate::commands::workspace::workspace_subscribe,
             crate::commands::workspace::workspace_snapshot,
             crate::commands::workspace::workspace_refresh_git,
@@ -229,6 +231,11 @@ pub fn run() {
                 if let Some(state) = window.try_state::<workspace::WorkspaceState>() {
                     workspace::remember_window(window, state.workspace());
                 }
+                // Entering and leaving full screen resize the window.
+                #[cfg(target_os = "macos")]
+                if matches!(event, WindowEvent::Resized(_)) {
+                    appearance::refresh_fullscreen(window);
+                }
             }
             _ => {}
         });
@@ -297,12 +304,14 @@ fn raise_open_file_limit() {
 /// Label of the window of the application, as in `tauri.conf.json`.
 pub(crate) const MAIN_WINDOW: &str = "main";
 
-/// Creates the window of the application, from its entry in
+/// Creates the window of the application, hidden, from its entry in
 /// `tauri.conf.json` (`"create": false`), with the title bar and the
-/// material of the platform (see `appearance`): whether it is transparent
-/// depends on the build of Windows, which a configuration file cannot say.
+/// material of the platform and the appearance of the configured theme (see
+/// `appearance`): whether it is transparent depends on the build of
+/// Windows, which a configuration file cannot say. The page shows it once
+/// it has painted (`window_ready`), or a fallback after 1.5 s.
 fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
-    let Some(config) = app
+    let Some(base) = app
         .config()
         .app
         .windows
@@ -315,16 +324,22 @@ fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     };
     let state = app.state::<appearance::AppearanceState>();
     let plan = state.plan();
-    let appearance = state.appearance();
+    let material = state.appearance().material;
+    let theme = app
+        .try_state::<config::ConfigState>()
+        .and_then(|config| appearance::window_theme(&config.view().snapshot.effective.themes));
     tracing::info!(
         platform = ?plan.platform,
         transparent = plan.transparent,
         title_bar = ?plan.title_bar,
         backdrop = ?plan.backdrop,
-        material = ?appearance.material,
+        material = ?material,
+        theme = ?theme,
         "creating the window"
     );
-    appearance::build_main_window(app, &config, &plan, appearance.material)?;
+    let config = appearance::window_config(&base, &plan, material, theme);
+    appearance::build_main_window(app, &config)?;
+    appearance::show_main_window_later(app.handle());
     Ok(())
 }
 

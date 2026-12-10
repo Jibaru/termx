@@ -377,6 +377,7 @@ const WINDOW_APPEARANCE_KEYS = {
   material: true,
   reduceTransparency: true,
   increaseContrast: true,
+  fullscreen: true,
 } satisfies Record<keyof WindowAppearance, true>;
 
 const PROJECT_KINDS = ["git", "folder"] as const satisfies readonly Project["kind"][];

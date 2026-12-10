@@ -45,6 +45,22 @@
   padding-left: calc(var(--traffic-lights-inset) - 32px);
 }
 
+/* In the native full screen of macOS the traffic lights hide with the menu
+   bar: no room for them, and no empty toolbar. */
+:root[data-titlebar="overlay"][data-fullscreen="true"] .window-toolbar {
+  display: none;
+}
+
+:root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-header {
+  min-height: 0;
+  padding-top: 6px;
+  padding-left: 12px;
+}
+
+:root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-rail {
+  padding-top: 6px;
+}
+
 /* --- The material of the system (macOS, Windows 11) --- */
 
 :root[data-material="vibrant"],

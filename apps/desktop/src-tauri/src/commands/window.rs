@@ -22,3 +22,24 @@ pub fn window_title_bar_double_click<R: tauri::Runtime>(window: tauri::Window<R>
         );
     }
 }
+
+/// The page has painted once with its appearance and its theme: shows the
+/// window, which was created hidden so that no frame of the wrong colours
+/// is seen. Does nothing after the first time.
+#[tauri::command]
+pub fn window_ready<R: tauri::Runtime>(app: tauri::AppHandle<R>) {
+    appearance::show_main_window(&app, "page ready");
+}
+
+/// The page asks for opaque colours (`forced-colors`, `prefers-contrast:
+/// more`, `prefers-reduced-transparency`), or no longer: the material of
+/// the system is turned off or on to match.
+#[tauri::command]
+pub fn window_set_page_opaque<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
+    state: tauri::State<'_, AppearanceState>,
+    opaque: bool,
+) {
+    let changed = state.set_page_opaque(opaque);
+    appearance::publish(&app, changed);
+}

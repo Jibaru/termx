@@ -5,6 +5,7 @@ import { manualFocusSource } from "./windowFocus";
 import {
   type AppearanceBackend,
   applyWindowAttributes,
+  createWindowReadiness,
   decideMaterial,
   defaultTitleBar,
   installWindowAppearance,
@@ -19,6 +20,7 @@ const MAC_VIBRANT: WindowAppearance = {
   material: "vibrant",
   reduceTransparency: false,
   increaseContrast: false,
+  fullscreen: false,
 };
 
 const MAC_REDUCED: WindowAppearance = {
@@ -27,20 +29,34 @@ const MAC_REDUCED: WindowAppearance = {
   reduceTransparency: true,
 };
 
-/** A backend that answers `initial`, and changes when told. */
-function fakeBackend(initial: WindowAppearance) {
+/** A backend that answers `initial` (when told, with `held`), and changes when told. */
+function fakeBackend(initial: WindowAppearance, held = false) {
   let handler: ((appearance: WindowAppearance) => void) | null = null;
+  let answer: (() => void) | null = null;
   const unlisten = vi.fn();
+  const setPageOpaque = vi.fn(() => Promise.resolve());
   const backend: AppearanceBackend = {
-    get: () => Promise.resolve(initial),
-    onChanged(next) {
+    get: () =>
+      held
+        ? new Promise((resolve) => {
+            answer = () => {
+              resolve(initial);
+            };
+          })
+        : Promise.resolve(initial),
+    onChanged: (next) => {
       handler = next;
       return Promise.resolve(unlisten);
     },
+    setPageOpaque,
   };
   return {
     backend,
     unlisten,
+    setPageOpaque,
+    answer: () => {
+      answer?.();
+    },
     change: (appearance: WindowAppearance) => {
       handler?.(appearance);
     },
@@ -121,26 +137,30 @@ describe("the attributes of the root element", () => {
       titleBar: "native",
       material: "vibrant",
       active: false,
+      fullscreen: false,
     });
     expect(root.dataset).toMatchObject({
       platform: "windows",
       titlebar: "native",
       material: "vibrant",
       windowActive: "false",
+      fullscreen: "false",
     });
   });
 
   it("follow the Rust side, the media queries and the focus of the window", async () => {
     const root = document.createElement("html");
-    const { backend, change, unlisten } = fakeBackend(MAC_VIBRANT);
+    const { backend, change, unlisten, setPageOpaque } = fakeBackend(MAC_VIBRANT);
     const focus = manualFocusSource(true);
     const media = fakeMedia();
+    const ready = { mark: vi.fn() };
     const stop = installWindowAppearance({
       root,
       platform: "macos",
       backend,
       focus,
       matchMedia: media.matchMedia,
+      ready,
     });
 
     // Opaque until the Rust side answers, the title bar already over the page.
@@ -153,16 +173,26 @@ describe("the attributes of the root element", () => {
     await vi.waitFor(() => {
       expect(root.dataset.material).toBe("vibrant");
     });
+    expect(ready.mark).toHaveBeenCalledWith("appearance");
+    expect(setPageOpaque.mock.calls).toEqual([[false]]);
 
+    change({ ...MAC_VIBRANT, fullscreen: true });
+    expect(root.dataset.fullscreen).toBe("true");
     change(MAC_REDUCED);
     expect(root.dataset.material).toBe("opaque");
     change(MAC_VIBRANT);
     expect(root.dataset.material).toBe("vibrant");
 
+    // The Rust side is told, so that it turns the native material off too.
     media.set("(prefers-contrast: more)", true);
     expect(root.dataset.material).toBe("opaque");
+    expect(setPageOpaque).toHaveBeenLastCalledWith(true);
+    media.set("(forced-colors: active)", true);
+    expect(setPageOpaque).toHaveBeenCalledTimes(2);
+    media.set("(forced-colors: active)", false);
     media.set("(prefers-contrast: more)", false);
     expect(root.dataset.material).toBe("vibrant");
+    expect(setPageOpaque).toHaveBeenLastCalledWith(false);
 
     focus.set(false);
     expect(root.dataset.windowActive).toBe("false");
@@ -177,25 +207,75 @@ describe("the attributes of the root element", () => {
     expect(root.dataset.windowActive).toBe("true");
   });
 
+  it("keep a change that arrives before the first answer", async () => {
+    const root = document.createElement("html");
+    const { backend, change, answer } = fakeBackend(MAC_VIBRANT, true);
+    const ready = { mark: vi.fn() };
+    const stop = installWindowAppearance({
+      root,
+      platform: "macos",
+      backend,
+      focus: manualFocusSource(true),
+      matchMedia: null,
+      ready,
+    });
+    await Promise.resolve();
+    change(MAC_REDUCED);
+    answer();
+    await vi.waitFor(() => {
+      expect(ready.mark).toHaveBeenCalledWith("appearance");
+    });
+    // The older answer does not undo the change.
+    expect(root.dataset.material).toBe("opaque");
+    stop();
+  });
+
   it("stay opaque when the Rust side cannot be reached", async () => {
     const root = document.createElement("html");
+    const ready = { mark: vi.fn() };
     const stop = installWindowAppearance({
       root,
       platform: "linux",
       backend: {
         get: () => Promise.reject(new Error("no IPC")),
         onChanged: () => Promise.reject(new Error("no IPC")),
+        setPageOpaque: () => Promise.reject(new Error("no IPC")),
       },
       focus: manualFocusSource(true),
       matchMedia: null,
+      ready,
     });
-    await Promise.resolve();
+    // The window is shown anyway.
+    await vi.waitFor(() => {
+      expect(ready.mark).toHaveBeenCalledWith("appearance");
+    });
     expect(root.dataset).toMatchObject({
       platform: "linux",
       titlebar: "native",
       material: "opaque",
     });
     stop();
+  });
+});
+
+describe("showing the window", () => {
+  it("waits for the appearance and the theme, then for a painted frame", () => {
+    const onReady = vi.fn();
+    const frames: (() => void)[] = [];
+    const readiness = createWindowReadiness(onReady, (callback) => {
+      frames.push(callback);
+    });
+    readiness.mark("theme");
+    readiness.mark("theme");
+    expect(frames).toHaveLength(0);
+    readiness.mark("appearance");
+    frames.shift()?.();
+    expect(onReady).not.toHaveBeenCalled();
+    frames.shift()?.();
+    expect(onReady).toHaveBeenCalledTimes(1);
+    // Once only.
+    readiness.mark("appearance");
+    expect(frames).toHaveLength(0);
   });
 });
 

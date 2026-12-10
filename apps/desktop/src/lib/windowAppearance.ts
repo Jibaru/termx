@@ -3,11 +3,13 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import {
   getWindowAppearance,
   onWindowAppearanceChanged,
+  setWindowPageOpaque,
   type ThemeAppearance,
   titleBarDoubleClick,
   type WindowAppearance,
   type WindowMaterial,
   type WindowTitleBar,
+  windowReady,
 } from "./ipc";
 import { detectPlatform, type Platform } from "./platform";
 import { type FocusSource, windowFocusSource } from "./windowFocus";
@@ -23,6 +25,8 @@ import { type FocusSource, windowFocusSource } from "./windowFocus";
  *   system show through, `opaque` otherwise. The terminals are opaque either
  *   way.
  * - `data-window-active`: `false` while another window has the focus.
+ * - `data-fullscreen`: `true` in the native full screen of macOS, where the
+ *   traffic lights and the toolbar need no room.
  *
  * See docs/window-appearance.md.
  */
@@ -31,6 +35,7 @@ export interface WindowAttributes {
   titleBar: WindowTitleBar;
   material: WindowMaterial;
   active: boolean;
+  fullscreen: boolean;
 }
 
 /** The settings of the system the webview itself reports, as media queries. */
@@ -65,7 +70,7 @@ export function decideMaterial(
   media: MediaPreferences,
 ): WindowMaterial {
   if (appearance?.material !== "vibrant") return "opaque";
-  if (media.reducedTransparency || media.moreContrast || media.forcedColors) return "opaque";
+  if (pageAsksForOpaque(media)) return "opaque";
   return "vibrant";
 }
 
@@ -83,17 +88,26 @@ export function applyWindowAttributes(root: HTMLElement, attributes: WindowAttri
   root.dataset.titlebar = attributes.titleBar;
   root.dataset.material = attributes.material;
   root.dataset.windowActive = String(attributes.active);
+  root.dataset.fullscreen = String(attributes.fullscreen);
+}
+
+/** Whether a setting the webview reports asks for opaque colours. */
+export function pageAsksForOpaque(media: MediaPreferences): boolean {
+  return media.reducedTransparency || media.moreContrast || media.forcedColors;
 }
 
 /** Where the appearance comes from. Tests pass their own. */
 export interface AppearanceBackend {
-  get(): Promise<WindowAppearance>;
-  onChanged(handler: (appearance: WindowAppearance) => void): Promise<() => void>;
+  get: () => Promise<WindowAppearance>;
+  onChanged: (handler: (appearance: WindowAppearance) => void) => Promise<() => void>;
+  /** Tells the Rust side whether the page asks for opaque colours. */
+  setPageOpaque: (opaque: boolean) => Promise<void>;
 }
 
 const tauriBackend: AppearanceBackend = {
   get: getWindowAppearance,
   onChanged: onWindowAppearanceChanged,
+  setPageOpaque: setWindowPageOpaque,
 };
 
 export interface InstallOptions {
@@ -102,6 +116,8 @@ export interface InstallOptions {
   backend?: AppearanceBackend;
   focus?: FocusSource;
   matchMedia?: ((query: string) => MediaQueryList) | null;
+  /** Told once the first appearance is applied (or cannot be had). */
+  ready?: WindowReadiness;
 }
 
 /**
@@ -115,8 +131,12 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
   const backend = options.backend ?? tauriBackend;
   const focus = options.focus ?? windowFocusSource();
   const matchMedia = options.matchMedia === undefined ? defaultMatchMedia() : options.matchMedia;
+  const ready = options.ready ?? windowReadiness;
 
   let appearance: WindowAppearance | null = null;
+  // A change sent while `get()` was on its way is newer than its answer.
+  let changed = false;
+  let pageOpaque: boolean | null = null;
   let stopped = false;
   const queries = Object.entries(MEDIA_QUERIES).map(([key, query]) => ({
     key: key as keyof MediaPreferences,
@@ -131,12 +151,19 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
 
   function update(): void {
     if (stopped) return;
+    const preferences = media();
     applyWindowAttributes(root, {
       platform,
       titleBar: appearance?.titleBar ?? defaultTitleBar(platform),
-      material: decideMaterial(appearance, media()),
+      material: decideMaterial(appearance, preferences),
       active: focus.focused(),
+      fullscreen: appearance?.fullscreen ?? false,
     });
+    const opaque = pageAsksForOpaque(preferences);
+    if (opaque !== pageOpaque) {
+      pageOpaque = opaque;
+      backend.setPageOpaque(opaque).catch(ignoreFailure);
+    }
   }
 
   function receive(next: WindowAppearance): void {
@@ -147,17 +174,73 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
   update();
   const stopFocus = focus.subscribe(update);
   for (const { list } of queries) list?.addEventListener("change", update);
-  backend.get().then(receive, ignoreFailure);
-  const stopListening = backend.onChanged(receive);
+  backend.get().then(
+    (initial) => {
+      if (!changed) receive(initial);
+      ready.mark("appearance");
+    },
+    () => {
+      ready.mark("appearance");
+    },
+  );
+  // Not listening is logged where it failed: the window keeps what it has.
+  const stopListening = backend
+    .onChanged((next) => {
+      changed = true;
+      receive(next);
+    })
+    .catch(() => ignoreFailure);
 
   return () => {
     stopped = true;
     stopFocus();
     for (const { list } of queries) list?.removeEventListener("change", update);
-    stopListening.then((unlisten) => {
+    void stopListening.then((unlisten) => {
       unlisten();
-    }, ignoreFailure);
+    });
   };
+}
+
+/** What the page waits for before the window, created hidden, is shown. */
+export type ReadyPart = "appearance" | "theme";
+
+/** Says when the page has what it needs to be seen. */
+export interface WindowReadiness {
+  mark: (part: ReadyPart) => void;
+}
+
+/**
+ * Calls `onReady` once, after every part was marked and the page has painted
+ * a frame with them (two animation frames: the one that applies the change,
+ * and the one after it is painted). The Rust side shows the window anyway
+ * after 1.5 s.
+ */
+export function createWindowReadiness(
+  onReady: () => void,
+  nextFrame: (callback: () => void) => void = defaultNextFrame,
+): WindowReadiness {
+  const missing = new Set<ReadyPart>(["appearance", "theme"]);
+  let done = false;
+  return {
+    mark(part) {
+      missing.delete(part);
+      if (done || missing.size > 0) return;
+      done = true;
+      nextFrame(() => {
+        nextFrame(onReady);
+      });
+    },
+  };
+}
+
+/** Tells the Rust side, once, that the window can be shown. */
+export const windowReadiness = createWindowReadiness(() => {
+  windowReady().catch(ignoreFailure);
+});
+
+function defaultNextFrame(callback: () => void): void {
+  if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
+  else setTimeout(callback, 0);
 }
 
 /**

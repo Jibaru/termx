@@ -1360,6 +1360,8 @@ export interface WindowAppearance {
   reduceTransparency: boolean;
   /** "Increase contrast" is on (macOS). */
   increaseContrast: boolean;
+  /** In the native full screen of macOS: no room is needed for the traffic lights. */
+  fullscreen: boolean;
 }
 
 /** What the window looks like now. */
@@ -1385,6 +1387,23 @@ export function onWindowAppearanceChanged(
  */
 export function titleBarDoubleClick(): Promise<void> {
   return call("window_title_bar_double_click");
+}
+
+/**
+ * The page has painted once with its appearance and its theme: the window,
+ * created hidden, is shown. Later calls do nothing.
+ */
+export function windowReady(): Promise<void> {
+  return call("window_ready");
+}
+
+/**
+ * Tells the Rust side whether the page asks for opaque colours
+ * (`forced-colors`, `prefers-contrast: more`, `prefers-reduced-transparency`),
+ * so that the material of the system is turned off too.
+ */
+export function setWindowPageOpaque(opaque: boolean): Promise<void> {
+  return call("window_set_page_opaque", { opaque });
 }
 
 // --- Updates ----------------------------------------------------------------

@@ -2040,6 +2040,7 @@
   ],
   "windowAppearances": [
     {
+      "fullscreen": false,
       "increaseContrast": false,
       "material": "vibrant",
       "platform": "macos",
@@ -2047,6 +2048,7 @@
       "titleBar": "overlay"
     },
     {
+      "fullscreen": true,
       "increaseContrast": true,
       "material": "opaque",
       "platform": "macos",
@@ -2054,6 +2056,7 @@
       "titleBar": "overlay"
     },
     {
+      "fullscreen": false,
       "increaseContrast": false,
       "material": "vibrant",
       "platform": "windows",
@@ -2061,6 +2064,7 @@
       "titleBar": "native"
     },
     {
+      "fullscreen": false,
       "increaseContrast": false,
       "material": "opaque",
       "platform": "linux",
