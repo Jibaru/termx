@@ -88,6 +88,12 @@ export interface Palette {
   /** Behind the added and the removed lines of a diff. */
   diffAddBg: string;
   diffDelBg: string;
+  /**
+   * The marks of the added and the removed lines of a diff: green and red,
+   * whatever the accent is, so that a diff reads the same everywhere.
+   */
+  diffAdd: string;
+  diffRemove: string;
 
   /** Markdown: headings, inline code and its background, the bar of a quote. */
   mdHeading: string;
@@ -154,6 +160,8 @@ export const DEFAULT_PALETTE: Palette = {
   flash: "#1c2d1c",
   diffAddBg: "#153020",
   diffDelBg: "#3d1c20",
+  diffAdd: "#4ec96f",
+  diffRemove: "#ff6b6b",
 
   // xterm 117 and 222.
   mdHeading: "#87d7ff",
@@ -291,6 +299,8 @@ export const CODE_TEXT_ROLES: readonly PaletteRole[] = [
   "syntaxConstant",
   "syntaxTag",
   "syntaxAttribute",
+  "diffAdd",
+  "diffRemove",
 ];
 
 /** The backgrounds that text is drawn on. */

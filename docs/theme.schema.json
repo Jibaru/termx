@@ -286,6 +286,13 @@
             "null"
           ]
         },
+        "diff_add": {
+          "title": "The mark (+) of an added line of a diff: green, whatever the\naccent is",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "diff_add_bg": {
           "title": "Behind the added lines of a diff",
           "type": [
@@ -295,6 +302,13 @@
         },
         "diff_del_bg": {
           "title": "Behind the removed lines of a diff",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "diff_remove": {
+          "title": "The mark (-) of a removed line of a diff: red",
           "type": [
             "string",
             "null"
@@ -576,6 +590,8 @@
         "flash",
         "diff_add_bg",
         "diff_del_bg",
+        "diff_add",
+        "diff_remove",
         "md_heading",
         "md_code",
         "md_code_bg",

@@ -119,14 +119,16 @@ describe("the palette", () => {
           ).toBeGreaterThanOrEqual(4.5);
         }
       }
-      expect(contrast(palette.success, palette.diffAddBg)).toBeGreaterThanOrEqual(3);
-      expect(contrast(palette.danger, palette.diffDelBg)).toBeGreaterThanOrEqual(3);
+      expect(contrast(palette.diffAdd, palette.diffAddBg)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.diffRemove, palette.diffDelBg)).toBeGreaterThanOrEqual(4.5);
     },
   );
 
   it("marks added and removed lines at 3:1 or more on their backgrounds", () => {
-    expect(contrast(DEFAULT_PALETTE.success, DEFAULT_PALETTE.diffAddBg)).toBeGreaterThanOrEqual(3);
-    expect(contrast(DEFAULT_PALETTE.danger, DEFAULT_PALETTE.diffDelBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(DEFAULT_PALETTE.diffAdd, DEFAULT_PALETTE.diffAddBg)).toBeGreaterThanOrEqual(3);
+    expect(contrast(DEFAULT_PALETTE.diffRemove, DEFAULT_PALETTE.diffDelBg)).toBeGreaterThanOrEqual(
+      3,
+    );
     // The active match stands out from the others by an outline as well.
     expect(
       contrast(DEFAULT_PALETTE.warning, DEFAULT_PALETTE.findMatchActive),
@@ -134,6 +136,23 @@ describe("the palette", () => {
     // The bar of a quote is a mark, not text.
     expect(contrast(DEFAULT_PALETTE.mdQuote, DEFAULT_PALETTE.bg)).toBeGreaterThanOrEqual(3);
   });
+
+  it.each(["dark", "light"] as const)(
+    "keeps diffs green and red in the built-in %s theme, whatever the accent",
+    (name) => {
+      const palette = builtIn(name);
+      const [addR = 0, addG = 0] = channels(palette.diffAdd).split(", ").map(Number);
+      const [delR = 0, delG = 0] = channels(palette.diffRemove).split(", ").map(Number);
+      expect(addG, "added is green").toBeGreaterThan(addR);
+      expect(delR, "removed is red").toBeGreaterThan(delG);
+      expect(palette.diffAdd).not.toBe(palette.accent);
+      // The backgrounds keep the same meaning: a green and a red tint.
+      const [bgAddR = 0, bgAddG = 0] = channels(palette.diffAddBg).split(", ").map(Number);
+      const [bgDelR = 0, bgDelG = 0] = channels(palette.diffDelBg).split(", ").map(Number);
+      expect(bgAddG).toBeGreaterThan(bgAddR);
+      expect(bgDelR).toBeGreaterThan(bgDelG);
+    },
+  );
 
   it("tells added from removed lines without their marks", () => {
     expect(DEFAULT_PALETTE.diffAddBg).not.toBe(DEFAULT_PALETTE.diffDelBg);

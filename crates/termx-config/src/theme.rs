@@ -179,6 +179,11 @@ roles! {
         diff_add_bg,
         /// Behind the removed lines of a diff.
         diff_del_bg,
+        /// The mark (+) of an added line of a diff: green, whatever the
+        /// accent is.
+        diff_add,
+        /// The mark (-) of a removed line of a diff: red.
+        diff_remove,
         /// Markdown: headings.
         md_heading,
         /// Markdown: inline code.
@@ -401,6 +406,8 @@ pub const CODE_TEXT_ROLES: &[&str] = &[
     "syntax_constant",
     "syntax_tag",
     "syntax_attribute",
+    "diff_add",
+    "diff_remove",
 ];
 
 /// The backgrounds that text of the preview is drawn on.
@@ -486,8 +493,8 @@ pub fn contrast_problems(theme: &ResolvedTheme) -> Vec<ContrastProblem> {
         }
     }
     for (fore, back) in [
-        ("success", "diff_add_bg"),
-        ("danger", "diff_del_bg"),
+        ("diff_add", "diff_add_bg"),
+        ("diff_remove", "diff_del_bg"),
         ("warning", "find_match_active"),
         ("md_quote", "bg"),
     ] {
@@ -644,6 +651,25 @@ mod tests {
         assert_eq!(theme.terminal, light.terminal);
         assert_eq!(theme.name, "mine");
         assert!(!theme.builtin);
+    }
+
+    #[test]
+    fn a_theme_written_before_the_diff_roles_gets_green_and_red_diffs() {
+        // A theme of an older termx: it changes success and danger, and
+        // knows nothing of diff_add and diff_remove.
+        let file: ThemeFile = toml_edit::de::from_str(
+            "appearance = \"dark\"\n[ui]\nsuccess = \"#3d96ff\"\ndanger = \"#ff00ff\"\n",
+        )
+        .unwrap();
+        let theme = resolve("old", &file);
+        let dark = builtin(DEFAULT_DARK).unwrap();
+        assert_eq!(theme.ui.diff_add, dark.ui.diff_add);
+        assert_eq!(theme.ui.diff_remove, dark.ui.diff_remove);
+        assert!(
+            contrast_problems(&theme)
+                .iter()
+                .all(|p| !p.fore.starts_with("ui.diff"))
+        );
     }
 
     #[test]

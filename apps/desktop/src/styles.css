@@ -37,6 +37,8 @@
   --color-flash: #1c2d1c;
   --color-diff-add-bg: #153020;
   --color-diff-del-bg: #3d1c20;
+  --color-diff-add: #4ec96f;
+  --color-diff-remove: #ff6b6b;
   --color-md-heading: #87d7ff;
   --color-md-code: #ffd787;
   --color-md-code-bg: #222226;
@@ -2890,9 +2892,13 @@ body {
 
 .hljs-string,
 .hljs-regexp,
-.hljs-addition,
 .hljs-template-tag {
   color: var(--color-syntax-string);
+}
+
+/* A patch shown as code: its lines read as those of a diff. */
+.hljs-addition {
+  color: var(--color-diff-add);
 }
 
 .hljs-comment,
@@ -2920,9 +2926,12 @@ body {
 }
 
 .hljs-literal,
-.hljs-variable.constant_,
-.hljs-deletion {
+.hljs-variable.constant_ {
   color: var(--color-syntax-constant);
+}
+
+.hljs-deletion {
+  color: var(--color-diff-remove);
 }
 
 .hljs-tag,
@@ -3279,11 +3288,11 @@ body {
 }
 
 .diff-line[data-kind="add"] .diff-sign {
-  color: var(--color-success);
+  color: var(--color-diff-add);
 }
 
 .diff-line[data-kind="del"] .diff-sign {
-  color: var(--color-danger);
+  color: var(--color-diff-remove);
 }
 
 .diff-text {
