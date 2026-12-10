@@ -84,13 +84,26 @@ const SESSION_STATES: { name: string; draw: (size: IconSize) => ReactNode }[] = 
   { name: "Idle, Claude Code (nothing)", draw: () => null },
   { name: "Idle, shell", draw: (size) => <KindIcon kind="shell" size={size} /> },
   { name: "Idle, background command", draw: (size) => <KindIcon kind="background" size={size} /> },
-  { name: "Agent session (kind picker)", draw: (size) => <KindIcon kind="claude" size={size} /> },
+  {
+    name: "Claude Code session (kind picker)",
+    draw: (size) => <KindIcon kind="claude" size={size} />,
+  },
   { name: "Starting", draw: (size) => <StatusIcon status="starting" size={size} /> },
   { name: "Not running", draw: (size) => <StatusIcon status="dormant" size={size} /> },
+  { name: "Stale report (e.g. a wait)", draw: (size) => <StaleGlyph size={size} /> },
   { name: "Exited", draw: (size) => <StatusIcon status="exitedOk" size={size} /> },
   { name: "Running with a warning", draw: (size) => <StatusIcon status="warning" size={size} /> },
   { name: "Unknown state", draw: (size) => <StatusIcon status="unknown" size={size} /> },
 ];
+
+/** A report no longer fresh, as a session shows it: its shape, grey and still. */
+function StaleGlyph({ size }: { size: IconSize }) {
+  return (
+    <span className="session-glyph" data-stale>
+      <StatusIcon status="waitingForPermission" size={size} decorative />
+    </span>
+  );
+}
 
 /** The glyph of every session state at every size, on the surface of the sidebar. */
 export function SessionStates() {

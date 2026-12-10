@@ -18,8 +18,9 @@ interface KindIconProps {
  * What a session runs, all in the same neutral grey: the kind is context,
  * never news, and the state glyph is what draws the eye.
  *
- * - Claude Code: a speech bubble with a prompt in it. Our own glyph for an
- *   agent session, not a brand mark.
+ * - Claude Code: a window with a prompt and a four-pointed sparkle where a
+ *   shell has its cursor. Our own glyph for an agent session, not a brand
+ *   mark, and no speech bubble, which is the "waiting for input" state.
  * - Shell: a prompt, `>_`, in a window.
  * - Background command: a cycle, the arrows of something that keeps going.
  */
@@ -35,8 +36,13 @@ export function KindIcon({ kind, size = 16, decorative = true }: KindIconProps) 
     >
       {known === "claude" ? (
         <>
-          <path d="M3.4 2.65h9.2a1.75 1.75 0 0 1 1.75 1.75v5.9a1.75 1.75 0 0 1-1.75 1.75H9.1L6.2 14.3v-2.25H3.4a1.75 1.75 0 0 1-1.75-1.75V4.4A1.75 1.75 0 0 1 3.4 2.65Z" />
-          <path d="m5 5.6 1.8 1.75L5 9.1M8.3 9.1h2.7" />
+          <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="2.4" />
+          <path d="m4.6 6.1 2 1.9-2 1.9" />
+          <path
+            d="M10.9 6.1 11.5 8l1.9.6-1.9.6-.6 1.9-.6-1.9-1.9-.6 1.9-.6Z"
+            fill="currentColor"
+            strokeWidth="0.6"
+          />
         </>
       ) : known === "background" ? (
         <>

@@ -175,8 +175,14 @@ describe("the kind icons", () => {
     );
     const svgs = [...container.querySelectorAll("svg")];
     expect(svgs.map((svg) => svg.getAttribute("data-tone"))).toEqual(["muted", "muted", "muted"]);
-    // The agent glyph is a speech bubble with a prompt, not an eight-pointed spark.
+    // The agent glyph is a window with a prompt and a sparkle: no eight-pointed
+    // spark, and not the speech bubble of "waiting for input".
     expect(container.querySelector(".kind-claude circle")).toBeNull();
+    const claude = container.querySelector(".kind-claude")?.innerHTML ?? "";
+    const { container: input } = render(<StatusIcon status="waitingForInput" />);
+    const bubble = input.querySelector("path")?.getAttribute("d") ?? "";
+    expect(claude).not.toContain(bubble);
+    expect(container.querySelector(".kind-claude rect")).not.toBeNull();
   });
 
   it("draw a kind this version does not know as a shell", () => {

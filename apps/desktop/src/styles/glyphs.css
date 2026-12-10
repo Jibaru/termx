@@ -7,14 +7,15 @@
   color: var(--color-accent);
 }
 
-/* The quiet parts of a glyph: the dots of the working circle, and the track
-   of a progress ring. */
+/* The quiet parts of a glyph: the dots of the working and starting circles,
+   and the track of a progress ring. Opaque palette roles, so that they keep
+   3:1 against every row they are drawn on (glyphContrast.test.ts). */
 .glyph-track {
-  stroke: var(--label-3);
+  stroke: var(--color-muted);
 }
 
 .glyph-ring-track {
-  stroke: var(--fill-3);
+  stroke: var(--color-indicator);
 }
 
 /* Working: the dotted circle turns, one turn in 1.2 s. */
@@ -74,15 +75,10 @@
   }
 }
 
-/* A done or an error the user has seen: still there, quietly. */
-.session-glyph[data-seen] .status-icon[data-tone="danger"] {
-  opacity: 0.55;
-}
-
-/* A report that is no longer fresh: neutral and still. */
+/* A report that is no longer fresh: in its shape, but grey and still. Grey
+   is an opaque role, never a faded colour, so it keeps its contrast. */
 .session-glyph[data-stale] .icon {
   color: var(--color-muted);
-  opacity: 0.7;
 }
 
 .session-glyph[data-stale] .glyph-spin {
