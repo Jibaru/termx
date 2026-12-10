@@ -554,6 +554,30 @@ const demo = {
     redraw("pty");
     demo.setAgent("pty", "done");
   },
+  /**
+   * Adds sessions, or changes those there are, by id: for pictures of states
+   * the demo does not reach on its own. A new session starts as a copy of
+   * the first one, with its own terminal.
+   */
+  putSessions(changes: (Partial<Session> & { id: string })[]): void {
+    const sessions = [...snapshot.sessions];
+    const changed: Session[] = [];
+    for (const change of changes) {
+      const index = sessions.findIndex((s) => s.id === change.id);
+      const base = index >= 0 ? sessions[index] : snapshot.sessions[0];
+      if (!base) continue;
+      const next: Session = {
+        ...base,
+        ...(index >= 0 ? {} : { terminalId: 100 + sessions.length }),
+        ...change,
+      };
+      if (index >= 0) sessions[index] = next;
+      else sessions.push(next);
+      changed.push(next);
+    }
+    snapshot = { ...snapshot, sessions };
+    sendOrder([], changed);
+  },
   setTheme(id: string): void {
     config = withTheme(id);
     emit("config-changed", config);
