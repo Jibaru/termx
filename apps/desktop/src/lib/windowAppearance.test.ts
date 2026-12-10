@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
 
+import styles from "../styles.css?raw";
+import windowCss from "../styles/window.css?raw";
+import { MATERIAL_ALPHA } from "../theme/palette";
+
 import type { WindowAppearance } from "./ipc";
 import { manualFocusSource } from "./windowFocus";
 import {
@@ -312,5 +316,31 @@ describe("a double click on a title bar region", () => {
     handlers.onMouseUp(mouse({ detail: 1, target: region, currentTarget: region }));
 
     expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("the stylesheet of the window", () => {
+  it("shows the material through the one material model of the palette", () => {
+    // Not an override of the sidebar's background: the hook of styles.css.
+    expect(windowCss).toMatch(
+      /:root\[data-material="vibrant"\] \{\s*--surface-sidebar: var\(--material-sidebar\);/,
+    );
+    expect(windowCss).not.toMatch(/\.sidebar[^{]*\{[^}]*background-color: transparent/);
+    // The alpha of the material in styles.css is MATERIAL_ALPHA.
+    expect(styles).toMatch(new RegExp(`--material-alpha: ${String(MATERIAL_ALPHA.dark)};`));
+    expect(styles).toMatch(
+      new RegExp(
+        `:root\\[data-appearance="light"\\] \\{\\s*--material-alpha: ${String(MATERIAL_ALPHA.light)};`,
+      ),
+    );
+  });
+
+  it("greys the selection of an inactive window with a token of its own", () => {
+    expect(windowCss).toContain("--color-selected: var(--color-selected-inactive);");
+    expect(windowCss).toContain("--color-selected-inactive: rgba(var(--color-text-rgb), 0.2);");
+  });
+
+  it("never blurs what is behind the terminals", () => {
+    expect(windowCss).not.toContain("backdrop-filter:");
   });
 });

@@ -53,24 +53,27 @@
 
 :root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-header {
   min-height: 0;
-  padding-top: 6px;
-  padding-left: 12px;
+  padding-top: var(--space-2);
+  padding-left: var(--space-5);
 }
 
 :root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-rail {
-  padding-top: 6px;
+  padding-top: var(--space-2);
 }
 
 /* --- The material of the system (macOS, Windows 11) --- */
 
-:root[data-material="vibrant"],
-:root[data-material="vibrant"] body {
-  background-color: transparent;
+/* One material model (styles.css, theme/palette.ts): the sidebar is
+   `--color-surface` at `--material-alpha` (`MATERIAL_ALPHA`), over the
+   material of the system once the window is translucent, its opaque
+   fallback otherwise. Only the page background goes transparent, so that
+   the material shows behind the sidebar. */
+:root[data-material="vibrant"] {
+  --surface-sidebar: var(--material-sidebar);
 }
 
-:root[data-material="vibrant"] .sidebar,
-:root[data-material="vibrant"] .sidebar-rail,
-:root[data-material="vibrant"] .sidebar-resizer {
+:root[data-material="vibrant"],
+:root[data-material="vibrant"] body {
   background-color: transparent;
 }
 
@@ -84,12 +87,19 @@
 /* --- Inactive window --- */
 
 /* The selection turns grey while another window has the focus, as in the
-   applications of the system. The terminals do the same through
-   `selectionInactiveBackground`, since xterm.js loses the focus too. */
+   applications of the system: the text at 20%, which stays clearly apart
+   from `--color-hover` in both appearances (#4e4e51 against #313135 on the
+   dark surface, #c3c3c6 against #e1e1e6 on the light one). The terminals do
+   the same through `selectionInactiveBackground`, since xterm.js loses the
+   focus too. */
+:root {
+  --color-selected-inactive: rgba(var(--color-text-rgb), 0.2);
+}
+
 :root[data-window-active="false"] .app-shell {
-  --color-selected: var(--color-border);
+  --color-selected: var(--color-selected-inactive);
 }
 
 :root[data-window-active="false"] ::selection {
-  background-color: var(--color-border-strong);
+  background-color: var(--color-selected-inactive);
 }
