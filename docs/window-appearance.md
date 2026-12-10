@@ -35,14 +35,23 @@ The material is dark under a dark theme and light under a light one: the
 window takes the appearance of the theme, and follows the system with
 `theme = "system"`.
 
-### Not in the Mac App Store
+### The Mac App Store
 
-A transparent window needs private API of AppKit, which Tauri enables with
-`macOSPrivateApi` (`tauri.conf.json`) and the `macos-private-api` feature of
-the `tauri` crate. Apple does not accept applications that use private API in
-the Mac App Store, so termx cannot be distributed there as long as the window
-is transparent. termx is distributed as a signed download and through its
-updater only, which this does not affect.
+`tauri.conf.json` sets `macOSPrivateApi` and the `tauri` crate the
+`macos-private-api` feature. Since Tauri 2.12.1 both are no-ops: the code they
+used to guard is always compiled in. They are kept so that the transparent
+window cannot silently break on an older Tauri.
+
+What touches private API is in wry, the webview layer of Tauri, and runs
+whatever the flag says. To leave out the white background of the webview, wry
+sets the private key `drawsBackground` of WebKit, through key-value coding. It
+does that for a transparent window, and for any window with a background
+colour. termx has always set `backgroundColor`, so builds made before this
+change use it too. On macOS older than 12.3, wry also sets the private
+`fullScreenEnabled` preference. App Review can reject an application that uses
+non-public API, so this may matter for a Mac App Store submission. The
+transparent window does not change that, and nothing about how termx is
+distributed today: a signed download and its updater.
 
 ## Windows
 
@@ -56,7 +65,8 @@ the title bar too, so the window still reads as one surface.
 
 Mica follows **Personalization > Colors > Transparency effects** by itself: with
 it off, Windows paints a flat colour in its place. A theme of **High contrast**
-(`forced-colors`) turns the material off in termx too.
+(`forced-colors`) turns the material off too: the page tells termx, which
+removes Mica.
 
 On Windows 10, or when the build of Windows cannot be read, the window is
 opaque, as before: Windows 10 has no Mica, and its acrylic slows down moving
@@ -87,7 +97,15 @@ the `window_appearance` command and the `window-appearance-changed` event, and
 
 `data-material` is `opaque` until Rust answers, and whenever
 `prefers-reduced-transparency`, `prefers-contrast: more` or `forced-colors`
-match in the webview. The rules that follow these attributes are in
+match in the webview. The page then tells Rust (`window_set_page_opaque`),
+which turns the native material off as well. `data-fullscreen` is `true` in the
+native full screen of macOS. The traffic lights hide with the menu bar there,
+so the page drops their inset and the empty toolbar.
+
+The window is created hidden, with the appearance of the configured theme. The
+page shows it (`window_ready`) once it has applied the first appearance and the
+theme, and painted a frame with them. If the page never says so, Rust shows the
+window after 1.5 seconds, so termx never stays invisible. The rules that follow these attributes are in
 `src/styles/window.css`. Keep them there, and keep the terminal plane opaque:
 never put `backdrop-filter`, or a translucent background, behind the canvas of
 xterm.js. The WebGL renderer of xterm.js draws its glyphs on the opaque

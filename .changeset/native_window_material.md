@@ -20,6 +20,9 @@ every platform.
 The window now takes the appearance of the theme, light or dark, and follows
 the system with `theme = "system"`.
 
-The transparent window of macOS uses private API of AppKit, so termx cannot be
-distributed through the Mac App Store. See
+The window appears only once it is painted, in the colours of its theme,
+with no flash of another colour at launch. In full screen on macOS, the room
+for the traffic lights goes away.
+
+See
 [Window appearance](https://github.com/Jibaru/termx/blob/main/docs/window-appearance.md).

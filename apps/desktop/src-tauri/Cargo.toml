@@ -34,9 +34,11 @@ os_info = { version = "3.15.0", default-features = false }
 serde = { version = "1.0.228", features = ["derive"] }
 # Reads the items of the menu, shared with the frontend (`quit::menu_entries`).
 serde_json = "1.0.154"
-# `macos-private-api`: a transparent window on macOS, for the material
-# behind the sidebar (`appearance`). It uses private API of AppKit, which
-# rules termx out of the Mac App Store: see docs/window-appearance.md.
+# `macos-private-api` (with `macOSPrivateApi` in tauri.conf.json, which
+# tauri-build requires to match): a no-op since Tauri 2.12.1, which always
+# compiles in the private KVC keys of WebKit it guarded. Kept so that the
+# transparent window (`appearance`) cannot silently break on an older Tauri.
+# See "The Mac App Store" in docs/window-appearance.md.
 tauri = { version = "2.12.7", features = ["macos-private-api"] }
 # Copy and paste in the terminal, and clipboard writes requested by programs
 # (OSC 52), without depending on the clipboard support of each webview.
