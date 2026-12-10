@@ -57,10 +57,12 @@ export async function loadFonts(
   const loader = fonts ?? (typeof document === "undefined" ? undefined : document.fonts);
   if (!loader) return;
   const loads = [
-    `400 13px "${BUNDLED_UI_FONT}"`,
-    `400 14px "${BUNDLED_MONO_FONT}"`,
-    `700 14px "${BUNDLED_MONO_FONT}"`,
-  ].map((font) => loader.load(font).catch(() => []));
+    [`400 13px "${BUNDLED_UI_FONT}"`],
+    [`400 14px "${BUNDLED_MONO_FONT}"`],
+    [`700 14px "${BUNDLED_MONO_FONT}"`],
+    // Box drawing, which full-screen programs draw their frames with.
+    [`400 14px "${BUNDLED_MONO_FONT}"`, "\u2500\u2502\u250c\u2588"],
+  ].map(([font = "", text]) => loader.load(font, text).catch(() => []));
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<void>((resolve) => {
     timer = setTimeout(resolve, timeoutMs);

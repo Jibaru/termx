@@ -82,14 +82,14 @@ function rust() {
 const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
 
 // The fonts in apps/desktop/src/assets/fonts, each in its folder with its
-// licence (OFL.txt). Their files come from the npm packages named here, at
-// these versions; they are copied, not installed.
+// licence (OFL.txt). Their files come from what is named here, at these
+// versions; they are copied, not installed.
 const FONTS = [
   { folder: "inter", name: "Inter", from: "@fontsource-variable/inter 5.3.1" },
   {
     folder: "jetbrains-mono",
     name: "JetBrains Mono",
-    from: "@fontsource-variable/jetbrains-mono 5.3.1",
+    from: "@fontsource-variable/jetbrains-mono 5.3.1; arrows, box drawing and blocks subset from the JetBrains Mono 2.304 release",
   },
 ];
 
@@ -99,8 +99,9 @@ function fonts() {
     "## Fonts",
     "",
     "Bundled into the frontend of the desktop application, as the fonts of",
-    "the window and of the terminal on Windows and Linux: the latin and",
-    "latin-ext subsets of their variable versions, as woff2.",
+    "the window and of the terminal on Windows and Linux: subsets of their",
+    "variable versions (latin and latin-ext; for JetBrains Mono, also its",
+    "arrows, box drawing and blocks), as woff2.",
     "",
     "| Font | From | Licence |",
     "| ---- | ---- | ------- |",

@@ -1,7 +1,9 @@
 /* The fonts termx bundles for Windows and Linux, where the system has no
    SF Pro or SF Mono: Inter for the window and JetBrains Mono for the
    terminal, both variable (one file per subset covers every weight), latin
-   and latin-ext only. macOS never downloads them: its font stacks name the
+   and latin-ext; JetBrains Mono also has its arrows, box drawing and
+   blocks, so that the frames of full-screen programs line up. Braille is
+   not in JetBrains Mono: it comes from a font of the system. macOS never downloads them: its font stacks name the
    system fonts first (`styles.css`, `terminal/config.ts`).
 
    The names differ from those of the fonts as installed, so that a user
@@ -54,4 +56,14 @@
     U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329,
     U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F,
     U+A720-A7FF;
+}
+
+@font-face {
+  font-family: "JetBrains Mono Variable";
+  font-style: normal;
+  font-display: block;
+  font-weight: 100 800;
+  src: url("../assets/fonts/jetbrains-mono/jetbrains-mono-symbols-wght-normal.woff2")
+    format("woff2");
+  unicode-range: U+2190-21FF, U+2500-259F;
 }

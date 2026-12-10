@@ -26,9 +26,12 @@ describe("the fonts", () => {
   });
 
   it("are bundled for latin and latin-ext, under names of their own", () => {
-    for (const family of [BUNDLED_UI_FONT, BUNDLED_MONO_FONT]) {
-      expect(fontFaces.match(new RegExp(`font-family: "${family}";`, "g"))).toHaveLength(2);
-    }
+    expect(fontFaces.match(new RegExp(`font-family: "${BUNDLED_UI_FONT}";`, "g"))).toHaveLength(2);
+    // JetBrains Mono also has its box drawing, blocks and arrows.
+    expect(fontFaces.match(new RegExp(`font-family: "${BUNDLED_MONO_FONT}";`, "g"))).toHaveLength(
+      3,
+    );
+    expect(fontFaces).toContain("unicode-range: U+2190-21FF, U+2500-259F;");
     expect(fontFaces).toContain("inter-latin-ext-wght-normal.woff2");
     expect(fontFaces).toContain("jetbrains-mono-latin-ext-wght-normal.woff2");
   });
@@ -40,9 +43,13 @@ describe("the fonts", () => {
     expect(load).not.toHaveBeenCalled();
 
     await loadFonts("linux", { fonts: { load } });
-    expect(load).toHaveBeenCalledWith(`400 14px "${BUNDLED_MONO_FONT}"`);
-    expect(load).toHaveBeenCalledWith(`700 14px "${BUNDLED_MONO_FONT}"`);
-    expect(load).toHaveBeenCalledWith(`400 13px "${BUNDLED_UI_FONT}"`);
+    expect(load).toHaveBeenCalledWith(`400 14px "${BUNDLED_MONO_FONT}"`, undefined);
+    expect(load).toHaveBeenCalledWith(`700 14px "${BUNDLED_MONO_FONT}"`, undefined);
+    expect(load).toHaveBeenCalledWith(`400 13px "${BUNDLED_UI_FONT}"`, undefined);
+    expect(load).toHaveBeenCalledWith(
+      `400 14px "${BUNDLED_MONO_FONT}"`,
+      "\u2500\u2502\u250c\u2588",
+    );
   });
 
   it("never holds the window back: a failed or slow font is given up", async () => {

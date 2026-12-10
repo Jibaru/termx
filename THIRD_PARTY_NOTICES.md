@@ -9059,13 +9059,14 @@ SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ## Fonts
 
 Bundled into the frontend of the desktop application, as the fonts of
-the window and of the terminal on Windows and Linux: the latin and
-latin-ext subsets of their variable versions, as woff2.
+the window and of the terminal on Windows and Linux: subsets of their
+variable versions (latin and latin-ext; for JetBrains Mono, also its
+arrows, box drawing and blocks), as woff2.
 
 | Font | From | Licence |
 | ---- | ---- | ------- |
 | Inter | @fontsource-variable/inter 5.3.1 | OFL-1.1 |
-| JetBrains Mono | @fontsource-variable/jetbrains-mono 5.3.1 | OFL-1.1 |
+| JetBrains Mono | @fontsource-variable/jetbrains-mono 5.3.1; arrows, box drawing and blocks subset from the JetBrains Mono 2.304 release | OFL-1.1 |
 
 ### Inter
 
