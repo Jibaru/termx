@@ -186,16 +186,21 @@ describe("links and the preview", () => {
       ),
     ).toBe(true);
 
-    // Off the link: two rows above or below it, wherever the card is not.
+    // Off the link, wherever the card is not: at the end of its own row,
+    // or else a row below it. Not the row above, which is the command that
+    // printed the path, and so another link to it; and in cells rather than
+    // pixels, so that the height of the font does not matter.
     const away = await app.driver.execute<{ x: number; y: number } | null>(
       `const [x, y] = [arguments[0], arguments[1]];
        const card = document.querySelector('[data-testid="hover-card"]').getBoundingClientRect();
        const screen = document.querySelector(".xterm-screen").getBoundingClientRect();
+       const cell = screen.height / arguments[2];
        const inCard = (p) => p.x >= card.left && p.x <= card.right && p.y >= card.top && p.y <= card.bottom;
        const inScreen = (p) => p.y > screen.top && p.y < screen.bottom;
-       return [{ x, y: y - 40 }, { x, y: y + 40 }].find((p) => inScreen(p) && !inCard(p)) ?? null;`,
+       return [{ x: screen.right - 2 * cell, y }, { x, y: y + 2 * cell }].find((p) => inScreen(p) && !inCard(p)) ?? null;`,
       onLink.x,
       onLink.y,
+      (await terminal.state()).rows,
     );
     expect(away).not.toBeNull();
     if (away) await terminal.mouse("mousemove", away);
