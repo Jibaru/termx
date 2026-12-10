@@ -154,6 +154,23 @@ describe("the palette", () => {
     },
   );
 
+  it.each([
+    ["dark", undefined],
+    ["light", "#000000"],
+  ] as const)(
+    "rings a focused filled button at 3:1 or more against it and around it, %s",
+    (name, ring) => {
+      const palette = builtIn(name);
+      const colour = ring ?? palette.text;
+      expect(styles).toContain(
+        ring ? `--focus-ring-on-fill: ${ring};` : "--focus-ring-on-fill: var(--color-text);",
+      );
+      for (const role of ["accentStrong", "dangerStrong", "surfaceRaised", "bg"] as const) {
+        expect(contrast(colour, palette[role]), role).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
   it("tells added from removed lines without their marks", () => {
     expect(DEFAULT_PALETTE.diffAddBg).not.toBe(DEFAULT_PALETTE.diffDelBg);
   });

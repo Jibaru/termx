@@ -87,6 +87,9 @@
   --shadow-overlay:
     0 0 0 0.5px var(--separator-strong), 0 12px 32px rgb(0 0 0 / 38%), 0 2px 8px rgb(0 0 0 / 22%);
   --shadow-control: 0 0 0 0.5px var(--separator-strong), 0 0.5px 1.5px rgb(0 0 0 / 30%);
+  /* The focus ring of a filled button, outside it: 3:1 or more against the
+     button and the surface around it (palette.test.ts). */
+  --focus-ring-on-fill: var(--color-text);
 
   /* Spacing. */
   --space-1: 4px;
@@ -149,6 +152,7 @@
   --shadow-overlay:
     0 0 0 0.5px var(--separator-strong), 0 12px 32px rgb(0 0 0 / 14%), 0 2px 8px rgb(0 0 0 / 8%);
   --shadow-control: 0 0 0 0.5px var(--separator-strong), 0 0.5px 1.5px rgb(0 0 0 / 12%);
+  --focus-ring-on-fill: #000000;
 }
 
 /* Less motion: state changes are instant, and nothing spins. */
@@ -755,6 +759,12 @@ body {
 .pane-header .agent-message {
   flex: 0 1 auto;
   max-width: 40%;
+}
+
+/* In the title bar the badge sits on the line of the title, not at the top
+   as in a row of the sidebar, whose title can take two lines. */
+.pane-header .agent-slot {
+  align-self: center;
 }
 
 /* A report that is no longer fresh: dimmed, neutral, still. */
@@ -2089,6 +2099,13 @@ body {
 
 .button-primary:hover:not(:disabled) {
   filter: brightness(1.1);
+}
+
+/* The ring of the window would vanish on the accent: an outer one instead. */
+.button-primary:focus-visible,
+.button-danger:focus-visible {
+  outline: 2px solid var(--focus-ring-on-fill);
+  outline-offset: 2px;
 }
 
 .button-danger {
