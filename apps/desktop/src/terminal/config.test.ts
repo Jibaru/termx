@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 
+import { detectPlatform } from "../lib/platform";
+import { terminalFontStack } from "../theme/fonts";
 import { DEFAULT_TERMINAL_CONFIG, DEFAULT_TERMINAL_THEME } from "./config";
 
 /** Relative luminance of a `#rrggbb` colour, as defined by WCAG. */
@@ -21,9 +23,7 @@ function contrast(first: string, second: string): number {
 
 describe("the default terminal configuration", () => {
   it("uses the documented font stack, size and scrollback", () => {
-    expect(DEFAULT_TERMINAL_CONFIG.fontFamily).toBe(
-      '"MesloLGS NF", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
-    );
+    expect(DEFAULT_TERMINAL_CONFIG.fontFamily).toBe(terminalFontStack(detectPlatform()));
     expect(DEFAULT_TERMINAL_CONFIG.fontSize).toBe(14);
     expect(DEFAULT_TERMINAL_CONFIG.scrollback).toBe(10_000);
     // Shortcuts on the left Option key, characters on the right one.

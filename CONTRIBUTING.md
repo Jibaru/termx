@@ -215,6 +215,8 @@ apps/
       keybindings/         Every shortcut of the window, per platform, and the keys
                            that must always reach the terminal
       terminal/            The xterm.js terminal: controller, key map, look, session store
+      theme/               Colours by role, the fonts per platform, motion tokens
+      assets/fonts/        Inter and JetBrains Mono for Windows and Linux (OFL)
       workspace/           The workspace as the window sees it: its store, what the
                            user can do (workbench), grouping, layout, wording
       updates/             What the window shows about updates, and the user's choices
@@ -310,6 +312,14 @@ packages. Crates may also be MPL-2.0: its copyleft only covers the files of
 the crate itself, which we use unmodified. A dependency under a choice of
 licences passes when one of them is allowed. Nothing copyleft beyond that
 (GPL, LGPL, AGPL, EUPL, SSPL and so on), and nothing without a licence.
+
+Fonts are the exception: the frontend bundles Inter and JetBrains Mono for
+Windows and Linux, under the SIL Open Font License 1.1, which allows them to
+ship with MIT software. Their files are copied into
+`apps/desktop/src/assets/fonts`, each folder with its `OFL.txt`, rather
+than installed from npm, and `pnpm notices` adds them to
+THIRD_PARTY_NOTICES.md (the `FONTS` list in
+[scripts/notices.mjs](scripts/notices.mjs)).
 
 The [Licenses workflow](.github/workflows/licenses.yml) checks this on every
 pull request, on Linux:

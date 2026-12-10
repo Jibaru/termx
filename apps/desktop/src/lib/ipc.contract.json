@@ -175,7 +175,7 @@
           "command": []
         },
         "font": {
-          "family": "MesloLGS NF",
+          "family": "",
           "line_height": 1.0,
           "size": 14.0
         },
@@ -601,7 +601,7 @@
             "command": []
           },
           "font": {
-            "family": "MesloLGS NF",
+            "family": "",
             "line_height": 1.0,
             "size": 14.0
           },

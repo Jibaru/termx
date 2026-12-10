@@ -1,3 +1,5 @@
+import { detectPlatform } from "../lib/platform";
+import { terminalFontStack } from "../theme/fonts";
 import { DEFAULT_PALETTE } from "../theme/palette";
 
 /**
@@ -138,7 +140,7 @@ export const DEFAULT_TERMINAL_THEME: TerminalTheme = {
 };
 
 export const DEFAULT_TERMINAL_CONFIG: TerminalConfig = {
-  fontFamily: '"MesloLGS NF", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+  fontFamily: terminalFontStack(detectPlatform()),
   fontSize: 14,
   lineHeight: 1,
   letterSpacing: 0,

@@ -1,6 +1,7 @@
 // Writes THIRD_PARTY_NOTICES.md: the licences of the Rust crates compiled
-// into termx and termx-cli, from cargo-about (configured in about.toml), and
-// of the npm packages bundled into the frontend (scripts/npm-licenses.mjs).
+// into termx and termx-cli, from cargo-about (configured in about.toml), of
+// the npm packages bundled into the frontend (scripts/npm-licenses.mjs), and
+// of the fonts bundled with it (apps/desktop/src/assets/fonts).
 //
 //   pnpm notices           write the file again
 //   pnpm notices --check   fail if the file is not up to date
@@ -80,6 +81,42 @@ function rust() {
 
 const compare = (a, b) => a.localeCompare(b, "en", { numeric: true });
 
+// The fonts in apps/desktop/src/assets/fonts, each in its folder with its
+// licence (OFL.txt). Their files come from the npm packages named here, at
+// these versions; they are copied, not installed.
+const FONTS = [
+  { folder: "inter", name: "Inter", from: "@fontsource-variable/inter 5.3.1" },
+  {
+    folder: "jetbrains-mono",
+    name: "JetBrains Mono",
+    from: "@fontsource-variable/jetbrains-mono 5.3.1",
+  },
+];
+
+function fonts() {
+  const dir = join(root, "apps", "desktop", "src", "assets", "fonts");
+  return [
+    "## Fonts",
+    "",
+    "Bundled into the frontend of the desktop application, as the fonts of",
+    "the window and of the terminal on Windows and Linux: the latin and",
+    "latin-ext subsets of their variable versions, as woff2.",
+    "",
+    "| Font | From | Licence |",
+    "| ---- | ---- | ------- |",
+    ...FONTS.map((font) => `| ${font.name} | ${font.from} | OFL-1.1 |`),
+    "",
+    ...FONTS.flatMap((font) => [
+      `### ${font.name}`,
+      "",
+      "```text",
+      readFileSync(join(dir, font.folder, "OFL.txt"), "utf8").trimEnd(),
+      "```",
+      "",
+    ]),
+  ].join("\n");
+}
+
 const contents = `${[
   "<!-- Written by `pnpm notices`: do not edit by hand. -->",
   "",
@@ -93,6 +130,7 @@ const contents = `${[
   "",
   rust(),
   npm.notices(npm.collect()),
+  fonts(),
 ].join("\n")}`.replace(/\n+$/, "\n");
 
 if (process.argv.includes("--check")) {

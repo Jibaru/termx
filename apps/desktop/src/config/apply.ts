@@ -23,12 +23,16 @@ import { DEFAULT_PALETTE, type Palette, type PaletteRole } from "../theme/palett
  * modules already had (`TerminalConfig`, `Palette`, `Binding`...).
  */
 
-/** The fonts tried after the one of `font.family`. */
-export const FALLBACK_FONTS = '"Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace';
+/**
+ * The fonts tried after the one of `font.family`: the default of the
+ * terminal on this platform (`theme/fonts.ts`).
+ */
+export const FALLBACK_FONTS = DEFAULT_TERMINAL_CONFIG.fontFamily;
 
 /**
- * The CSS font list for `font.family`: the font, then the fallbacks. A
- * value that is already a list (it has a comma or quotes) is used as it is.
+ * The CSS font list for `font.family`: the font, then the default of the
+ * platform. An empty value is the default alone; a value that is already a
+ * list (it has a comma or quotes) is used as it is.
  */
 export function fontStack(family: string): string {
   const trimmed = family.trim();
