@@ -1,4 +1,5 @@
 import "../styles.css";
+import "../styles/glyphs.css";
 
 import { createRoot } from "react-dom/client";
 

@@ -10,6 +10,7 @@ import { installE2eHook } from "./test/e2eHook";
 import { loadFonts } from "./theme/fonts";
 import "./theme/fonts.css";
 import "./styles.css";
+import "./styles/glyphs.css";
 
 const container = document.getElementById("root");
 if (!container) {

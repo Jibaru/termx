@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { type ReactNode, useId } from "react";
 
 import { Glyph, type IconSize } from "./Glyph";
 import { type IconStatus, STATUS_TEXT } from "./statusText";
@@ -6,10 +6,15 @@ import { type IconStatus, STATUS_TEXT } from "./statusText";
 interface StatusIconProps {
   status: IconStatus;
   /**
-   * How far along the work is, 0 to 100. A `working` icon becomes a ring
-   * that fills; other states keep their shape.
+   * How far along the work is, 0 to 100. A `working` icon becomes a
+   * determinate progress ring; other states keep their shape.
    */
   progress?: number | null;
+  /**
+   * A `done` the user has seen: a grey check instead of the filled one. An
+   * `error` keeps its shape, and is dimmed by the CSS of its container.
+   */
+  seen?: boolean;
   size?: IconSize;
   /** A tooltip more specific than the default, such as the failure message. */
   title?: string;
@@ -18,52 +23,66 @@ interface StatusIconProps {
 }
 
 /**
- * The state of a session or of its agent, as a shape that is readable
- * without its colour:
+ * The state of a session or of its agent, as a glyph drawn in the manner of
+ * SF Symbols (our own drawings): readable by its shape alone, and coloured
+ * by its tone.
  *
  * | State | Shape |
  * | --- | --- |
- * | starting | an open ring, turning slowly |
- * | running | a filled play mark in a ring |
+ * | working | a dotted circle with an accent sweep, turning once in 1.2 s |
+ * | working, with a progress | a determinate progress ring |
+ * | done | a filled circle with a knocked-out check |
+ * | done, seen; exited cleanly | a grey check |
+ * | waiting for permission | a filled triangle with a knocked-out "!" |
+ * | waiting for input | a speech bubble with a "?" |
+ * | waiting for a sign-in | a filled padlock with a knocked-out keyhole |
+ * | error; failed; exited with an error | a filled octagon with a knocked-out × |
+ * | warning | an outlined triangle with a "!" |
+ * | starting | a dotted circle |
+ * | running | a circle with a play mark |
  * | dormant | a crescent |
- * | exited cleanly | a check in a ring |
- * | exited with an error | a cross in a ring |
- * | failed | an octagon with an exclamation mark |
- * | warning | a triangle with an exclamation mark |
- * | working | three dots, pulsing in turn |
- * | working, with a progress | a ring that fills clockwise from the top |
- * | waiting for permission | a padlock on a filled square: the loudest |
- * | waiting for a sign-in | a key on a filled square: as loud |
- * | waiting for input | a filled speech bubble with dots: as loud |
- * | done | a flag |
- * | error | an exclamation mark on a filled diamond |
- * | idle | a ring with a dot at rest in its centre |
- * | unknown | a dashed ring with a question mark |
+ * | idle | an empty circle |
+ * | unknown | a circle with a "?" |
  *
- * Motion is slow and stops with `prefers-reduced-motion`.
+ * The three waits share the attention tone, the loudest; working and done
+ * the accent. Motion stops with `prefers-reduced-motion` (`glyphs.css`).
  */
 export function StatusIcon({
   status,
   progress,
   size = 16,
   title,
+  seen = false,
   decorative = false,
 }: StatusIconProps) {
+  // A mask needs an id of its own in the document; React's has colons.
+  const mask = `glyph-${useId().replace(/[^a-zA-Z0-9_-]/g, "")}`;
   const text = STATUS_TEXT[status];
   const percent = status === "working" ? clampProgress(progress) : null;
+  const seenDone = seen && status === "done";
+  const shape =
+    percent !== null
+      ? "status-working-progress"
+      : seenDone
+        ? "status-done-seen"
+        : `status-${status}`;
+  const body =
+    percent !== null ? <ProgressRing percent={percent} /> : seenDone ? CHECK : SHAPES[status](mask);
   return (
     <Glyph
-      shape={percent === null ? `status-${status}` : "status-working-progress"}
+      shape={shape}
       className="status-icon"
-      tone={text.tone}
+      tone={seenDone ? "muted" : text.tone}
       size={size}
       label={decorative ? undefined : text.label}
-      title={title ?? text.description}
+      title={title ?? (seenDone ? SEEN_DONE : text.description)}
     >
-      {percent === null ? SHAPES[status] : <ProgressRing percent={percent} />}
+      {body}
     </Glyph>
   );
 }
+
+const SEEN_DONE = "The agent finished, and you have seen it.";
 
 /** `progress` as a whole percentage, or `null` when it is not one. */
 function clampProgress(progress: number | null | undefined): number | null {
@@ -71,136 +90,144 @@ function clampProgress(progress: number | null | undefined): number | null {
   return Math.round(Math.min(100, Math.max(0, progress)));
 }
 
-/** A faint ring, filled clockwise from the top as far as `percent`. */
+/** A track, filled clockwise from the top as far as `percent`. */
 function ProgressRing({ percent }: { percent: number }) {
   return (
     <>
-      <circle cx="8" cy="8" r="6" opacity="0.35" />
+      <circle className="glyph-ring-track" cx="8" cy="8" r="6" strokeWidth="2.2" />
       {percent > 0 && (
         <circle
           className="icon-progress"
           cx="8"
           cy="8"
           r="6"
+          strokeWidth="2.2"
           pathLength={100}
           strokeDasharray={`${String(percent)} 100`}
           transform="rotate(-90 8 8)"
-          strokeLinecap={percent >= 100 ? "round" : "butt"}
         />
       )}
     </>
   );
 }
 
-const RING = <circle cx="8" cy="8" r="6" />;
+/**
+ * A filled shape with `mark` cut out of it: the mark shows what is behind
+ * the icon (the row, its selection), as a filled SF Symbol does.
+ */
+function knockout(id: string, fill: ReactNode, mark: ReactNode): ReactNode {
+  return (
+    <>
+      <mask id={id} maskUnits="userSpaceOnUse" x="0" y="0" width="16" height="16">
+        <rect width="16" height="16" fill="#fff" stroke="none" />
+        <g stroke="#000" fill="none" strokeWidth="1.6">
+          {mark}
+        </g>
+      </mask>
+      <g mask={`url(#${id})`} fill="currentColor" stroke="none">
+        {fill}
+      </g>
+    </>
+  );
+}
 
-const SHAPES: Record<IconStatus, ReactNode> = {
-  starting: <path className="icon-spin" d="M8 2a6 6 0 1 1-6 6" />,
-  running: (
-    <>
-      {RING}
-      <path d="M6.5 5.25v5.5L10.75 8Z" fill="currentColor" strokeWidth="1.25" />
-    </>
-  ),
-  dormant: <path d="M10.25 2.5A5.75 5.75 0 1 0 13.5 10 4.5 4.5 0 0 1 10.25 2.5Z" />,
-  exitedOk: (
-    <>
-      {RING}
-      <path d="m5.25 8.25 1.9 1.9 3.6-4" />
-    </>
-  ),
-  exitedError: (
-    <>
-      {RING}
-      <path d="m5.75 5.75 4.5 4.5m0-4.5-4.5 4.5" />
-    </>
-  ),
-  failed: (
-    <>
-      <path d="M5.5 1.75h5l3.75 3.75v5l-3.75 3.75h-5L1.75 10.5v-5Z" />
-      <path d="M8 4.75v3.75" />
-      <path d="M8 11.25h.01" strokeWidth="2" />
-    </>
-  ),
-  warning: (
-    <>
-      <path d="M8 1.75 14.5 13.5h-13Z" />
-      <path d="M8 6v3.5" />
-      <path d="M8 11.75h.01" strokeWidth="2" />
-    </>
-  ),
-  working: (
-    <g className="icon-pulse" fill="currentColor" stroke="none">
-      <circle cx="3.5" cy="8" r="1.6" />
-      <circle cx="8" cy="8" r="1.6" />
-      <circle cx="12.5" cy="8" r="1.6" />
+/** A dot of a mark, for `knockout`: filled black, so cut out. */
+const dot = (cx: number, cy: number, r: number) => (
+  <circle cx={cx} cy={cy} r={r} fill="#000" stroke="none" />
+);
+
+const CHECK = <path d="m3.6 8.4 2.9 2.9 5.9-6.4" strokeWidth="1.6" />;
+
+/** The dotted circle of `starting` and `working`, in the track colour. */
+const DOTTED = (
+  <circle
+    className="glyph-track"
+    cx="8"
+    cy="8"
+    r="6.25"
+    strokeWidth="1.7"
+    strokeDasharray="0.01 2.454"
+  />
+);
+
+const RING = <circle cx="8" cy="8" r="6.35" />;
+
+const TRIANGLE =
+  "M6.73 2.2a1.46 1.46 0 0 1 2.54 0l5.4 9.6A1.46 1.46 0 0 1 13.4 14H2.6a1.46 1.46 0 0 1-1.27-2.2Z";
+
+const OCTAGON = "M5.4 1.25h5.2l3.65 3.65v5.2l-3.65 3.65H5.4L1.75 10.1V4.9Z";
+
+function octagon(id: string): ReactNode {
+  return knockout(
+    id,
+    <path d={OCTAGON} stroke="currentColor" strokeWidth="1" strokeLinejoin="round" />,
+    <path d="m5.75 5.75 4.5 4.5m0-4.5-4.5 4.5" />,
+  );
+}
+
+const SHAPES: Record<IconStatus, (mask: string) => ReactNode> = {
+  working: () => (
+    <g className="glyph-spin">
+      {DOTTED}
+      <path d="M8 1.75a6.25 6.25 0 0 1 6.25 6.25" strokeWidth="1.7" />
     </g>
   ),
-  waitingForPermission: (
-    <g className="icon-breathe">
-      <rect x="1" y="1" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
-      <g stroke="var(--color-attention-text, #18181b)" strokeWidth="1.5">
-        <rect
-          x="5"
-          y="7.5"
-          width="6"
-          height="4.5"
-          rx="1"
-          fill="var(--color-attention-text, #18181b)"
-        />
-        <path d="M6.25 7.5V6a1.75 1.75 0 0 1 3.5 0v1.5" />
-      </g>
-    </g>
-  ),
-  waitingForAuth: (
-    <g className="icon-breathe">
-      <rect x="1" y="1" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
-      <g stroke="var(--color-attention-text, #18181b)" strokeWidth="1.5">
-        <circle cx="6" cy="6.5" r="2" />
-        <path d="m7.4 7.9 4.1 4.1M9.75 10.25l1.25-1.25M11 11.5l1-1" />
-      </g>
-    </g>
-  ),
-  waitingForInput: (
-    <g className="icon-breathe">
-      <path
-        d="M3.5 1.5h9A2.5 2.5 0 0 1 15 4v5a2.5 2.5 0 0 1-2.5 2.5H8L4.5 14.5V11.5h-1A2.5 2.5 0 0 1 1 9V4a2.5 2.5 0 0 1 2.5-2.5Z"
-        fill="currentColor"
-        strokeWidth="1"
-      />
-      <g fill="var(--color-attention-text, #18181b)" stroke="none">
-        <circle cx="5" cy="6.5" r="1.1" />
-        <circle cx="8" cy="6.5" r="1.1" />
-        <circle cx="11" cy="6.5" r="1.1" />
-      </g>
-    </g>
-  ),
-  done: (
-    <>
-      <path d="M4 14.25V2" />
-      <path d="M4 2.5h8.25L10.5 5.25l1.75 2.75H4" fill="currentColor" />
-    </>
-  ),
-  error: (
-    <>
-      <path d="M8 1.25 14.75 8 8 14.75 1.25 8Z" fill="currentColor" strokeWidth="1" />
-      <g stroke="var(--color-bg, #18181b)">
-        <path d="M8 4.75v3.75" />
-        <path d="M8 11h.01" strokeWidth="2" />
-      </g>
-    </>
-  ),
-  idle: (
+  starting: () => DOTTED,
+  running: () => (
     <>
       {RING}
-      <circle cx="8" cy="8" r="1.5" fill="currentColor" stroke="none" />
+      <path d="M6.6 5.4v5.2L10.7 8Z" fill="currentColor" strokeWidth="1" />
     </>
   ),
-  unknown: (
+  dormant: () => <path d="M10.25 2.4A5.85 5.85 0 1 0 13.6 10 4.6 4.6 0 0 1 10.25 2.4Z" />,
+  exitedOk: () => CHECK,
+  exitedError: octagon,
+  failed: octagon,
+  error: octagon,
+  warning: () => (
     <>
-      <circle cx="8" cy="8" r="6" strokeDasharray="2.4 2.3" />
-      <path d="M6.25 6.25a1.75 1.75 0 1 1 2.5 1.6c-.5.25-.75.6-.75 1.15" />
-      <path d="M8 11.25h.01" strokeWidth="2" />
+      <path d={TRIANGLE} />
+      <path d="M8 5.9v3.3" />
+      <circle cx="8" cy="11.35" r=".75" fill="currentColor" stroke="none" />
+    </>
+  ),
+  done: (id) =>
+    knockout(id, <circle cx="8" cy="8" r="7" />, <path d="m4.9 8.15 2.05 2.05 4.15-4.4" />),
+  waitingForPermission: (id) =>
+    knockout(
+      id,
+      <path d={TRIANGLE} />,
+      <>
+        <path d="M8 5.6v3.9" />
+        {dot(8, 11.6, 0.95)}
+      </>,
+    ),
+  waitingForAuth: (id) => (
+    <>
+      <path d="M5.2 7V5.3a2.8 2.8 0 0 1 5.6 0V7" strokeWidth="1.5" />
+      {knockout(
+        id,
+        <rect x="2.9" y="6.6" width="10.2" height="7.75" rx="2" />,
+        <>
+          {dot(8, 9.85, 1.15)}
+          <path d="M8 10.4v1.85" strokeWidth="1.3" />
+        </>,
+      )}
+    </>
+  ),
+  waitingForInput: () => (
+    <>
+      <path d="M3.5 2.25h9a2 2 0 0 1 2 2v5.5a2 2 0 0 1-2 2H8.6l-3.1 2.4v-2.4h-2a2 2 0 0 1-2-2v-5.5a2 2 0 0 1 2-2Z" />
+      <path d="M6.6 5.55a1.45 1.45 0 1 1 2.05 1.32c-.42.2-.65.5-.65.95v.2" />
+      <circle cx="8" cy="9.75" r=".8" fill="currentColor" stroke="none" />
+    </>
+  ),
+  idle: () => RING,
+  unknown: () => (
+    <>
+      {RING}
+      <path d="M6.5 6.3a1.55 1.55 0 1 1 2.2 1.4c-.45.22-.7.55-.7 1.05v.15" />
+      <circle cx="8" cy="10.95" r=".75" fill="currentColor" stroke="none" />
     </>
   ),
 };
