@@ -23,8 +23,15 @@ const LEAVE_MS = DURATION.morph + 20;
  * tooltip: the shape and the colour say it again, never the colour alone.
  * When the state changes, the old glyph cross-fades into the new one.
  *
- * `data-status` is what the agent reports (`none` while nothing is shown),
- * for the tests and the end-to-end specs; `data-glyph` is what is drawn.
+ * The data attributes, for the tests and the end-to-end specs:
+ *
+ * - `data-status` is what the agent reports, whatever is drawn (`none`
+ *   while no report may be shown): a crashed session whose agent said it
+ *   was working still has `working` here.
+ * - `data-glyph` is what is drawn (`chooseSessionGlyph`'s key).
+ * - `data-tone`, `data-stale`, `data-seen` and `data-progress` describe the
+ *   agent's glyph, and are there only while it is the one drawn: a process
+ *   glyph that won over it is never dimmed or greyed by them.
  */
 export function SessionGlyph({
   session,
@@ -45,6 +52,7 @@ export function SessionGlyph({
     kind: session.kind,
     process: statusOf(session),
     processLabel: state.label,
+    processTone: state.tone,
     processDetail: state.detail,
     agent: view,
     agentText: view ? agentTooltip(view, now) : null,
@@ -52,6 +60,8 @@ export function SessionGlyph({
   const drawn = drawChoice(glyph.choice, size);
   const leaving = useLeaving(glyph.key, drawn);
   const shown = glyph.choice.type !== "none";
+  const ofAgent =
+    glyph.choice.type === "status" && glyph.choice.source === "agent" ? glyph.choice : null;
 
   return (
     <span
@@ -59,10 +69,10 @@ export function SessionGlyph({
       data-testid={testId}
       data-status={view?.icon ?? "none"}
       data-glyph={glyph.key}
-      data-tone={view?.tone}
-      data-stale={view?.stale === true || undefined}
-      data-seen={view?.seen === true || undefined}
-      data-progress={view?.progress ?? undefined}
+      data-tone={ofAgent ? view?.tone : undefined}
+      data-stale={ofAgent?.stale === true || undefined}
+      data-seen={ofAgent?.seen === true || undefined}
+      data-progress={ofAgent?.progress ?? undefined}
       title={glyph.text}
       {...(shown ? { role: "img", "aria-label": glyph.text } : {})}
     >

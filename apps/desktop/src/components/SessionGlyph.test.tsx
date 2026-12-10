@@ -105,6 +105,48 @@ describe("the glyph of a session", () => {
     expect(screen.getByRole("img", { name: "Exited with code 1" })).toBe(slot());
   });
 
+  it("never dims or greys a process glyph with the marks of the agent", () => {
+    const crashed = { state: { status: "exited", code: 1, signal: null, failure: null } } as const;
+    const { rerender } = render(glyph(agentState({ status: "working", stale: true }), crashed));
+    expect(shape()).toBe("status-exitedError");
+    expect(slot()).toHaveAttribute("data-status", "working");
+    for (const mark of ["data-stale", "data-seen", "data-tone", "data-progress"]) {
+      expect(slot()).not.toHaveAttribute(mark);
+    }
+
+    rerender(glyph(agentState({ status: "error", seen: true }), crashed));
+    expect(shape()).toBe("status-exitedError");
+    expect(slot()).not.toHaveAttribute("data-seen");
+  });
+
+  it("keeps the marks of the agent while its glyph is the one drawn", () => {
+    const { rerender } = render(glyph(agentState({ status: "waitingForInput", stale: true })));
+    expect(slot()).toHaveAttribute("data-stale", "true");
+    expect(slot()).toHaveAttribute("data-tone", "neutral");
+    rerender(glyph(agentState({ status: "done", seen: true })));
+    expect(slot()).toHaveAttribute("data-seen", "true");
+  });
+
+  it("shows a done the user has not seen after the process exited cleanly", () => {
+    render(
+      glyph(agentState({ status: "done", source: "programStatus" }), {
+        state: { status: "exited", code: 0, signal: null, failure: null },
+      }),
+    );
+    expect(shape()).toBe("status-done");
+    expect(slot().getAttribute("aria-label")).toMatch(/^Done · .* · Exited$/);
+  });
+
+  it("shows a resume-blocked exit as failed, in the tone of its words", () => {
+    render(
+      glyph(null, {
+        state: { status: "exited", code: 0, signal: null, failure: null },
+        resumeBlock: { kind: "resumeFailed", message: "Claude Code exited with code 1" },
+      }),
+    );
+    expect(shape()).toBe("status-failed");
+  });
+
   it("cross-fades the old glyph into the new one, then drops it", () => {
     vi.useFakeTimers();
     const { rerender } = render(glyph(agentState({ status: "working" })));
