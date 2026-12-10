@@ -1346,7 +1346,7 @@ export function onMenuCommand(handler: (command: string) => void): Promise<() =>
 export type WindowTitleBar = "native" | "overlay";
 
 /**
- * What the sidebar is painted with: `vibrant`, transparent over the material
+ * What the sidebar is painted with: `vibrant`, translucent over the material
  * of the system (macOS, Windows 11), or `opaque`, the colours of the theme.
  */
 export type WindowMaterial = "vibrant" | "opaque";

@@ -92,7 +92,7 @@ the `window_appearance` command and the `window-appearance-changed` event, and
 | -------------------- | --------------------------- | ---------------------------------------------------------------------- |
 | `data-platform`      | `macos`, `windows`, `linux` | The platform.                                                          |
 | `data-titlebar`      | `overlay`, `native`         | `overlay`: the page goes under the traffic lights (macOS).             |
-| `data-material`      | `vibrant`, `opaque`         | `vibrant`: the sidebar is transparent over the material of the system. |
+| `data-material`      | `vibrant`, `opaque`         | `vibrant`: the sidebar is translucent over the material of the system. |
 | `data-window-active` | `true`, `false`             | `false` while another window has the focus.                            |
 
 `data-material` is `opaque` until Rust answers, and whenever
@@ -106,7 +106,10 @@ The window is created hidden, with the appearance of the configured theme. The
 page shows it (`window_ready`) once it has applied the first appearance and the
 theme, and painted a frame with them. If the page never says so, Rust shows the
 window after 1.5 seconds, so termx never stays invisible. The rules that follow these attributes are in
-`src/styles/window.css`. Keep them there, and keep the terminal plane opaque:
+`src/styles/window.css`. When vibrant, it sets `--surface-sidebar` to
+`--material-sidebar`, which is `--color-surface` at `--material-alpha`
+(`MATERIAL_ALPHA` in `theme/palette.ts`, whose contrast is tested). The page
+background goes transparent so that the native material shows behind it. Keep them there, and keep the terminal plane opaque:
 never put `backdrop-filter`, or a translucent background, behind the canvas of
 xterm.js. The WebGL renderer of xterm.js draws its glyphs on the opaque
 background of the theme (`allowTransparency: false`); behind a translucent one
