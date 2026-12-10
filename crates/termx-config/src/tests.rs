@@ -45,7 +45,7 @@ fn the_defaults_are_the_taste_of_termx() {
     let config = Config::default();
     assert_eq!(config.version, CURRENT_VERSION);
     assert_eq!(config.theme, "termx-dark");
-    assert_eq!(config.font.family, "MesloLGS NF");
+    assert_eq!(config.font.family, "");
     assert!((config.font.size - 14.0).abs() < f64::EPSILON);
     assert!((config.font.line_height - 1.0).abs() < f64::EPSILON);
     assert_eq!(config.terminal.scrollback, 10_000);
@@ -158,7 +158,7 @@ fn values_of_the_file_override_the_defaults() {
     assert_eq!(config.theme, "termx-light");
     assert!((config.font.size - 16.0).abs() < f64::EPSILON);
     assert_eq!(config.terminal.renderer, Renderer::Dom);
-    assert_eq!(config.font.family, "MesloLGS NF");
+    assert_eq!(config.font.family, "");
     assert_eq!(get_value(&config, "font.size"), Some(json!(16.0)));
     assert_eq!(get_value(&config, "terminal.renderer"), Some(json!("dom")));
     assert_eq!(get_value(&config, "font.nope"), None);

@@ -191,6 +191,12 @@ export interface TerminalControllerOptions {
    * links are links.
    */
   links?: LinkHost;
+  /**
+   * Where fonts are loaded: `document.fonts` by default. A font that
+   * arrives after the terminal opened (a subset loaded for the first
+   * character that needs it) makes the terminal measure itself again.
+   */
+  fonts?: Pick<FontFaceSet, "addEventListener" | "removeEventListener"> | null;
 }
 
 interface PendingInput {
@@ -277,6 +283,7 @@ export class TerminalController implements WebglHolder {
 
   private readonly fitAddon = new FitAddon();
   private webglAddon: WebglAddon | null = null;
+  private readonly fonts: Pick<FontFaceSet, "addEventListener" | "removeEventListener"> | null;
   /** The canvases of `webglAddon`, whose contexts are lost explicitly. */
   private webglCanvases: HTMLCanvasElement[] = [];
   private readonly webglBudget: WebglBudget;
@@ -331,6 +338,13 @@ export class TerminalController implements WebglHolder {
     this.autoStart = options.autoStart ?? "fresh";
     this.webglBudget = options.webglBudget ?? webglBudget;
     this.links = options.links ?? null;
+    this.fonts =
+      options.fonts === undefined
+        ? typeof document === "undefined"
+          ? null
+          : ((document as Partial<Document>).fonts ?? null)
+        : options.fonts;
+    this.fonts?.addEventListener("loadingdone", this.handleFontsLoaded);
 
     this.terminal = new Terminal({
       ...xtermOptions(this.config),
@@ -589,6 +603,7 @@ export class TerminalController implements WebglHolder {
     this.generation += 1;
     this.detach();
     this.releaseWebgl();
+    this.fonts?.removeEventListener("loadingdone", this.handleFontsLoaded);
     if (this.titleTimer !== null) clearTimeout(this.titleTimer);
     this.titleTimer = null;
     this.terminalId = null;
@@ -872,6 +887,23 @@ export class TerminalController implements WebglHolder {
       this.terminal.options.macOptionIsMeta = meta;
     }
   }
+
+  /**
+   * A font finished loading after the terminal opened: xterm.js measured
+   * its cells with the fallback, and the WebGL renderer drew its glyphs
+   * with it. The font is applied again, which measures the cells anew
+   * (xterm.js only does so when the option changes, hence the step through
+   * another value), the glyphs are drawn again, and the terminal is fitted
+   * to its pane with the new cells.
+   */
+  private readonly handleFontsLoaded = (): void => {
+    if (this.disposed || !this.opened) return;
+    const family = this.config.fontFamily;
+    this.terminal.options.fontFamily = `${family} `;
+    this.terminal.options.fontFamily = family;
+    this.webglAddon?.clearTextureAtlas();
+    this.fit();
+  };
 
   private readonly handleWindowBlur = (): void => {
     // A key released in another window is never reported here.

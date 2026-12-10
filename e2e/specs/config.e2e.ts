@@ -35,7 +35,7 @@ const READ_APPLIED = `
 `;
 
 const LIGHT_BG = "#ffffff";
-const DARK_BG = "#0a0a0a";
+const DARK_BG = "#18181b";
 
 describe("the configuration file", () => {
   const fixture = useApp("config", {

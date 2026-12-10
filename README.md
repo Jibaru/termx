@@ -211,10 +211,10 @@ sessions at once.
 
 ### Know which session needs you
 
-<img src="docs/assets/readme/attention.gif" alt="A session asks for permission: it turns magenta, joins Needs you, and one click opens it" width="100%">
+<img src="docs/assets/readme/attention.gif" alt="A session asks for permission: it turns amber, joins Needs you, and one click opens it" width="100%">
 
 When a session starts to wait for your permission or your answer, its row turns
-magenta and it joins **Needs you** at the top of the sidebar, the one that has
+amber and it joins **Needs you** at the top of the sidebar, the one that has
 waited longest first. <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>A</kbd>
 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) goes to it; pressed again, to
 the next.

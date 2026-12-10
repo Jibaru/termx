@@ -699,6 +699,46 @@ describe("resizing", () => {
     vi.useFakeTimers();
   });
 
+  it("measures itself again when a font arrives late, and lets go of the fonts once disposed", async () => {
+    const fonts = new EventTarget();
+    const fake = fakeBackend();
+    const controller = new TerminalController({
+      sessionId: SESSION,
+      backend: fake.backend,
+      platform: "linux",
+      fonts,
+      config: { ...DEFAULT_TERMINAL_CONFIG, fontFamily: '"JetBrains Mono Variable", monospace' },
+    });
+    // Before the terminal opens, there is nothing to measure.
+    fonts.dispatchEvent(new Event("loadingdone"));
+    controller.attach(pane());
+    await fake.creates[0]?.started();
+    const terminal = FakeTerminal.last;
+    const webgl = FakeWebglAddon.instances.at(-1);
+    const families: unknown[] = [];
+    terminal.options = new Proxy(terminal.options, {
+      set(target, key, value) {
+        if (key === "fontFamily") families.push(value);
+        return Reflect.set(target, key, value);
+      },
+    });
+    // The cells of the font are narrower than those of the fallback.
+    FakeFitAddon.proposed = { cols: 96, rows: 26 };
+
+    fonts.dispatchEvent(new Event("loadingdone"));
+
+    // Applied again (through another value, or xterm.js would not notice).
+    expect(families.at(-1)).toBe('"JetBrains Mono Variable", monospace');
+    expect(families.length).toBeGreaterThanOrEqual(2);
+    expect(webgl?.atlasCleared).toBe(1);
+    expect([terminal.cols, terminal.rows]).toEqual([96, 26]);
+
+    controller.dispose();
+    families.length = 0;
+    fonts.dispatchEvent(new Event("loadingdone"));
+    expect(families).toEqual([]);
+  });
+
   /** The observer of the pane the terminal is in. */
   function observer(): FakeResizeObserver {
     const [only, ...others] = FakeResizeObserver.active;

@@ -160,7 +160,7 @@ appearance = "dark"
 
 [ui]
 accent = "#5f87ff"
-attention = "#ff87d7"
+attention = "#ffb340"
 
 [terminal]
 background = "#101014"
@@ -229,7 +229,7 @@ option applies at once.
 
 | Key | Default | Description |
 | --- | --- | --- |
-| `font.family` | `"MesloLGS NF"` | **Font family.** The font of the terminal. When it is not installed, termx falls back to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace font. A CSS font list (`"Iosevka", monospace`) is used as it is. |
+| `font.family` | `""` | **Font family.** The font of the terminal. Empty, termx uses its own: SF Mono on macOS, and JetBrains Mono, which it bundles, on Windows and Linux. A font that is not installed falls back to that one, and the symbols of Powerline prompts come from MesloLGS NF when it is installed. A CSS font list (`"Iosevka", monospace`) is used as it is. Before termx 0.3 the default was MesloLGS NF: a prompt that is drawn for it, such as Powerlevel10k, keeps its look with `font.family = "MesloLGS NF"`. |
 | `font.size` | `14.0` | **Font size.** In points (CSS pixels). From 6 to 72. |
 | `font.line_height` | `1.0` | **Line height.** The height of a line, as a multiple of the height of the font. From 0.8 to 3. |
 

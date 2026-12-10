@@ -121,9 +121,14 @@ impl Default for Config {
 pub struct Font {
     /// Font family.
     ///
-    /// The font of the terminal. When it is not installed, termx falls back
-    /// to Fira Code, Menlo, Consolas, DejaVu Sans Mono, then any monospace
-    /// font. A CSS font list (`"Iosevka", monospace`) is used as it is.
+    /// The font of the terminal. Empty, termx uses its own: SF Mono on
+    /// macOS, and JetBrains Mono, which it bundles, on Windows and Linux.
+    /// A font that is not installed falls back to that one, and the
+    /// symbols of Powerline prompts come from MesloLGS NF when it is
+    /// installed. A CSS font list (`"Iosevka", monospace`) is used as it
+    /// is. Before termx 0.3 the default was MesloLGS NF: a prompt that is
+    /// drawn for it, such as Powerlevel10k, keeps its look with
+    /// `font.family = "MesloLGS NF"`.
     #[schemars(length(max = 256))]
     pub family: String,
     /// Font size.
@@ -141,7 +146,7 @@ pub struct Font {
 impl Default for Font {
     fn default() -> Self {
         Self {
-            family: "MesloLGS NF".to_owned(),
+            family: String::new(),
             size: 14.0,
             line_height: 1.0,
         }

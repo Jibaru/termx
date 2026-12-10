@@ -119,10 +119,10 @@ describe("a captured chord", () => {
 });
 
 describe("the configuration of the window", () => {
-  it("puts the font first, before the fallbacks", () => {
-    expect(fontStack("MesloLGS NF")).toBe(DEFAULT_TERMINAL_CONFIG.fontFamily);
+  it("puts the font first, before the default of the platform", () => {
+    expect(fontStack("")).toBe(DEFAULT_TERMINAL_CONFIG.fontFamily);
     expect(fontStack("JetBrains Mono")).toBe(
-      '"JetBrains Mono", "Fira Code", Menlo, Consolas, "DejaVu Sans Mono", monospace',
+      `"JetBrains Mono", ${DEFAULT_TERMINAL_CONFIG.fontFamily}`,
     );
     expect(fontStack('"Iosevka", monospace')).toBe('"Iosevka", monospace');
     expect(fontStack("  ")).toBe(DEFAULT_TERMINAL_CONFIG.fontFamily);

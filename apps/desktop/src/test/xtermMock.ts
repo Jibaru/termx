@@ -269,6 +269,8 @@ export class FakeWebglAddon {
   static unavailable = false;
 
   disposed = false;
+  /** Times the glyphs were dropped, to be drawn again. */
+  atlasCleared = 0;
   private readonly contextLoss = new Emitter<void>();
   readonly onContextLoss = this.contextLoss.event;
 
@@ -279,6 +281,10 @@ export class FakeWebglAddon {
   /** Contexts lost with `WEBGL_lose_context`, over every instance. */
   static lostContexts = 0;
   canvas: HTMLCanvasElement | undefined;
+
+  clearTextureAtlas(): void {
+    this.atlasCleared += 1;
+  }
 
   activate(terminal: FakeTerminal): void {
     if (FakeWebglAddon.unavailable) throw new Error("WebGL2 not supported");
