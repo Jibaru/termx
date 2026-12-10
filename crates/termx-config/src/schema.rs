@@ -126,7 +126,9 @@ pub struct Font {
     /// A font that is not installed falls back to that one, and the
     /// symbols of Powerline prompts come from MesloLGS NF when it is
     /// installed. A CSS font list (`"Iosevka", monospace`) is used as it
-    /// is.
+    /// is. Before termx 0.3 the default was MesloLGS NF: a prompt that is
+    /// drawn for it, such as Powerlevel10k, keeps its look with
+    /// `font.family = "MesloLGS NF"`.
     #[schemars(length(max = 256))]
     pub family: String,
     /// Font size.

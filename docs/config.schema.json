@@ -138,7 +138,7 @@
       "properties": {
         "family": {
           "default": "",
-          "description": "The font of the terminal. Empty, termx uses its own: SF Mono on macOS, and JetBrains Mono, which it bundles, on Windows and Linux. A font that is not installed falls back to that one, and the symbols of Powerline prompts come from MesloLGS NF when it is installed. A CSS font list (`\"Iosevka\", monospace`) is used as it is.",
+          "description": "The font of the terminal. Empty, termx uses its own: SF Mono on macOS, and JetBrains Mono, which it bundles, on Windows and Linux. A font that is not installed falls back to that one, and the symbols of Powerline prompts come from MesloLGS NF when it is installed. A CSS font list (`\"Iosevka\", monospace`) is used as it is. Before termx 0.3 the default was MesloLGS NF: a prompt that is drawn for it, such as Powerlevel10k, keeps its look with `font.family = \"MesloLGS NF\"`.",
           "maxLength": 256,
           "title": "Font family",
           "type": "string"
