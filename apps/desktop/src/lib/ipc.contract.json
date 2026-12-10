@@ -2037,5 +2037,35 @@
       "reason": "development builds do not update themselves",
       "state": "unavailable"
     }
+  ],
+  "windowAppearances": [
+    {
+      "increaseContrast": false,
+      "material": "vibrant",
+      "platform": "macos",
+      "reduceTransparency": false,
+      "titleBar": "overlay"
+    },
+    {
+      "increaseContrast": true,
+      "material": "opaque",
+      "platform": "macos",
+      "reduceTransparency": true,
+      "titleBar": "overlay"
+    },
+    {
+      "increaseContrast": false,
+      "material": "vibrant",
+      "platform": "windows",
+      "reduceTransparency": false,
+      "titleBar": "native"
+    },
+    {
+      "increaseContrast": false,
+      "material": "opaque",
+      "platform": "linux",
+      "reduceTransparency": false,
+      "titleBar": "native"
+    }
   ]
 }

@@ -63,6 +63,8 @@ macro_rules! command_handlers {
             crate::commands::updates::updates_restart,
             crate::commands::updates::updates_install_on_quit,
             crate::commands::updates::updates_open_page,
+            crate::commands::window::window_appearance,
+            crate::commands::window::window_title_bar_double_click,
             crate::commands::workspace::workspace_subscribe,
             crate::commands::workspace::workspace_snapshot,
             crate::commands::workspace::workspace_refresh_git,
@@ -104,6 +106,7 @@ macro_rules! command_handlers {
     };
 }
 
+pub mod appearance;
 pub mod claude;
 pub mod commands;
 pub mod config;
@@ -176,8 +179,10 @@ pub fn run() {
         // The images of previews, behind their tokens: see `preview`.
         .register_asynchronous_uri_scheme_protocol(preview::PROTOCOL, preview::serve)
         .manage(config_state)
+        .manage(appearance::AppearanceState::start())
         .invoke_handler(command_handlers!())
         .setup(move |app| {
+            create_main_window(app)?;
             preview::attach(app.handle(), &preview_events);
             // Before the window shows anything, so that it does not jump.
             if let (Some(window), Some(state)) = (
@@ -196,6 +201,7 @@ pub fn run() {
             {
                 app.set_menu(quit::build_menu(app.handle())?)?;
                 quit::watch_power_off(app.handle());
+                appearance::watch_accessibility(app.handle());
             }
             Ok(())
         })
@@ -290,6 +296,37 @@ fn raise_open_file_limit() {
 
 /// Label of the window of the application, as in `tauri.conf.json`.
 pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// Creates the window of the application, from its entry in
+/// `tauri.conf.json` (`"create": false`), with the title bar and the
+/// material of the platform (see `appearance`): whether it is transparent
+/// depends on the build of Windows, which a configuration file cannot say.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW)
+        .cloned()
+    else {
+        tracing::error!("tauri.conf.json has no main window");
+        return Ok(());
+    };
+    let state = app.state::<appearance::AppearanceState>();
+    let plan = state.plan();
+    let appearance = state.appearance();
+    tracing::info!(
+        platform = ?plan.platform,
+        transparent = plan.transparent,
+        title_bar = ?plan.title_bar,
+        backdrop = ?plan.backdrop,
+        material = ?appearance.material,
+        "creating the window"
+    );
+    appearance::build_main_window(app, &config, &plan, appearance.material)?;
+    Ok(())
+}
 
 /// Lets go of the page of the window `label`, which is loading again: its
 /// subscription to the workspace ends, its terminals keep running.

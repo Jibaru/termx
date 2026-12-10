@@ -1,0 +1,598 @@
+//! How the window looks to the system: its title bar, the material of the
+//! system behind its sidebar, and when it falls back to opaque colours.
+//!
+//! See `docs/window-appearance.md`. In short:
+//!
+//! - **macOS**: the window is transparent, with its title bar laid over
+//!   the content (`TitleBarStyle::Overlay`, no title) and the traffic lights
+//!   placed inside the sidebar. The sidebar material of `AppKit`
+//!   (`NSVisualEffectView`, through Tauri's window effects) is behind the
+//!   whole webview, and follows whether the window is active. Only the
+//!   sidebar lets it show through: the terminals are always painted on an
+//!   opaque plane. "Reduce transparency" and "Increase contrast" turn the
+//!   material off, at once when they change.
+//! - **Windows 11** (build 22000 or later): Mica behind a transparent
+//!   webview, with the native title bar and caption buttons kept. Windows
+//!   10: opaque, as before.
+//! - **Linux**: opaque, as before. Transparency in `WebKitGTK` depends on
+//!   the compositor and costs every frame.
+//!
+//! What to do is decided by [`plan`] and [`material`], which only read
+//! their arguments; [`build_main_window`] applies it when the window is
+//! created, and [`AppearanceState`] keeps what the frontend is told.
+
+use std::sync::Mutex;
+
+use serde::Serialize;
+use tauri::utils::config::{WindowConfig, WindowEffectsConfig};
+use tauri::window::{Effect, EffectState};
+use tauri::{AppHandle, Emitter, Manager, Runtime, WebviewWindow, WebviewWindowBuilder};
+use termx_core::diagnostics::tracing;
+
+/// Event sent to the window when what it should look like changes: an
+/// [`Appearance`].
+pub const CHANGED_EVENT: &str = "window-appearance-changed";
+
+/// The first build of Windows 11, the first with Mica.
+pub const MICA_MIN_BUILD: u32 = 22_000;
+
+/// Where the left edge of the close button goes, and the `y` that tao
+/// turns into its vertical place, in logical pixels: the traffic lights sit
+/// in the top of the sidebar, centred 30 px from the top of the window and
+/// 20 px from its left, as in the approved design. tao gives the title bar
+/// a height of `y` plus the height of a button and leaves the button 9 px
+/// above its bottom edge (macOS 15 and later), so its centre is `y - 2`.
+pub const TRAFFIC_LIGHTS: (f64, f64) = (20.0, 32.0);
+
+/// The operating system, as far as the window differs.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Platform {
+    Macos,
+    Windows,
+    Linux,
+}
+
+impl Platform {
+    /// The platform termx was built for.
+    #[must_use]
+    pub const fn current() -> Self {
+        if cfg!(target_os = "macos") {
+            Self::Macos
+        } else if cfg!(windows) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
+    }
+}
+
+/// The title bar of the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum TitleBar {
+    /// The title bar of the system, with its own buttons, above the page.
+    Native,
+    /// No title bar: the page goes to the top of the window, and the
+    /// buttons of the system (the traffic lights) are laid over it. The
+    /// page provides the region that drags the window.
+    Overlay,
+}
+
+/// The material of the system behind the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// The sidebar material of macOS, which follows the active state of the
+    /// window.
+    Sidebar,
+    /// Mica, on Windows 11.
+    Mica,
+}
+
+impl Backdrop {
+    /// The window effects of Tauri that show this material.
+    #[must_use]
+    pub fn effects(self) -> WindowEffectsConfig {
+        let (effect, state) = match self {
+            Self::Sidebar => (Effect::Sidebar, Some(EffectState::FollowsWindowActiveState)),
+            Self::Mica => (Effect::Mica, None),
+        };
+        WindowEffectsConfig {
+            effects: vec![effect],
+            state,
+            radius: None,
+            color: None,
+            interactive: false,
+        }
+    }
+}
+
+/// How the window is created on a platform. Fixed for the life of the
+/// window: a window cannot become transparent later.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct WindowPlan {
+    pub platform: Platform,
+    /// The window and the webview have no background of their own, so
+    /// that the material behind them can show.
+    pub transparent: bool,
+    pub title_bar: TitleBar,
+    /// The material behind the window, if any.
+    pub backdrop: Option<Backdrop>,
+}
+
+/// What the window of `platform` is made of. `windows_build` is the build
+/// number of Windows, where it is known.
+#[must_use]
+pub fn plan(platform: Platform, windows_build: Option<u32>) -> WindowPlan {
+    match platform {
+        Platform::Macos => WindowPlan {
+            platform,
+            transparent: true,
+            title_bar: TitleBar::Overlay,
+            backdrop: Some(Backdrop::Sidebar),
+        },
+        // An unknown build is taken as Windows 10: opaque is always safe.
+        Platform::Windows if windows_build.is_some_and(|build| build >= MICA_MIN_BUILD) => {
+            WindowPlan {
+                platform,
+                transparent: true,
+                title_bar: TitleBar::Native,
+                backdrop: Some(Backdrop::Mica),
+            }
+        }
+        Platform::Windows | Platform::Linux => WindowPlan {
+            platform,
+            transparent: false,
+            title_bar: TitleBar::Native,
+            backdrop: None,
+        },
+    }
+}
+
+/// The settings of accessibility of the system that ask for no
+/// translucency.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Accessibility {
+    /// "Reduce transparency" (macOS).
+    pub reduce_transparency: bool,
+    /// "Increase contrast" (macOS).
+    pub increase_contrast: bool,
+}
+
+/// What the sidebar is painted with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Material {
+    /// Transparent, over the material of the system.
+    Vibrant,
+    /// The colours of the theme, opaque.
+    Opaque,
+}
+
+/// The material of the window planned as `plan`, under the settings of
+/// accessibility `accessibility`.
+#[must_use]
+pub fn material(plan: &WindowPlan, accessibility: Accessibility) -> Material {
+    if plan.backdrop.is_some()
+        && !accessibility.reduce_transparency
+        && !accessibility.increase_contrast
+    {
+        Material::Vibrant
+    } else {
+        Material::Opaque
+    }
+}
+
+/// What the frontend is told about the window.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Appearance {
+    pub platform: Platform,
+    pub title_bar: TitleBar,
+    pub material: Material,
+    pub reduce_transparency: bool,
+    pub increase_contrast: bool,
+}
+
+impl Appearance {
+    #[must_use]
+    pub fn new(plan: &WindowPlan, accessibility: Accessibility) -> Self {
+        Self {
+            platform: plan.platform,
+            title_bar: plan.title_bar,
+            material: material(plan, accessibility),
+            reduce_transparency: accessibility.reduce_transparency,
+            increase_contrast: accessibility.increase_contrast,
+        }
+    }
+}
+
+/// What the window looks like, kept for the frontend.
+#[derive(Debug)]
+pub struct AppearanceState {
+    plan: WindowPlan,
+    accessibility: Mutex<Accessibility>,
+}
+
+impl AppearanceState {
+    #[must_use]
+    pub fn new(plan: WindowPlan, accessibility: Accessibility) -> Self {
+        Self {
+            plan,
+            accessibility: Mutex::new(accessibility),
+        }
+    }
+
+    /// For the platform termx runs on, with its settings now.
+    #[must_use]
+    pub fn start() -> Self {
+        Self::new(
+            plan(Platform::current(), crate::terminal::windows_build_number()),
+            read_accessibility(),
+        )
+    }
+
+    #[must_use]
+    pub fn plan(&self) -> WindowPlan {
+        self.plan
+    }
+
+    #[must_use]
+    pub fn appearance(&self) -> Appearance {
+        Appearance::new(&self.plan, *self.lock())
+    }
+
+    /// Records the settings of accessibility. Returns the new appearance
+    /// when it changed.
+    pub fn set_accessibility(&self, accessibility: Accessibility) -> Option<Appearance> {
+        let mut current = self.lock();
+        if *current == accessibility {
+            return None;
+        }
+        *current = accessibility;
+        Some(Appearance::new(&self.plan, accessibility))
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Accessibility> {
+        self.accessibility
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+}
+
+/// Creates the window of the application from its entry in
+/// `tauri.conf.json` (which has `"create": false`), made as `plan` says.
+///
+/// # Errors
+///
+/// When the window cannot be created.
+pub fn build_main_window<R: Runtime, M: Manager<R>>(
+    manager: &M,
+    config: &WindowConfig,
+    plan: &WindowPlan,
+    material: Material,
+) -> tauri::Result<WebviewWindow<R>> {
+    let mut builder = WebviewWindowBuilder::from_config(manager, config)?;
+    if plan.transparent {
+        // The background of `tauri.conf.json`, which avoids a flash of
+        // white at start, would cover the material. The page paints its
+        // own colours from its first frame.
+        builder = builder
+            .transparent(true)
+            .background_color(tauri::window::Color(0, 0, 0, 0));
+    }
+    #[cfg(target_os = "macos")]
+    if plan.title_bar == TitleBar::Overlay {
+        builder = builder
+            .title_bar_style(tauri::TitleBarStyle::Overlay)
+            .hidden_title(true)
+            .traffic_light_position(tauri::LogicalPosition::new(
+                TRAFFIC_LIGHTS.0,
+                TRAFFIC_LIGHTS.1,
+            ));
+    }
+    if let (Some(backdrop), Material::Vibrant) = (plan.backdrop, material) {
+        builder = builder.effects(backdrop.effects());
+    }
+    builder.build()
+}
+
+/// Turns the material behind `window` on or off to match `material`.
+pub fn apply_material<R: Runtime>(
+    window: &WebviewWindow<R>,
+    plan: &WindowPlan,
+    material: Material,
+) {
+    let Some(backdrop) = plan.backdrop else {
+        return;
+    };
+    let effects = (material == Material::Vibrant).then(|| backdrop.effects());
+    if let Err(error) = window.set_effects(effects) {
+        tracing::warn!(error = %error, "could not change the material of the window");
+    }
+}
+
+/// The settings of accessibility that ask for no translucency, now.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn read_accessibility() -> Accessibility {
+    let workspace = objc2_app_kit::NSWorkspace::sharedWorkspace();
+    Accessibility {
+        reduce_transparency: workspace.accessibilityDisplayShouldReduceTransparency(),
+        increase_contrast: workspace.accessibilityDisplayShouldIncreaseContrast(),
+    }
+}
+
+/// The settings of accessibility that ask for no translucency, now. Only
+/// read on macOS: Mica follows "Transparency effects" of Windows itself,
+/// and the frontend also follows `forced-colors` and `prefers-contrast`.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub fn read_accessibility() -> Accessibility {
+    Accessibility::default()
+}
+
+/// Reads the settings of accessibility again, and when the appearance
+/// changed, turns the material on or off and tells the window.
+pub fn refresh<R: Runtime>(app: &AppHandle<R>) {
+    let Some(state) = app.try_state::<AppearanceState>() else {
+        return;
+    };
+    let Some(appearance) = state.set_accessibility(read_accessibility()) else {
+        return;
+    };
+    tracing::info!(material = ?appearance.material, "the material of the window changed");
+    if let Some(window) = app.get_webview_window(crate::MAIN_WINDOW) {
+        apply_material(&window, &state.plan(), appearance.material);
+    }
+    if let Err(error) = app.emit_to(crate::MAIN_WINDOW, CHANGED_EVENT, appearance) {
+        tracing::warn!(error = %error, "could not tell the window its appearance changed");
+    }
+}
+
+/// Follows "Reduce transparency" and "Increase contrast" as the user
+/// changes them. Call it once, on the main thread.
+#[cfg(target_os = "macos")]
+// The one call into AppKit that has no safe binding: see the SAFETY note.
+#[allow(unsafe_code)]
+pub fn watch_accessibility<R: Runtime>(app: &AppHandle<R>) {
+    use std::ptr::NonNull;
+
+    use block2::RcBlock;
+    use objc2_app_kit::{NSWorkspace, NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification};
+    use objc2_foundation::NSNotification;
+
+    let app = app.clone();
+    let block = RcBlock::new(move |_: NonNull<NSNotification>| refresh(&app));
+    let center = NSWorkspace::sharedWorkspace().notificationCenter();
+    // SAFETY: the name is a constant of AppKit, and the block lives as long
+    // as the observer, which lives as long as the application. The
+    // notification centre of NSWorkspace posts on the main thread.
+    let observer = unsafe {
+        center.addObserverForName_object_queue_usingBlock(
+            Some(NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification),
+            None,
+            None,
+            &block,
+        )
+    };
+    std::mem::forget(observer);
+}
+
+/// What a double click on the title bar does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DoubleClick {
+    /// Zoom the window, or zoom it back.
+    Zoom,
+    Minimize,
+    Nothing,
+}
+
+/// What a double click on the title bar does, from the settings of macOS:
+/// `AppleActionOnDoubleClick` (System Settings > Desktop & Dock, "Double-click
+/// a window's title bar to"), or the older `AppleMiniaturizeOnDoubleClick`
+/// when it is not set.
+#[must_use]
+pub fn double_click_action(action: Option<&str>, legacy_minimize: bool) -> DoubleClick {
+    match action {
+        Some("Minimize") => DoubleClick::Minimize,
+        Some("None") => DoubleClick::Nothing,
+        // "Maximize" (zoom) and "Fill" (macOS 15), which a zoom comes
+        // closest to, and the values of versions to come.
+        Some(_) => DoubleClick::Zoom,
+        None if legacy_minimize => DoubleClick::Minimize,
+        None => DoubleClick::Zoom,
+    }
+}
+
+/// What a double click on the title bar does on this Mac.
+#[cfg(target_os = "macos")]
+#[must_use]
+pub fn system_double_click() -> DoubleClick {
+    use objc2_foundation::{NSString, NSUserDefaults};
+
+    let defaults = NSUserDefaults::standardUserDefaults();
+    let action = defaults
+        .stringForKey(&NSString::from_str("AppleActionOnDoubleClick"))
+        .map(|value| value.to_string());
+    let legacy = defaults.boolForKey(&NSString::from_str("AppleMiniaturizeOnDoubleClick"));
+    double_click_action(action.as_deref(), legacy)
+}
+
+/// What a double click on the title bar does elsewhere: the title bar is
+/// the system's own there, and this is only asked for a region of the page.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub fn system_double_click() -> DoubleClick {
+    DoubleClick::Zoom
+}
+
+/// Does to `window` what a double click on its title bar does.
+///
+/// # Errors
+///
+/// When the window refuses.
+pub fn double_click<R: Runtime>(
+    window: &tauri::Window<R>,
+    action: DoubleClick,
+) -> tauri::Result<()> {
+    match action {
+        DoubleClick::Zoom if window.is_maximized()? => window.unmaximize(),
+        DoubleClick::Zoom => window.maximize(),
+        DoubleClick::Minimize => window.minimize(),
+        DoubleClick::Nothing => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NONE: Accessibility = Accessibility {
+        reduce_transparency: false,
+        increase_contrast: false,
+    };
+
+    #[test]
+    fn macos_is_transparent_with_the_title_bar_over_the_page() {
+        let plan = plan(Platform::Macos, None);
+        assert!(plan.transparent);
+        assert_eq!(plan.title_bar, TitleBar::Overlay);
+        assert_eq!(plan.backdrop, Some(Backdrop::Sidebar));
+        assert_eq!(material(&plan, NONE), Material::Vibrant);
+    }
+
+    #[test]
+    fn windows_11_has_mica_and_keeps_its_title_bar() {
+        for build in [MICA_MIN_BUILD, 22_631, 26_100] {
+            let plan = plan(Platform::Windows, Some(build));
+            assert!(plan.transparent, "build {build}");
+            assert_eq!(plan.title_bar, TitleBar::Native);
+            assert_eq!(plan.backdrop, Some(Backdrop::Mica));
+            assert_eq!(material(&plan, NONE), Material::Vibrant);
+        }
+    }
+
+    #[test]
+    fn windows_10_and_an_unknown_build_are_opaque() {
+        for build in [Some(19_045), Some(MICA_MIN_BUILD - 1), Some(20_348), None] {
+            let plan = plan(Platform::Windows, build);
+            assert!(!plan.transparent, "build {build:?}");
+            assert_eq!(plan.title_bar, TitleBar::Native);
+            assert_eq!(plan.backdrop, None);
+            assert_eq!(material(&plan, NONE), Material::Opaque);
+        }
+    }
+
+    #[test]
+    fn linux_is_opaque() {
+        let plan = plan(Platform::Linux, None);
+        assert!(!plan.transparent);
+        assert_eq!(plan.title_bar, TitleBar::Native);
+        assert_eq!(plan.backdrop, None);
+        assert_eq!(material(&plan, NONE), Material::Opaque);
+    }
+
+    #[test]
+    fn reduce_transparency_or_increase_contrast_make_it_opaque() {
+        let plan = plan(Platform::Macos, None);
+        for accessibility in [
+            Accessibility {
+                reduce_transparency: true,
+                increase_contrast: false,
+            },
+            Accessibility {
+                reduce_transparency: false,
+                increase_contrast: true,
+            },
+            Accessibility {
+                reduce_transparency: true,
+                increase_contrast: true,
+            },
+        ] {
+            assert_eq!(
+                material(&plan, accessibility),
+                Material::Opaque,
+                "{accessibility:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn the_state_reports_a_change_once() {
+        let state = AppearanceState::new(plan(Platform::Macos, None), NONE);
+        assert_eq!(state.appearance().material, Material::Vibrant);
+        assert_eq!(state.set_accessibility(NONE), None);
+        let reduced = Accessibility {
+            reduce_transparency: true,
+            increase_contrast: false,
+        };
+        let changed = state.set_accessibility(reduced).unwrap();
+        assert_eq!(changed.material, Material::Opaque);
+        assert!(changed.reduce_transparency);
+        assert_eq!(state.set_accessibility(reduced), None);
+        assert_eq!(
+            state.set_accessibility(NONE).unwrap().material,
+            Material::Vibrant
+        );
+    }
+
+    #[test]
+    fn the_appearance_is_sent_in_camel_case() {
+        let appearance = Appearance::new(&plan(Platform::Windows, Some(22_631)), NONE);
+        assert_eq!(
+            serde_json::to_value(appearance).unwrap(),
+            serde_json::json!({
+                "platform": "windows",
+                "titleBar": "native",
+                "material": "vibrant",
+                "reduceTransparency": false,
+                "increaseContrast": false,
+            })
+        );
+    }
+
+    #[test]
+    fn the_backdrops_ask_for_the_right_effects() {
+        let sidebar = Backdrop::Sidebar.effects();
+        assert_eq!(sidebar.effects, vec![Effect::Sidebar]);
+        assert_eq!(sidebar.state, Some(EffectState::FollowsWindowActiveState));
+        assert_eq!(Backdrop::Mica.effects().effects, vec![Effect::Mica]);
+    }
+
+    #[test]
+    fn a_double_click_does_what_the_system_says() {
+        assert_eq!(
+            double_click_action(Some("Maximize"), false),
+            DoubleClick::Zoom
+        );
+        assert_eq!(double_click_action(Some("Fill"), false), DoubleClick::Zoom);
+        assert_eq!(
+            double_click_action(Some("Minimize"), false),
+            DoubleClick::Minimize
+        );
+        assert_eq!(
+            double_click_action(Some("None"), true),
+            DoubleClick::Nothing
+        );
+        // The newer setting wins over the older one.
+        assert_eq!(
+            double_click_action(Some("Maximize"), true),
+            DoubleClick::Zoom
+        );
+        assert_eq!(double_click_action(None, true), DoubleClick::Minimize);
+        assert_eq!(double_click_action(None, false), DoubleClick::Zoom);
+    }
+
+    #[test]
+    fn the_platform_is_the_one_built_for() {
+        let expected = if cfg!(target_os = "macos") {
+            Platform::Macos
+        } else if cfg!(windows) {
+            Platform::Windows
+        } else {
+            Platform::Linux
+        };
+        assert_eq!(Platform::current(), expected);
+    }
+}

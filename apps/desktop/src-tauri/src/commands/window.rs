@@ -1,0 +1,24 @@
+//! Commands about how the window looks to the system (see `crate::appearance`).
+
+use crate::appearance::{self, Appearance, AppearanceState};
+
+/// What the window looks like: its platform, its title bar and whether its
+/// sidebar shows the material of the system. Changes are sent as
+/// `window-appearance-changed`.
+#[tauri::command]
+#[must_use]
+pub fn window_appearance(state: tauri::State<'_, AppearanceState>) -> Appearance {
+    state.appearance()
+}
+
+/// The page's title bar region was double-clicked: zooms or minimises the
+/// window, or does nothing, as the settings of the system say.
+#[tauri::command]
+pub fn window_title_bar_double_click<R: tauri::Runtime>(window: tauri::Window<R>) {
+    if let Err(error) = appearance::double_click(&window, appearance::system_double_click()) {
+        termx_core::diagnostics::tracing::warn!(
+            error = %error,
+            "could not answer a double click on the title bar"
+        );
+    }
+}
