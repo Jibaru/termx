@@ -191,7 +191,13 @@ function InboxRow({
       aria-label={`${REASON_TEXT[reason]}: ${session.title}, ${session.project.name}. ${message}. ${relativeTimeLong(now, since)}`}
       onClick={onOpen}
     >
-      <StatusIcon status={view.icon} progress={view.progress} size={16} decorative />
+      <StatusIcon
+        status={view.icon}
+        progress={view.progress}
+        seen={view.seen}
+        size={16}
+        decorative
+      />
       <span className="activity-item-main">
         <span className="activity-item-head">
           <span className="activity-item-project" dir="auto">

@@ -88,7 +88,7 @@ describe("agent states in the sidebar", () => {
     );
 
     const slot = (id: string) => within(row(id)).getByTestId("agent-slot");
-    const shape = (id: string) => slot(id).querySelector("svg")?.dataset.shape;
+    const shape = (id: string) => slot(id).querySelector("svg")?.getAttribute("data-shape");
     expect(shape("s-work")).toBe("status-working");
     expect(shape("s-perm")).toBe("status-waitingForPermission");
     expect(shape("s-input")).toBe("status-waitingForInput");
@@ -97,7 +97,10 @@ describe("agent states in the sidebar", () => {
     expect(slot("s-none")).toHaveAttribute("data-status", "none");
 
     expect(slot("s-perm")).toHaveAttribute("title", "Waiting for permission · 3 min");
-    expect(slot("s-perm")).toHaveTextContent("Needs permission · 3m");
+    // A glyph, no chip of words: the words are its name and its tooltip.
+    expect(slot("s-perm")).toHaveAccessibleName("Waiting for permission · 3 min");
+    expect(slot("s-perm")).toHaveTextContent("");
+    expect(shape("s-stale")).toBe("status-waitingForPermission");
     expect(slot("s-work")).toHaveAttribute("title", "Working · 2 min");
     expect(slot("s-unknown")).toHaveAttribute("data-tone", "neutral");
     expect(slot("s-stale")).toHaveAttribute("data-stale", "true");

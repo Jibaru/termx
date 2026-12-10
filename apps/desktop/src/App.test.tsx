@@ -150,9 +150,12 @@ describe("the sidebar", () => {
     );
     expect(within(first).getByText("feature/sidebar")).toBeInTheDocument();
     expect(within(first).getByTestId("worktree-marker")).toHaveTextContent("termx-sidebar");
-    expect(within(first).getByTestId("session-status")).toHaveTextContent("Running");
+    // A running session says so in its glyph, not in a "Running" on every row.
+    expect(within(first).queryByTestId("session-status")).toBeNull();
     expect(within(first).getByText("5m")).toBeInTheDocument();
-    expect(first.querySelector(".kind-claude")).not.toBeNull();
+    // An idle Claude Code session leads with nothing: no brand mark on every row.
+    expect(within(first).getByTestId("agent-slot")).toBeEmptyDOMElement();
+    expect(first.querySelector(".kind-claude")).toBeNull();
     expect(within(row("s-2")).getByTestId("session-status")).toHaveTextContent(
       "Claude Code is not installed",
     );
@@ -177,12 +180,13 @@ describe("the sidebar", () => {
     );
 
     const shape = (id: string) =>
-      within(row(id)).getByTestId("session-status").querySelector("svg")?.dataset.shape;
+      within(row(id)).getByTestId("agent-slot").querySelector("svg")?.getAttribute("data-shape");
     expect([shape("s-1"), shape("s-2"), shape("s-3")]).toEqual([
-      "status-running",
+      "kind-shell",
       "status-dormant",
       "status-exitedError",
     ]);
+    expect(within(row("s-3")).getByTestId("agent-slot")).toHaveAccessibleName("Exited with code 1");
     expect(document.querySelector(".status-dot")).toBeNull();
   });
 
@@ -190,7 +194,11 @@ describe("the sidebar", () => {
     const view = await renderApp(workspace([running("s-1"), running("s-2")]));
 
     expect(within(row("s-1")).getByTestId("agent-slot")).toHaveAttribute("data-status", "none");
-    expect(within(row("s-1")).getByTestId("agent-slot")).toBeEmptyDOMElement();
+    // A shell that reports nothing shows what it is, quietly.
+    expect(within(row("s-1")).getByTestId("agent-slot")).toHaveAttribute(
+      "data-glyph",
+      "kind-shell",
+    );
 
     view.update(
       running("s-1", {
@@ -204,11 +212,13 @@ describe("the sidebar", () => {
       running("s-2", { agent: { status: "brandNewStatus", waitingSince: null } as never }),
     );
 
-    expect(within(row("s-1")).getByTestId("agent-slot")).toHaveTextContent("Needs permission");
+    expect(within(row("s-1")).getByTestId("agent-slot")).toHaveAccessibleName(
+      /^Waiting for permission/,
+    );
     expect(row("s-1")).toHaveAttribute("data-attention", "true");
     const unknown = within(row("s-2")).getByTestId("agent-slot");
     expect(unknown).toHaveAttribute("data-status", "unknown");
-    expect(unknown).toHaveTextContent("Unknown");
+    expect(unknown).toHaveAccessibleName(/^Unknown state/);
     expect(row("s-2")).not.toHaveAttribute("data-attention");
   });
 
@@ -862,7 +872,7 @@ describe("after the page was reloaded", () => {
 
     expect(view.of("s-shown")?.autoStart).toBe("reattach");
     // The one off the screen shows as running, and is attached shortly.
-    expect(within(row("s-hidden")).getByTestId("session-status")).toHaveTextContent("Running");
+    expect(within(row("s-hidden")).getByTestId("agent-slot")).toHaveAccessibleName("Running");
     await waitFor(() => {
       expect(view.of("s-hidden")?.reattach).toHaveBeenCalledTimes(1);
     });
@@ -871,7 +881,7 @@ describe("after the page was reloaded", () => {
     }
     expect(screen.queryByTestId("pane-notice")).toBeNull();
     expect(screen.queryByTestId("restore-banner")).toBeNull();
-    expect(within(row("s-shown")).getByTestId("session-status")).toHaveTextContent("Running");
+    expect(within(row("s-shown")).getByTestId("agent-slot")).toHaveAccessibleName("Running");
   });
 
   it("attaches to those on screen first, and to the others a few at a time", async () => {

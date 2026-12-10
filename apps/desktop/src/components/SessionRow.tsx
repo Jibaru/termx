@@ -19,11 +19,10 @@ import {
   statusOf,
 } from "../workspace/describe";
 import { isComposing } from "../terminal/keymap";
-import { AgentMessage, AgentSlot } from "./AgentSlot";
+import { AgentMessage } from "./AgentMessage";
 import { rowElementId } from "./elementIds";
+import { SessionGlyph } from "./SessionGlyph";
 import { BranchIcon, ResumeIcon, WorktreeIcon } from "../icons/glyphs";
-import { KindIcon } from "../icons/KindIcon";
-import { StatusIcon } from "../icons/StatusIcon";
 
 export interface SessionRowProps {
   session: Session;
@@ -71,10 +70,14 @@ export interface RowActions {
  * One session in the sidebar.
  *
  * ```text
- * [kind] Title, on up to two lines                [agent]
- *        branch  worktree        status       last activity
- *        what the program says it does, when it says so
+ * [glyph] Title, on up to two lines
+ *         branch  worktree     status       last activity
+ *         what the program says it does, when it says so
  * ```
+ *
+ * The glyph carries the whole state (`SessionGlyph`); the status in words
+ * is only there while the process does not plainly run ("Exited with code
+ * 1", "Not running"), never a "Running" on every row.
  */
 export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const { session, actions } = props;
@@ -87,6 +90,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const dormant = session.state.status === "dormant" && !blocksResume(session);
   // Loud only for a fresh wait of a session that runs.
   const attention = agentState !== null && isWaiting(session);
+  const process = statusOf(session);
 
   const label = [
     session.title,
@@ -147,7 +151,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       onDragEnd={actions.dragEnd}
     >
       <div className="row-line">
-        <KindIcon kind={session.kind} />
+        <SessionGlyph session={session} agent={agentState} />
         {props.renaming ? (
           <RenameInput
             session={session}
@@ -161,7 +165,6 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
             {session.title}
           </span>
         )}
-        <AgentSlot agent={agentState} />
       </div>
       <div className="row-line row-meta">
         {props.showProject && <span className="row-project">{session.project.name}</span>}
@@ -181,15 +184,16 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
             {session.git.worktree}
           </span>
         )}
-        <span
-          className="row-status"
-          data-tone={status.tone}
-          data-testid="session-status"
-          title={status.detail ?? status.label}
-        >
-          <StatusIcon status={statusOf(session)} size={12} title={status.detail} />
-          {status.label}
-        </span>
+        {process !== "running" && (
+          <span
+            className="row-status"
+            data-tone={status.tone}
+            data-testid="session-status"
+            title={status.detail ?? status.label}
+          >
+            {status.label}
+          </span>
+        )}
         {dormant && (
           <button
             type="button"
