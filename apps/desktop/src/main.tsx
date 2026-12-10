@@ -5,6 +5,7 @@ import { App } from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { installGlobalErrorHandlers } from "./lib/errorReporting";
 import { detectPlatform } from "./lib/platform";
+import { installWindowAppearance } from "./lib/windowAppearance";
 import { sessionStore } from "./terminal/sessionStore";
 import { installE2eHook } from "./test/e2eHook";
 import { loadFonts } from "./theme/fonts";
@@ -12,6 +13,8 @@ import "./theme/fonts.css";
 import "./styles.css";
 import "./styles/glyphs.css";
 import "./styles/toolbar.css";
+// After styles.css, so that its rules win at equal specificity.
+import "./styles/window.css";
 
 const container = document.getElementById("root");
 if (!container) {
@@ -28,6 +31,9 @@ installE2eHook(sessionStore);
 // (`theme/fonts.ts`): `styles.css` picks them by this attribute.
 const platform = detectPlatform();
 document.documentElement.dataset.platform = platform;
+// The other attributes of the root element the stylesheet follows: the
+// title bar, the material behind the sidebar and the active window.
+installWindowAppearance({ platform });
 
 // The terminals open with the first render: the bundled fonts are loaded
 // before it, so that xterm.js measures its cells with them.

@@ -1333,6 +1333,60 @@ export function onMenuCommand(handler: (command: string) => void): Promise<() =>
   });
 }
 
+// --- Window appearance -------------------------------------------------------
+//
+// What the window is made of on each platform (see `src-tauri/src/appearance.rs`
+// and docs/window-appearance.md).
+
+/**
+ * The title bar of the window: `native`, the system's own above the page, or
+ * `overlay`, laid over the top of the page (macOS), which then provides the
+ * region that drags the window.
+ */
+export type WindowTitleBar = "native" | "overlay";
+
+/**
+ * What the sidebar is painted with: `vibrant`, transparent over the material
+ * of the system (macOS, Windows 11), or `opaque`, the colours of the theme.
+ */
+export type WindowMaterial = "vibrant" | "opaque";
+
+/** What the window looks like. Mirrors `Appearance` on the Rust side. */
+export interface WindowAppearance {
+  platform: "macos" | "windows" | "linux";
+  titleBar: WindowTitleBar;
+  material: WindowMaterial;
+  /** "Reduce transparency" is on (macOS). */
+  reduceTransparency: boolean;
+  /** "Increase contrast" is on (macOS). */
+  increaseContrast: boolean;
+}
+
+/** What the window looks like now. */
+export function getWindowAppearance(): Promise<WindowAppearance> {
+  return call("window_appearance");
+}
+
+/**
+ * Calls `handler` when what the window looks like changes, as when the user
+ * turns "Reduce transparency" on. Resolves with how to stop listening.
+ */
+export function onWindowAppearanceChanged(
+  handler: (appearance: WindowAppearance) => void,
+): Promise<() => void> {
+  return listen<WindowAppearance>("window-appearance-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+/**
+ * The title bar region of the page was double-clicked: the window zooms,
+ * minimises or does nothing, as the settings of the system say.
+ */
+export function titleBarDoubleClick(): Promise<void> {
+  return call("window_title_bar_double_click");
+}
+
 // --- Updates ----------------------------------------------------------------
 //
 // termx looks for new releases itself (see `src-tauri/src/updates.rs`); the

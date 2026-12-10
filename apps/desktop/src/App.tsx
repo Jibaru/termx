@@ -43,6 +43,7 @@ import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
 import { UndoToast } from "./components/UndoToast";
 import { Toolbar } from "./components/Toolbar";
+import { useTitleBarRegion } from "./components/useTitleBarRegion";
 import {
   type Binding,
   COMMAND_LABELS,
@@ -145,6 +146,7 @@ function Window() {
     }
   }, [configVisible, configWidth]);
   const preview = usePreview();
+  const titleBar = useTitleBarRegion();
   const [previewWidth, setPreviewWidth] = useState(() =>
     clampPreviewWidth(readPref(PREVIEW_WIDTH_PREF, PREVIEW_DEFAULT_WIDTH, isNumber)),
   );
@@ -412,7 +414,7 @@ function Window() {
           />
         </>
       ) : (
-        <nav className="sidebar-rail" aria-label="Sidebar">
+        <nav className="sidebar-rail" aria-label="Sidebar" {...titleBar}>
           <button
             type="button"
             className="icon-button"

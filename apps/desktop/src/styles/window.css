@@ -1,0 +1,79 @@
+/* --- Window appearance -----------------------------------------------------
+   The title bar, the material of the system behind the sidebar and the
+   inactive window. The attributes of the root element are set by
+   src/lib/windowAppearance.ts; see docs/window-appearance.md.
+
+   The terminals are always on an opaque plane: nothing here, or anywhere
+   behind the canvas of xterm.js, may use `backdrop-filter`. Only the
+   sidebar lets the material of the system show through. */
+
+:root {
+  /* The unified toolbar of macOS, which replaces the title bar. */
+  --titlebar-height: 52px;
+  /* The traffic lights end 80 px from the left edge of the window
+     (`appearance::TRAFFIC_LIGHTS` in Rust), plus a gap. */
+  --traffic-lights-inset: 92px;
+}
+
+/* --- Title bar over the page (macOS) --- */
+
+.window-toolbar {
+  display: none;
+}
+
+:root[data-titlebar="overlay"] .window-toolbar {
+  display: block;
+  flex: none;
+  height: var(--titlebar-height);
+  background-color: var(--color-bg);
+}
+
+/* The traffic lights sit in the top of the sidebar, centred 30 px from the
+   top of the window: 8 px of inset and a 44 px row, as in the design. */
+:root[data-titlebar="overlay"] .sidebar-header {
+  min-height: var(--titlebar-height);
+  padding-top: 8px;
+  padding-left: var(--traffic-lights-inset);
+}
+
+:root[data-titlebar="overlay"] .sidebar-rail {
+  padding-top: var(--titlebar-height);
+}
+
+/* With the sidebar hidden, the traffic lights are over the toolbar. */
+:root[data-titlebar="overlay"] .app-shell[data-sidebar="hidden"] .window-toolbar {
+  padding-left: calc(var(--traffic-lights-inset) - 32px);
+}
+
+/* --- The material of the system (macOS, Windows 11) --- */
+
+:root[data-material="vibrant"],
+:root[data-material="vibrant"] body {
+  background-color: transparent;
+}
+
+:root[data-material="vibrant"] .sidebar,
+:root[data-material="vibrant"] .sidebar-rail,
+:root[data-material="vibrant"] .sidebar-resizer {
+  background-color: transparent;
+}
+
+/* The opaque plane: the terminals, the preview and the toolbar above them. */
+:root[data-material="vibrant"] .main-area,
+:root[data-material="vibrant"] .preview-pane,
+:root[data-material="vibrant"] .window-toolbar {
+  background-color: var(--color-bg);
+}
+
+/* --- Inactive window --- */
+
+/* The selection turns grey while another window has the focus, as in the
+   applications of the system. The terminals do the same through
+   `selectionInactiveBackground`, since xterm.js loses the focus too. */
+:root[data-window-active="false"] .app-shell {
+  --color-selected: var(--color-border);
+}
+
+:root[data-window-active="false"] ::selection {
+  background-color: var(--color-border-strong);
+}
