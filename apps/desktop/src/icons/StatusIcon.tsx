@@ -139,14 +139,14 @@ const SHAPES: Record<IconStatus, ReactNode> = {
   waitingForPermission: (
     <g className="icon-breathe">
       <rect x="1" y="1" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
-      <g stroke="var(--color-attention-text, #0a0a0a)" strokeWidth="1.5">
+      <g stroke="var(--color-attention-text, #18181b)" strokeWidth="1.5">
         <rect
           x="5"
           y="7.5"
           width="6"
           height="4.5"
           rx="1"
-          fill="var(--color-attention-text, #0a0a0a)"
+          fill="var(--color-attention-text, #18181b)"
         />
         <path d="M6.25 7.5V6a1.75 1.75 0 0 1 3.5 0v1.5" />
       </g>
@@ -155,7 +155,7 @@ const SHAPES: Record<IconStatus, ReactNode> = {
   waitingForAuth: (
     <g className="icon-breathe">
       <rect x="1" y="1" width="14" height="14" rx="3.5" fill="currentColor" stroke="none" />
-      <g stroke="var(--color-attention-text, #0a0a0a)" strokeWidth="1.5">
+      <g stroke="var(--color-attention-text, #18181b)" strokeWidth="1.5">
         <circle cx="6" cy="6.5" r="2" />
         <path d="m7.4 7.9 4.1 4.1M9.75 10.25l1.25-1.25M11 11.5l1-1" />
       </g>
@@ -168,7 +168,7 @@ const SHAPES: Record<IconStatus, ReactNode> = {
         fill="currentColor"
         strokeWidth="1"
       />
-      <g fill="var(--color-attention-text, #0a0a0a)" stroke="none">
+      <g fill="var(--color-attention-text, #18181b)" stroke="none">
         <circle cx="5" cy="6.5" r="1.1" />
         <circle cx="8" cy="6.5" r="1.1" />
         <circle cx="11" cy="6.5" r="1.1" />
@@ -184,7 +184,7 @@ const SHAPES: Record<IconStatus, ReactNode> = {
   error: (
     <>
       <path d="M8 1.25 14.75 8 8 14.75 1.25 8Z" fill="currentColor" strokeWidth="1" />
-      <g stroke="var(--color-bg, #0a0a0a)">
+      <g stroke="var(--color-bg, #18181b)">
         <path d="M8 4.75v3.75" />
         <path d="M8 11h.01" strokeWidth="2" />
       </g>

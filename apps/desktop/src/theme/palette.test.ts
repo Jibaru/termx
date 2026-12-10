@@ -3,28 +3,70 @@ import { describe, expect, it } from "vitest";
 import { paletteOf } from "../config/apply";
 import type { ConfigView } from "../lib/ipc";
 import contract from "../lib/ipc.contract.json";
+import darkTheme from "../../../../crates/termx-config/src/themes/termx-dark.toml?raw";
+import lightTheme from "../../../../crates/termx-config/src/themes/termx-light.toml?raw";
 import styles from "../styles.css?raw";
 import { DEFAULT_TERMINAL_THEME } from "../terminal/config";
 import {
   applyPalette,
+  CHANNEL_ROLES,
+  channels,
   CODE_BACKGROUNDS,
+  composite,
   CODE_TEXT_ROLES,
   contrast,
   cssVariable,
   DEFAULT_PALETTE,
   ICON_BACKGROUNDS,
   ICON_ROLES,
+  MATERIAL_ALPHA,
+  type Palette,
   type PaletteRole,
 } from "./palette";
 
 const ROLES = Object.keys(DEFAULT_PALETTE) as PaletteRole[];
 
+/**
+ * A built-in theme of `config.toml`, from its file: the `[ui]` colours, by
+ * role. The contract only carries the theme in effect.
+ */
+const builtIn = (name: "dark" | "light"): Palette => {
+  const source = name === "dark" ? darkTheme : lightTheme;
+  const ui = source.slice(source.indexOf("[ui]"), source.indexOf("[terminal]"));
+  const palette = { ...DEFAULT_PALETTE };
+  for (const [, key = "", value = ""] of ui.matchAll(/^(\w+) = "(#[0-9a-f]{6})"$/gm)) {
+    const role = key.replace(/_([a-z])/g, (_, letter: string) => letter.toUpperCase());
+    expect(role in palette, role).toBe(true);
+    palette[role as PaletteRole] = value;
+  }
+  return palette;
+};
+
+/** How far a colour is from grey: the spread of its channels, 0 to 255. */
+const chroma = (hex: string) => {
+  const values = channels(hex).split(", ").map(Number);
+  return Math.max(...values) - Math.min(...values);
+};
+
 describe("the palette", () => {
+  it("is the built-in termx-dark theme of config.toml", () => {
+    expect(builtIn("dark")).toEqual(DEFAULT_PALETTE);
+    expect(paletteOf((contract.config as unknown as ConfigView).effective.themes.dark)).toEqual(
+      DEFAULT_PALETTE,
+    );
+  });
+
   it("is what styles.css paints with, role for role", () => {
     for (const role of ROLES) {
       expect(styles, `${cssVariable(role)} in styles.css`).toContain(
         `${cssVariable(role)}: ${DEFAULT_PALETTE[role]};`,
       );
+    }
+  });
+
+  it("gives styles.css the channels of the roles it draws at an alpha", () => {
+    for (const role of CHANNEL_ROLES) {
+      expect(styles).toContain(`${cssVariable(role)}-rgb: ${channels(DEFAULT_PALETTE[role])};`);
     }
   });
 
@@ -68,8 +110,7 @@ describe("the palette", () => {
   it.each(["dark", "light"] as const)(
     "keeps code, Markdown and diffs readable in the built-in %s theme of config.toml",
     (name) => {
-      const themes = (contract.config as unknown as ConfigView).effective.themes;
-      const palette = paletteOf(themes[name]);
+      const palette = builtIn(name);
       for (const background of CODE_BACKGROUNDS) {
         for (const role of CODE_TEXT_ROLES) {
           expect(
@@ -107,20 +148,67 @@ describe("the palette", () => {
     expect(contrast(DEFAULT_PALETTE.text, DEFAULT_PALETTE.infoBg)).toBeGreaterThan(4.5);
   });
 
-  it("gives each kind of session and each loud state a colour of its own", () => {
-    const own = ["kindClaude", "kindShell", "kindBackground", "attention", "danger", "success"];
-    const colours = own.map((role) => DEFAULT_PALETTE[role as PaletteRole]);
-    expect(new Set(colours).size).toBe(own.length);
-  });
+  it.each(["dark", "light"] as const)(
+    "has one accent in the built-in %s theme: amber needs the user, red failed, the rest is grey",
+    (name) => {
+      const palette = builtIn(name);
+      // Working and done are the accent.
+      expect(palette.info).toBe(palette.accent);
+      expect(palette.success).toBe(palette.accent);
+      expect(new Set([palette.accent, palette.attention, palette.danger]).size).toBe(3);
+      // Kinds are told apart by their shape; marks without meaning are grey.
+      for (const role of [
+        "kindClaude",
+        "kindShell",
+        "kindBackground",
+        "indicator",
+        "muted",
+      ] as const) {
+        expect(chroma(palette[role]), role).toBeLessThanOrEqual(12);
+      }
+      for (const role of [
+        "bg",
+        "surface",
+        "surfaceRaised",
+        "hover",
+        "text",
+        "textMuted",
+      ] as const) {
+        expect(chroma(palette[role]), role).toBeLessThanOrEqual(12);
+      }
+    },
+  );
 
-  it("is shared with the terminal where the two overlap", () => {
+  it.each(["dark", "light"] as const)(
+    "keeps the secondary label at 4.5:1 on the sidebar material and its fallback, %s",
+    (name) => {
+      const palette = builtIn(name);
+      const alpha = MATERIAL_ALPHA[name];
+      // The material is the surface at an alpha, over the content of the
+      // window or, translucent, over the desktop: as dark as it gets in the
+      // dark appearance, as light in the light one.
+      const backdrops = [palette.bg, name === "dark" ? "#000000" : "#ffffff"];
+      for (const backdrop of backdrops) {
+        const material = composite(palette.surface, alpha, backdrop);
+        expect(
+          contrast(palette.textMuted, material),
+          `on the material over ${backdrop}`,
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(contrast(palette.text, material), `text over ${backdrop}`).toBeGreaterThanOrEqual(
+          4.5,
+        );
+      }
+      expect(
+        contrast(palette.textMuted, palette.surface),
+        "on the fallback",
+      ).toBeGreaterThanOrEqual(4.5);
+    },
+  );
+
+  it("is shared with the terminal where the two overlap: the background and the text", () => {
     expect(DEFAULT_TERMINAL_THEME.background).toBe(DEFAULT_PALETTE.bg);
     expect(DEFAULT_TERMINAL_THEME.foreground).toBe(DEFAULT_PALETTE.text);
-    expect(DEFAULT_TERMINAL_THEME.blue).toBe(DEFAULT_PALETTE.info);
-    expect(DEFAULT_TERMINAL_THEME.brightBlue).toBe(DEFAULT_PALETTE.accent);
-    expect(DEFAULT_TERMINAL_THEME.green).toBe(DEFAULT_PALETTE.success);
-    expect(DEFAULT_TERMINAL_THEME.brightRed).toBe(DEFAULT_PALETTE.danger);
-    expect(DEFAULT_TERMINAL_THEME.selectionBackground).toBe(DEFAULT_PALETTE.accentStrong);
+    expect(DEFAULT_TERMINAL_THEME.cursor).toBe(DEFAULT_PALETTE.text);
   });
 
   it("can be overridden at run time, role by role", () => {
@@ -131,5 +219,6 @@ describe("the palette", () => {
     expect(applied.accent).toBe("#123456");
     expect(root.style.getPropertyValue("--color-accent")).toBe("#123456");
     expect(root.style.getPropertyValue("--color-kind-claude")).toBe(DEFAULT_PALETTE.kindClaude);
+    expect(root.style.getPropertyValue("--color-accent-rgb")).toBe("18, 52, 86");
   });
 });

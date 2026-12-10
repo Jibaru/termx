@@ -26,7 +26,7 @@ const shown = () => workspace([running("s-1")], { layout: singlePane("s-1") });
 describe("config.toml in the window", () => {
   it("applies a change of the file at once: colours, terminals, keys, sidebar", async () => {
     const view = await renderApp(shown());
-    expect(cssVariable("--color-bg")).toBe("#0a0a0a");
+    expect(cssVariable("--color-bg")).toBe("#18181b");
 
     view.editConfig((config) => {
       const light = config.effective.themes.dark;

@@ -101,39 +101,37 @@ export interface TerminalConfig {
 }
 
 /**
- * Dark, neutral and high contrast, on an opaque near-black background.
+ * Graphite: neutral, on the near-black of the window's content
+ * (`theme/palette.ts`), with which it shares its background and its text.
  *
- * The ANSI colours are picked from the xterm 256-colour palette so that they
- * look the same as what programs get when they ask for those indices, and
- * each of them except black keeps a contrast of at least 4.5:1 against the
- * background: blue is colour 31 and bright blue 39, green is 76, red is 196.
- *
- * Where the terminal and the window use the same colour, it comes from the
- * palette of the window (`theme/palette.ts`): the background, the text, the
- * blues, the green and the bright red. They are the same colours as
- * before, now shared.
+ * The ANSI colours are for what programs print, never for the window, and
+ * stay those of the xterm 256-colour palette where they can, so that they
+ * look the same as what programs get when they ask for those indices. Each
+ * of them except black keeps a contrast of at least 4.5:1 against the
+ * background: blue is colour 32 and bright blue 39, green is 76; red is
+ * colour 196 lifted just enough to reach 4.5:1, and bright black is 245.
  */
 export const DEFAULT_TERMINAL_THEME: TerminalTheme = {
   background: DEFAULT_PALETTE.bg,
   foreground: DEFAULT_PALETTE.text,
   cursor: DEFAULT_PALETTE.text,
   cursorAccent: DEFAULT_PALETTE.bg,
-  selectionBackground: DEFAULT_PALETTE.accentStrong,
-  selectionInactiveBackground: "#3a3a3a",
+  selectionBackground: "#264f78",
+  selectionInactiveBackground: "#3a3a40",
   // Lighter than the background, so that "black" text stays visible.
-  black: "#262626",
-  red: "#ff0000",
-  green: DEFAULT_PALETTE.success,
+  black: "#2e2e33",
+  red: "#ff1f1f",
+  green: "#5fd700",
   yellow: "#d7af00",
-  blue: DEFAULT_PALETTE.info,
+  blue: "#0087d7",
   magenta: "#af5fd7",
   cyan: "#00afaf",
   white: "#d0d0d0",
-  brightBlack: "#808080",
-  brightRed: DEFAULT_PALETTE.danger,
+  brightBlack: "#8a8a8a",
+  brightRed: "#ff5f5f",
   brightGreen: "#87ff5f",
   brightYellow: "#ffd75f",
-  brightBlue: DEFAULT_PALETTE.accent,
+  brightBlue: "#00afff",
   brightMagenta: "#d787ff",
   brightCyan: "#5fd7d7",
   brightWhite: "#ffffff",

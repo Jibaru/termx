@@ -52,12 +52,12 @@ describe("the default terminal configuration", () => {
     }
   });
 
-  it("uses the xterm-256 accents: blues 31 and 39, green 76, red 196", () => {
+  it("uses the xterm-256 accents: blues 32 and 39, green 76, bright black 245", () => {
     expect(DEFAULT_TERMINAL_THEME).toMatchObject({
-      blue: "#0087af",
+      blue: "#0087d7",
       brightBlue: "#00afff",
       green: "#5fd700",
-      red: "#ff0000",
+      brightBlack: "#8a8a8a",
     });
   });
 });

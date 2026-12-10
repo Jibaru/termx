@@ -2,17 +2,22 @@
  * The colours of termx, by role: one palette for the window and the
  * terminal, so that the two look like one product.
  *
- * Dark, neutral and high contrast, on an opaque near-black background, with
- * a few saturated accents taken from the xterm 256-colour palette, which is
- * what programs in the terminal draw with: blue 31 and 39, green 76, red 203
- * (the bright red of the terminal), amber 214, magenta 207.
+ * Graphite: neutral greys and a single accent, blue. Amber (`attention`)
+ * means a session needs the user and red (`danger`) that something failed;
+ * nothing else in the window is saturated. The ANSI colours are for what
+ * programs print in the terminal (`terminal/config.ts`), never for the
+ * window.
  *
  * - The CSS custom properties of `styles.css` (`--color-<role>`) hold these
  *   values, for the first paint; `palette.test.ts` keeps the two equal.
- * - The terminal takes its blues, green and bright red from here
- *   (`terminal/config.ts`).
- * - `applyPalette` overrides any of them at run time: that is where the
- *   future `config.toml` plugs in.
+ * - `styles.css` builds its tokens on top of them: the labels
+ *   (`--label`, `--label-2`, `--label-3`), the fills and the materials,
+ *   which take their hierarchy from the alpha of the text colour rather
+ *   than from borders. `applyPalette` sets the channels they need
+ *   (`--color-<role>-rgb`).
+ * - The terminal shares the background and the text (`terminal/config.ts`).
+ * - `applyPalette` overrides any of them at run time, from the theme of
+ *   `config.toml`.
  * - Every colour an icon or a mark is drawn in keeps 3:1 or more against the
  *   sidebar, a selected row and a hovered row, and text 4.5:1; the test
  *   computes it, so an edit cannot break it unnoticed.
@@ -103,70 +108,68 @@ export interface Palette {
 }
 
 export const DEFAULT_PALETTE: Palette = {
-  bg: "#0a0a0a",
-  surface: "#111111",
-  surfaceRaised: "#1a1a1a",
-  hover: "#1c1c1c",
-  selected: "#16273d",
-  border: "#2a2a2a",
-  borderStrong: "#404040",
-  indicator: "#737373",
-  text: "#f5f5f5",
-  textMuted: "#a3a3a3",
+  bg: "#18181b",
+  surface: "#26262a",
+  surfaceRaised: "#2a2a2e",
+  hover: "#313135",
+  selected: "#1c3454",
+  border: "#323236",
+  borderStrong: "#4a4a50",
+  indicator: "#8e8e93",
+  text: "#ececee",
+  textMuted: "#9e9ea5",
 
-  // xterm 39, and 24, the selection colour of the terminal.
-  accent: "#00afff",
-  accentStrong: "#005f87",
-  // xterm 31: the blue of the terminal.
-  info: "#0087af",
-  // xterm 76: the green of the terminal.
-  success: "#5fd700",
-  // xterm 203: the bright red of the terminal; 160 behind white text.
-  danger: "#ff5f5f",
-  dangerStrong: "#d70000",
-  // xterm 214.
-  warning: "#ffaf00",
-  // xterm 207: no other state uses it, so that nothing is mistaken for it.
-  attention: "#ff5fff",
-  attentionText: "#0a0a0a",
-  attentionBg: "#2a0f2a",
-  // xterm 245.
-  muted: "#8a8a8a",
+  // The one accent: a blue a step lighter than the macOS one, which keeps
+  // 4.5:1 as text on every surface.
+  accent: "#3d96ff",
+  accentStrong: "#0a63c9",
+  // Working and done are the accent: one colour for "fine".
+  info: "#3d96ff",
+  success: "#3d96ff",
+  // Failure.
+  danger: "#ff6259",
+  dangerStrong: "#c8281e",
+  // Amber: the session needs the user.
+  warning: "#ff9f0a",
+  attention: "#ff9f0a",
+  attentionText: "#18181b",
+  attentionBg: "#3d3123",
+  muted: "#8e8e93",
 
-  // xterm 215, 249 and 141.
-  kindClaude: "#ffaf5f",
-  kindShell: "#b2b2b2",
-  kindBackground: "#af87ff",
+  // Kinds are told apart by the shape of their icon, not by a colour.
+  kindClaude: "#9a9aa1",
+  kindShell: "#9a9aa1",
+  kindBackground: "#9a9aa1",
 
-  infoBg: "#10213a",
-  warningBg: "#3a2a00",
-  warningText: "#ffe2a0",
-  dangerBg: "#4a0f0f",
-  dangerText: "#ffd2d2",
+  infoBg: "#1b2c42",
+  warningBg: "#3a2b12",
+  warningText: "#ffd9a0",
+  dangerBg: "#401c1c",
+  dangerText: "#ffcdc8",
 
   // Dark tints, so that every colour of code stays readable on them.
-  lineHighlight: "#132536",
-  findMatch: "#2e2600",
-  findMatchActive: "#3d3200",
-  flash: "#182a10",
-  diffAddBg: "#0e2a12",
-  diffDelBg: "#3a1418",
+  lineHighlight: "#1c2a3b",
+  findMatch: "#2a2610",
+  findMatchActive: "#322c0e",
+  flash: "#1c2d1c",
+  diffAddBg: "#153020",
+  diffDelBg: "#3d1c20",
 
   // xterm 117 and 222.
   mdHeading: "#87d7ff",
   mdCode: "#ffd787",
-  mdCodeBg: "#151515",
-  mdQuote: "#5f5f5f",
+  mdCodeBg: "#222226",
+  mdQuote: "#6e6e76",
 
   // xterm 177, 114, 247, 215, 81, 115, 210, 75 and 221.
   syntaxKeyword: "#d787ff",
   syntaxString: "#87d787",
-  syntaxComment: "#9e9e9e",
+  syntaxComment: "#a0a0a8",
   syntaxNumber: "#ffaf5f",
   syntaxFunction: "#5fd7ff",
   syntaxType: "#87d7af",
   syntaxConstant: "#ff8787",
-  syntaxTag: "#5fafff",
+  syntaxTag: "#6fb5ff",
   syntaxAttribute: "#ffd75f",
 };
 
@@ -189,8 +192,49 @@ export function applyPalette(
   for (const role of Object.keys(palette) as PaletteRole[]) {
     target.style.setProperty(cssVariable(role), palette[role]);
   }
+  for (const role of CHANNEL_ROLES) {
+    target.style.setProperty(`${cssVariable(role)}-rgb`, channels(palette[role]));
+  }
   return palette;
 }
+
+/**
+ * The roles `styles.css` also needs as channels (`--color-text-rgb`), to
+ * draw them at an alpha: the sidebar material comes from the surface, the
+ * labels and fills from the text, tints from the accent and the loud
+ * states.
+ */
+export const CHANNEL_ROLES: readonly PaletteRole[] = [
+  "surface",
+  "text",
+  "accent",
+  "attention",
+  "danger",
+];
+
+/** `#rrggbb` as the `r, g, b` that `rgba(var(--x-rgb), 0.5)` takes. */
+export function channels(hex: string): string {
+  return [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16)).join(", ");
+}
+
+/** `colour` drawn at `alpha` over the opaque `background`, as `#rrggbb`. */
+export function composite(colour: string, alpha: number, background: string): string {
+  const parse = (hex: string) =>
+    [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16));
+  const fore = parse(colour);
+  const back = parse(background);
+  return `#${fore
+    .map((value, i) => Math.round(value * alpha + (back[i] ?? 0) * (1 - alpha)))
+    .map((value) => value.toString(16).padStart(2, "0"))
+    .join("")}`;
+}
+
+/**
+ * How opaque the sidebar material is over what is behind the window, by
+ * appearance: `--color-surface` at this alpha. `--color-surface` itself is
+ * its opaque fallback, for a window that is not translucent.
+ */
+export const MATERIAL_ALPHA = { dark: 0.58, light: 0.66 } as const;
 
 /** Relative luminance of a `#rrggbb` colour, as WCAG defines it. */
 export function luminance(hex: string): number {
