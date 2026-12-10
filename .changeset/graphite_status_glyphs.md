@@ -26,7 +26,7 @@ readers. A change of state cross-fades in a fifth of a second; with reduced
 motion the glyphs keep still. A session whose process does not run still
 says so in words ("Exited with code 1", "Not running").
 
-The Claude Code spark is gone from the rows: an agent session is drawn as a
-speech bubble with a prompt where a kind is shown. The icons of the toolbar,
+The Claude Code spark is gone from the rows: a Claude Code session is drawn as
+a window with a prompt and a sparkle where a kind is shown. The icons of the toolbar,
 the footer and the menus are redrawn with one stroke weight and one corner
 radius, in the manner of SF Symbols.
