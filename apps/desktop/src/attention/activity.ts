@@ -196,3 +196,40 @@ export function keepSelection(
   const was = current === null ? -1 : previous.indexOf(current);
   return ids[Math.min(Math.max(was, 0), ids.length - 1)] ?? null;
 }
+
+/**
+ * The entries whose session title, project or message has every word of
+ * `query` (case and accents aside), in the order of `entries`. Without a
+ * query, all of them.
+ */
+export function searchInbox(
+  entries: readonly InboxEntry[],
+  query: string,
+  message: (entry: InboxEntry) => string,
+): InboxEntry[] {
+  const words = fold(query)
+    .split(/\s+/u)
+    .filter((word) => word !== "");
+  if (words.length === 0) return [...entries];
+  return entries.filter((entry) => {
+    const text = fold(`${entry.session.title} ${entry.session.project.name} ${message(entry)}`);
+    return words.every((word) => text.includes(word));
+  });
+}
+
+function fold(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+/** The entries in runs of one reason, as the inbox shows them under headers. */
+export function groupInbox(
+  entries: readonly InboxEntry[],
+): { reason: InboxReason; entries: InboxEntry[] }[] {
+  const groups: { reason: InboxReason; entries: InboxEntry[] }[] = [];
+  for (const entry of entries) {
+    const last = groups.at(-1);
+    if (last?.reason === entry.reason) last.entries.push(entry);
+    else groups.push({ reason: entry.reason, entries: [entry] });
+  }
+  return groups;
+}
