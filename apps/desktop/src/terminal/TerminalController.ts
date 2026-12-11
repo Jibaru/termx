@@ -311,6 +311,8 @@ export class TerminalController implements WebglHolder {
   private sessionSize: { cols: number; rows: number } | null = null;
 
   private readonly pendingInput: PendingInput[] = [];
+  /** When output of the program last reached the screen, in milliseconds since 1970. */
+  private lastOutputAt: number | null = null;
   private writing = false;
 
   private container: HTMLElement | null = null;
@@ -592,6 +594,40 @@ export class TerminalController implements WebglHolder {
   }
 
   /**
+   * The rows on screen now, top to bottom, as text without trailing
+   * spaces: what the user would read in the pane. Never the scrollback.
+   */
+  screenLines(): string[] {
+    const buffer = this.terminal.buffer.active;
+    const lines: string[] = [];
+    for (let row = 0; row < this.terminal.rows; row++) {
+      lines.push(buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "");
+    }
+    return lines;
+  }
+
+  /**
+   * When output of the program last reached the screen (milliseconds since
+   * 1970), or `null` before any did: how long the screen has been still.
+   */
+  outputAt(): number | null {
+    return this.lastOutputAt;
+  }
+
+  /**
+   * Types `keys` into the running program, as if the user pressed them,
+   * behind whatever they typed before. Nothing is sent, and `false` is
+   * returned, unless a process runs: unlike a key pressed in the pane,
+   * this never starts or resumes a session.
+   */
+  typeKeys(keys: string): boolean {
+    if (this.disposed || this.status.kind !== "running" || this.terminalId === null) return false;
+    this.pendingInput.push({ data: keys, binary: false });
+    this.flushInput();
+    return true;
+  }
+
+  /**
    * Releases the terminal. It cannot be used again.
    *
    * The session is not closed: it belongs to the workspace. Whoever wants
@@ -763,6 +799,7 @@ export class TerminalController implements WebglHolder {
     // from the flow control, which exists to bound exactly that.
     this.terminal.write(bytes, () => {
       if (generation !== this.generation) return;
+      this.lastOutputAt = Date.now();
       this.unacknowledged += bytes.length;
       this.acknowledge();
     });

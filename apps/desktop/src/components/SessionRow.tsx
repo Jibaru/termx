@@ -19,10 +19,11 @@ import {
   statusOf,
 } from "../workspace/describe";
 import { isComposing } from "../terminal/keymap";
-import { AgentMessage } from "./AgentMessage";
+import { rowDetail, type RowDetail } from "../workspace/rowDetail";
 import { rowElementId } from "./elementIds";
 import { SessionGlyph } from "./SessionGlyph";
-import { BranchIcon, ResumeIcon, WorktreeIcon } from "../icons/glyphs";
+import { usePermissionPrompt } from "./usePermissionPrompt";
+import { ResumeIcon } from "../icons/glyphs";
 
 export interface SessionRowProps {
   session: Session;
@@ -43,6 +44,11 @@ export interface SessionRowProps {
    * be true; what a program reports itself (`OSC 7501`) always is.
    */
   agentsShown?: boolean;
+  /**
+   * The key that shows this session ("⌘3"), shown at the end of the row
+   * while the user holds the modifier; `null` when it has none.
+   */
+  keyEquivalent?: string | null;
   /** What the row does, the same object for every row and every render. */
   actions: RowActions;
 }
@@ -67,17 +73,26 @@ export interface RowActions {
 }
 
 /**
- * One session in the sidebar.
+ * One session in the sidebar, in the manner of a source list: one line,
  *
  * ```text
- * [glyph] Title, on up to two lines
- *         branch  worktree     status       last activity
- *         what the program says it does, when it says so
+ * [glyph] Title                                  [accessory]
  * ```
  *
- * The glyph carries the whole state (`SessionGlyph`); the status in words
- * is only there while the process does not plainly run ("Exited with code
- * 1", "Not running"), never a "Running" on every row.
+ * and a second only while the session needs the user or failed
+ * (`rowDetail`):
+ *
+ * ```text
+ * [glyph] Title
+ *         Wants to run `pnpm test auth` · now
+ * ```
+ *
+ * The glyph carries the whole state (`SessionGlyph`). The branch, the
+ * worktree, the project and the last activity are in the tooltip and the
+ * accessible name of the row, and in the header of its pane; the time also
+ * shows at the end of the row on hover. While the user holds Cmd (Ctrl
+ * elsewhere) the end of the row shows the key that brings the session to
+ * the front.
  */
 export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const { session, actions } = props;
@@ -85,10 +100,19 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const status = describeState(session);
   const agentState = shownAgent(session.agent, props.agentsShown !== false);
   const agent = viewAgent(agentState);
+  const prompt = usePermissionPrompt(session);
   const branch = session.git ? (session.git.branch ?? session.git.commit) : null;
+  const detail = rowDetail(session, agentState, prompt);
+  // The selected row says where the session is and when it last did
+  // something, in sight of the keyboard: a second line of its own.
+  const meta =
+    detail === null && props.active && !props.renaming
+      ? [branch ? `⎇ ${branch}` : null, relativeTime(now, session.lastActivityAt)]
+          .filter((part) => part !== null)
+          .join(" · ")
+      : null;
   // A restored session termx will not resume offers nothing to resume.
   const dormant = session.state.status === "dormant" && !blocksResume(session);
-  // Loud only for a fresh wait of a session that runs.
   const attention = agentState !== null && isWaiting(session);
   const process = statusOf(session);
 
@@ -97,6 +121,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
     attention ? "needs you" : null,
     KIND_LABELS[session.kind],
     status.label,
+    detail ? detailText(detail, now, true) : null,
     branch ? `branch ${branch}` : null,
     session.git?.worktree ? `worktree ${session.git.worktree}` : null,
     props.showProject ? `project ${session.project.name}` : null,
@@ -105,6 +130,17 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   ]
     .filter((part) => part !== null)
     .join(", ");
+
+  const tooltip = [
+    session.title,
+    props.showProject || session.kind === "background" ? session.project.name : null,
+    branch ? `⎇ ${branch}` : null,
+    session.git?.worktree ? `worktree ${session.git.worktree}` : null,
+    process !== "running" ? status.label : null,
+    `active ${relativeTimeLong(now, session.lastActivityAt)}`,
+  ]
+    .filter((part) => part !== null)
+    .join(" · ");
 
   return (
     <li
@@ -115,12 +151,15 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       aria-label={label}
       tabIndex={props.tabbable ? 0 : -1}
       className="session-row"
+      title={props.renaming ? undefined : tooltip}
       data-testid="session-row"
       data-session-id={session.id}
       data-status={session.state.status}
       data-active={props.active || undefined}
       data-visible={props.visible || undefined}
       data-attention={attention || undefined}
+      data-tall={detail !== null || meta !== null || undefined}
+      data-detail={detail?.kind}
       data-agent-stale={agent?.stale === true || undefined}
       data-drop={props.dropAt ?? undefined}
       draggable={!props.renaming}
@@ -150,8 +189,8 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       }}
       onDragEnd={actions.dragEnd}
     >
-      <div className="row-line">
-        <SessionGlyph session={session} agent={agentState} />
+      <SessionGlyph session={session} agent={agentState} />
+      <span className="row-text">
         {props.renaming ? (
           <RenameInput
             session={session}
@@ -161,70 +200,85 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
             onCancel={actions.cancelRename}
           />
         ) : (
-          <span className="row-title" dir="auto" title={session.title}>
+          <span
+            className="row-title"
+            dir="auto"
+            data-mono={session.kind === "background" || undefined}
+          >
             {session.title}
           </span>
         )}
-      </div>
-      <div className="row-line row-meta">
-        {props.showProject && <span className="row-project">{session.project.name}</span>}
-        {branch !== null && (
-          <span className="row-branch" title={`Branch ${branch}`}>
-            <BranchIcon />
-            <span className="row-branch-name">{branch}</span>
+        {meta !== null && (
+          <span className="row-detail" data-kind="meta" data-testid="row-meta">
+            {meta}
           </span>
         )}
-        {session.git?.worktree && (
+        {detail && (
           <span
-            className="row-worktree"
-            data-testid="worktree-marker"
-            title={`Worktree ${session.git.worktree}`}
+            className="row-detail"
+            data-kind={detail.kind}
+            data-testid={detail.kind === "failed" ? "session-status" : "row-detail"}
           >
-            <WorktreeIcon size={12} />
-            {session.git.worktree}
+            {detail.text}
+            {detail.code !== null && (
+              <>
+                {" "}
+                <code className="row-detail-code" dir="auto">
+                  {detail.code}
+                </code>
+              </>
+            )}
+            {detail.since !== null && (
+              <span className="row-detail-time"> · {relativeTime(now, detail.since)}</span>
+            )}
           </span>
         )}
-        {process !== "running" && (
-          <span
-            className="row-status"
-            data-tone={status.tone}
-            data-testid="session-status"
-            title={status.detail ?? status.label}
-          >
-            {status.label}
-          </span>
+      </span>
+      <span className="row-accessory">
+        <span className="row-accessory-default">
+          {dormant && (
+            <button
+              type="button"
+              className="row-resume"
+              tabIndex={-1}
+              data-testid="row-resume"
+              aria-label={`Resume ${session.title}`}
+              onClick={(event) => {
+                event.stopPropagation();
+                actions.resume(session.id);
+              }}
+            >
+              <ResumeIcon size={12} />
+              Resume
+            </button>
+          )}
+          {!dormant && (
+            <time
+              className="row-time"
+              dateTime={new Date(session.lastActivityAt).toISOString()}
+              aria-hidden="true"
+            >
+              {relativeTime(now, session.lastActivityAt)}
+            </time>
+          )}
+        </span>
+        {props.keyEquivalent && (
+          <kbd className="row-keyeq" data-testid="row-key-equivalent" aria-hidden="true">
+            {props.keyEquivalent}
+          </kbd>
         )}
-        {dormant && (
-          <button
-            type="button"
-            className="row-resume"
-            tabIndex={-1}
-            data-testid="row-resume"
-            onClick={(event) => {
-              event.stopPropagation();
-              actions.resume(session.id);
-            }}
-          >
-            <ResumeIcon size={12} />
-            Resume
-          </button>
-        )}
-        <time
-          className="row-time"
-          dateTime={new Date(session.lastActivityAt).toISOString()}
-          title={`Last activity ${new Date(session.lastActivityAt).toLocaleString()}`}
-        >
-          {relativeTime(now, session.lastActivityAt)}
-        </time>
-      </div>
-      {agent?.message != null && !agent.stale && (
-        <div className="row-line row-agent">
-          <AgentMessage agent={agentState} />
-        </div>
-      )}
+      </span>
     </li>
   );
 });
+
+/** The second line in words: "Wants to run pnpm test · 3m". */
+function detailText(detail: RowDetail, now: number, long = false): string {
+  const parts = [detail.code === null ? detail.text : `${detail.text} ${detail.code}`];
+  if (detail.since !== null)
+    parts.push(long ? relativeTimeLong(now, detail.since) : relativeTime(now, detail.since));
+  return parts.join(" · ");
+}
 
 function RenameInput({
   session,

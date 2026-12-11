@@ -462,11 +462,11 @@ describe("the changes view", () => {
     ],
   };
 
-  it("lists the changed files of the session's repository, from the header of its pane", async () => {
+  it("lists the changed files of the session's repository, from the toolbar", async () => {
     const preview = fakePreview({ changes });
     const app = await renderApp(workspace([running]), { preview });
 
-    fireEvent.click(screen.getByTestId("pane-changes"));
+    fireEvent.click(screen.getByTestId("toolbar-changes"));
     await flush();
 
     expect(app.preview.callsOf("gitRepoChanges")).toEqual([{ sessionId: "s-1" }]);

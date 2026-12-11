@@ -29,8 +29,8 @@ open-source terminal built around that problem:
 - **Every session in one sidebar**, grouped by project, with a readable title,
   its Git branch and what its agent is doing.
 - **It tells you who is waiting.** A session that waits for your permission or
-  your answer is marked, listed under **Needs you** and notified, and one key
-  takes you to it.
+  your answer shows in the attention island of the toolbar and is notified;
+  allow or deny a command from there, or press one key to go to it.
 - **See what Claude changed without leaving.** File paths in the terminal are
   links: rest the pointer on one for a quick look, and a preview pane shows the
   file, the PDF or its diff.
@@ -211,13 +211,20 @@ sessions at once.
 
 ### Know which session needs you
 
-<img src="docs/assets/readme/attention.gif" alt="A session asks for permission: it turns amber, joins Needs you, and one click opens it" width="100%">
+<img src="docs/assets/readme/attention.gif" alt="A session asks for permission: the attention island names the command, and Allow answers it" width="100%">
 
-When a session starts to wait for your permission or your answer, its row turns
-amber and it joins **Needs you** at the top of the sidebar, the one that has
-waited longest first. <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>A</kbd>
-(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) goes to it; pressed again, to
-the next.
+When a session starts to wait for your permission or your answer, the
+attention island in the middle of the toolbar names it and what it wants
+("wants to run `pnpm test auth`"), and its row in the sidebar grows a second
+line that says so. The island shows the session that has waited longest, with
+a count of the others; click it for the list of all of them. For a permission
+prompt of Claude Code, the list shows the whole prompt and offers **Deny**,
+**Always Allow…** and **Allow**: termx types the key of that option into the
+session, as you would, and only if the prompt on screen is still the one shown
+(see [the attention island](docs/claude-code.md#the-attention-island)).
+<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>A</kbd>
+(<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) goes to the session; pressed
+again, to the next.
 
 If you are not looking at it, termx sends one desktop notification after a
 couple of seconds, so a permission you grant at once does not notify. Several

@@ -51,8 +51,11 @@ function row(id: string): HTMLElement {
   return element;
 }
 
+/** The sessions the attention island counts, the one it names first. */
 function queueIds(): string[] {
-  return screen.queryAllByTestId("attention-item").map((item) => item.dataset.sessionId ?? "");
+  return (screen.queryByTestId("attention-island")?.dataset.sessions ?? "")
+    .split(" ")
+    .filter((id) => id !== "");
 }
 
 function press(init: KeyboardEventInit) {
@@ -216,19 +219,21 @@ describe("agent states in the sidebar", () => {
     const slot = within(row("s-1")).getByTestId("agent-slot");
     expect(slot).toHaveAttribute("data-status", "waitingForAuth");
     expect(row("s-1")).toHaveAttribute("data-attention", "true");
-    expect(within(row("s-1")).getByTestId("agent-message")).toHaveTextContent(
-      "brew: Password required to install updates",
+    // The second line is termx's words, never the program's.
+    expect(within(row("s-1")).getByTestId("row-detail")).toHaveTextContent(
+      /^Waiting for you to sign in · /,
     );
+    expect(row("s-1")).not.toHaveTextContent("Password required");
     const pane = screen.getByTestId("pane");
     expect(within(pane).getByTestId("pane-agent")).toHaveAttribute("data-status", "waitingForAuth");
-    expect(within(pane).getByTestId("pane-agent-message")).toHaveTextContent(
+    expect(screen.getByTestId("toolbar-agent-message")).toHaveTextContent(
       "Password required to install updates",
     );
-    expect(screen.getByTestId("attention-queue")).toBeInTheDocument();
+    expect(screen.getByTestId("attention-island")).toBeInTheDocument();
   });
 });
 
-describe("the attention queue", () => {
+describe("the attention island", () => {
   it("lists the sessions that wait, the longest first, and follows the deltas", async () => {
     const view = await renderApp(
       workspace([
@@ -238,36 +243,64 @@ describe("the attention queue", () => {
       ]),
     );
 
-    const queue = screen.getByTestId("attention-queue");
-    expect(within(queue).getByRole("heading")).toHaveTextContent("Needs you (2)");
+    const island = screen.getByTestId("attention-island");
+    expect(island).toHaveTextContent(/^Task s-3needs your permission\+1$/);
+    expect(within(island).getByTestId("attention-island-more")).toHaveTextContent("+1");
     expect(queueIds()).toEqual(["s-3", "s-1"]);
 
     view.update(claude("s-2", { agent: agent("waitingForInput", 5) }));
     expect(queueIds()).toEqual(["s-3", "s-2", "s-1"]);
+    expect(screen.getByTestId("attention-island-more")).toHaveTextContent("+2");
 
     view.update(claude("s-3", { agent: agent("working") }));
     expect(queueIds()).toEqual(["s-2", "s-1"]);
+    expect(screen.getByTestId("attention-island")).toHaveTextContent(
+      /^Task s-2is waiting for your answer\+1$/,
+    );
 
     view.update(
       claude("s-1", { agent: agent("done") }),
       claude("s-2", { agent: agent("waitingForInput", 5, true) }),
     );
-    expect(screen.queryByTestId("attention-queue")).toBeNull();
+    // Nothing waits: no island.
+    expect(screen.queryByTestId("attention-island")).toBeNull();
   });
 
-  it("shows a session when its item is clicked, or chosen with the keyboard", async () => {
+  it("opens the list of what waits, and shows a session from it", async () => {
     const view = await renderApp(
       workspace([claude("s-1"), claude("s-2", { agent: agent("waitingForInput", 1) })]),
     );
 
-    const [item] = screen.getAllByTestId("attention-item");
+    const button = screen.getByTestId("attention-island-button");
+    expect(button).toHaveAccessibleName("Waiting for you: Task s-2 is waiting for your answer");
+    expect(button).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("aria-expanded", "true");
+    const popover = screen.getByRole("dialog", { name: "Waiting for You" });
+    const [item] = within(popover).getAllByTestId("waiting-item");
     if (!item) throw new Error("no item");
-    expect(item.tagName).toBe("BUTTON");
-    expect(item).toHaveAccessibleName("Task s-2, app: Waiting for input · 1 min");
-    fireEvent.click(item);
+    expect(item).toHaveTextContent("Task s-2");
+    // The popover takes the keyboard itself, on no button.
+    expect(popover).toHaveFocus();
+    expect(within(item).getByTestId("waiting-reply")).toHaveClass("push-button-default");
+    fireEvent.click(within(item).getByTestId("waiting-open"));
     await flush();
 
     expect(view.callsOf("showSession")).toEqual([[1, "s-2"]]);
+    expect(screen.queryByTestId("waiting-popover")).toBeNull();
+  });
+
+  it("closes with Escape and gives the focus back to the island", async () => {
+    await renderApp(workspace([claude("s-1", { agent: agent("waitingForAuth", 1) })]));
+
+    const button = screen.getByTestId("attention-island-button");
+    fireEvent.click(button);
+    const popover = screen.getByTestId("waiting-popover");
+    expect(popover).toHaveFocus();
+    fireEvent.keyDown(popover, { key: "Escape" });
+
+    expect(screen.queryByTestId("waiting-popover")).toBeNull();
+    expect(button).toHaveFocus();
   });
 });
 

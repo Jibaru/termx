@@ -9,10 +9,17 @@ import {
 } from "react";
 
 import { filterSidebar } from "../attention/activity";
-import { agentShown, isWaiting } from "../attention/agent";
+import { needsUser } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
-import { useAgentsReported, useShortcut, useUi, useWorkbench } from "../workspace/context";
+import { shortcutOf, type CommandId } from "../keybindings/keybindings";
+import {
+  useAgentsReported,
+  useShortcut,
+  useUi,
+  useWorkbench,
+  useWorkbenchContext,
+} from "../workspace/context";
 import { blocksResume, isLive, resumeAlternative } from "../workspace/describe";
 import { buildSidebar, dropIndex } from "../workspace/grouping";
 import { sessionOfPane, visibleSessions } from "../workspace/layoutTree";
@@ -20,6 +27,7 @@ import { ChevronIcon, PlusIcon } from "../icons/glyphs";
 import { Menu, type MenuItem } from "./Menu";
 import { groupElementId, rowElementId } from "./elementIds";
 import { type RowActions, SessionRow } from "./SessionRow";
+import { useModifierHold } from "./useModifierHold";
 
 /** What the sidebar says when a filter leaves nothing to show. */
 const EMPTY_FILTER: Record<"waiting" | "working" | "finished", string> = {
@@ -63,6 +71,8 @@ interface DropMark {
  */
 export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const workbench = useWorkbench();
+  const { bindings, platform } = useWorkbenchContext();
+  const hinting = useModifierHold(platform);
   const ui = useUi();
   const agentsShown = useAgentsReported();
   const filter = ui.activityFilter;
@@ -92,6 +102,24 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   };
 
   const active = sessionOfPane(workspace.layout, workspace.layout.focused);
+
+  // The key of each of the first nine sessions, in the order the "go to
+  // session n" bindings count them (the whole sidebar, whatever is
+  // collapsed or filtered out).
+  const keyEquivalents = useMemo(() => {
+    const keys = new Map<SessionId, string>();
+    buildSidebar(workspace)
+      .order.slice(0, 9)
+      .forEach((id, index) => {
+        const key = shortcutOf(
+          bindings,
+          `jumpToSession${String(index + 1)}` as CommandId,
+          platform,
+        );
+        if (key !== null) keys.set(id, key);
+      });
+    return keys;
+  }, [workspace, bindings, platform]);
   const visible = visibleSessions(workspace.layout);
 
   const sections = useMemo(() => {
@@ -522,6 +550,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         dropAt={drop?.target === key ? drop.position : null}
         showProject={showProject}
         agentsShown={agentsShown}
+        keyEquivalent={keyEquivalents.get(session.id) ?? null}
         actions={rowActions}
       />
     );
@@ -543,6 +572,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         aria-label="Sessions"
         className="session-tree"
         data-testid="session-tree"
+        data-hints={hinting || undefined}
         onKeyDown={onKeyDown}
       >
         {sections.map((section) => {
@@ -550,9 +580,8 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
           const key = `g:${section.key}`;
           const isBackground = section.key === BACKGROUND;
           const first = section.sessions[0];
-          const waiting = section.sessions.filter(
-            (each) => isWaiting(each) && agentShown(each.agent, agentsShown),
-          ).length;
+          // The same sessions the island lists.
+          const waiting = section.sessions.filter((each) => needsUser(each, agentsShown)).length;
           const sessionCount = `${String(section.sessions.length)} session${
             section.sessions.length === 1 ? "" : "s"
           }`;
@@ -598,7 +627,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
                 }}
                 onDragEnd={endDrag}
               >
-                <ChevronIcon className="group-chevron" />
+                <ChevronIcon className="group-chevron" size={12} />
                 <span className="group-name" dir="auto" title={section.title}>
                   {section.name}
                 </span>
@@ -614,9 +643,6 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
                     {waiting}
                   </span>
                 )}
-                <span className="group-count" aria-hidden="true">
-                  {section.sessions.length}
-                </span>
                 {!isBackground && first && (
                   <button
                     type="button"

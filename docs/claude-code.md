@@ -197,6 +197,63 @@ in `[alerts]` of `config.toml` or **Settings › Alerts**:
 `alerts.done_notify` with `alerts.error_notify`, with a warning, and the next
 change made from termx moves them in the file. They are deprecated.
 
+### The attention island
+
+While a session waits for you, the toolbar shows the **attention island**:
+the session that has waited longest, what it wants, and how many others wait
+(`+2`). Click it for **Waiting for You**, the list of all of them:
+
+- a **permission**: the whole prompt, exactly as Claude Code shows it in the
+  session (what is asked, every line of the command, the question and the
+  options), with **Deny**, **Always Allow…** and **Allow**. **Always Allow…**
+  is there only when Claude Code offers "Yes, and don't ask again…"; it shows
+  those exact words and asks you to confirm.
+- a **question**: **Open Session** and **Reply…**, which puts the keyboard in
+  the session.
+- a **sign-in**: **Open Session**.
+
+The list opens with the keyboard on itself, not on a button: <kbd>Tab</kbd>
+goes to the buttons, <kbd>Escape</kbd> closes it. **Allow**, **Always
+Allow…** and its confirmation are disabled for a second after the list opens
+or the prompt changes, and while the screen of the session is still changing;
+a held <kbd>Return</kbd> does nothing.
+
+How Allow and Deny work: the hooks of the plugin say that Claude Code waits for
+a permission, never what it asks (they send no tool input, which can hold
+secrets). termx reads what it asks from the screen of the session, where you
+would read it, and answers by typing the number of the option you chose
+(`1` for Yes, the number of "don't ask again" or of No), as you would in the
+pane. It does so only:
+
+- for a wait reported by the hooks of the plugin, never one a program
+  reports about itself (`OSC 7501`);
+- when the whole prompt can be read and bounded: a box with sides (or a rule
+  across the whole width of the screen, with no other rule under it) whose
+  every row belongs to it, what is asked, the
+  question, and numbered options among which a Yes and a No. A line inside
+  the command, such as `---` in a heredoc, never passes for the top of the
+  box; a row the terminal wrapped, or a command too long to show whole, means
+  no Allow at all;
+- when the screen changed since about when the wait was reported (a prompt
+  that was there before the wait is not its prompt), and has been still for a
+  moment;
+- after reading the screen again when you click, and finding the same prompt,
+  every row of it, that you were shown. If it changed, or is gone, nothing is
+  typed: termx brings the session to the front and says so.
+
+A prompt termx cannot read (another layout of a future Claude Code, a window
+too narrow for the box) offers **Open Session** instead. Nothing is ever
+answered without your click, or <kbd>Return</kbd> on a button you went to.
+
+**A limit to know.** The hooks reach termx with a ticket that termx puts in
+the environment of the session (`TERMX_TICKET`), so every program started in
+that session inherits it. A program you run there could therefore report a
+wait for a permission as if it were Claude Code, and draw something that looks
+like its prompt. termx shows you exactly what is on the screen and types only
+the key of the option you pick, into that session, so such a program can at
+most get the key you chose; but read the prompt in the list before you allow
+it, as you would in the terminal.
+
 ### Activity
 
 **Activity** (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd>,

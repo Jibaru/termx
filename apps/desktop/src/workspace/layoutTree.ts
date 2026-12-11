@@ -88,3 +88,12 @@ export function neighbourPane(root: LayoutNode, from: number, direction: Directi
   }
   return best?.id ?? null;
 }
+
+/** What the layout control shows as chosen. */
+export type LayoutKind = "single" | "right" | "down";
+
+/** The layout of the main area, as the segmented control shows it. */
+export function layoutKind(root: LayoutNode): LayoutKind {
+  if (root.type === "pane") return "single";
+  return root.direction === "row" ? "right" : "down";
+}

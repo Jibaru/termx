@@ -11,6 +11,7 @@ import { loadFonts } from "./theme/fonts";
 import "./theme/fonts.css";
 import "./styles.css";
 import "./styles/glyphs.css";
+import "./styles/toolbar.css";
 
 const container = document.getElementById("root");
 if (!container) {

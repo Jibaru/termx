@@ -42,6 +42,7 @@ import { UpdateBanner } from "./components/UpdateBanner";
 import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
 import { UndoToast } from "./components/UndoToast";
+import { Toolbar } from "./components/Toolbar";
 import {
   type Binding,
   COMMAND_LABELS,
@@ -310,6 +311,13 @@ function Window() {
     [workbench, showSidebar, sidebarVisible, focusSidebar, focusPreview],
   );
 
+  // The selection of the sidebar turns grey while another window has the focus.
+  const subscribeFocus = useCallback(
+    (listener: () => void) => workbench.focus.subscribe(listener),
+    [workbench],
+  );
+  const windowFocused = useSyncExternalStore(subscribeFocus, () => workbench.focus.focused());
+
   const runFromPalette = useCallback(
     (command: CommandId) => {
       run(command, null);
@@ -384,6 +392,7 @@ function Window() {
       className="app-shell"
       data-sidebar={sidebarVisible ? "visible" : "hidden"}
       data-preview={preview.visible ? "visible" : "hidden"}
+      data-window-focused={windowFocused}
       style={shellStyle}
     >
       {sidebarVisible ? (
@@ -428,6 +437,7 @@ function Window() {
         </nav>
       )}
       <main className="main-area" aria-label="Terminals">
+        <Toolbar run={runFromPalette} />
         <UpdateBanner />
         <ConfigBanner />
         <McpConfirmBanner />

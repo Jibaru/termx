@@ -102,6 +102,12 @@
 
 /* In a row of the sidebar, the glyph sits on the first line of the title. */
 .session-row .session-glyph {
-  align-self: flex-start;
+  align-self: center;
+  justify-self: center;
+}
+
+/* A row with a second line keeps its glyph on the line of the title. */
+.session-row[data-tall] .session-glyph {
+  align-self: start;
   margin-top: 1px;
 }

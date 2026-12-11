@@ -1665,3 +1665,32 @@ describe("a change of the configuration", () => {
     expect(clipboard.writes).toEqual([]);
   });
 });
+
+describe("answering a prompt from the window", () => {
+  it("reads the rows on screen, not the scrollback", async () => {
+    const { controller, terminal } = await attached();
+    terminal.rows = 3;
+    terminal.buffer.active.baseY = 2;
+    terminal.screen = ["one", "two", "three"];
+
+    expect(controller.screenLines()).toEqual(["one", "two", "three"]);
+  });
+
+  it("types keys into the running program, behind what the user typed", async () => {
+    const { controller, terminal, writes } = await attached();
+
+    terminal.type("a");
+    expect(controller.typeKeys("1")).toBe(true);
+    await writes[0]?.done();
+    expect(writes.map((write) => write.data)).toEqual(["a", "1"]);
+  });
+
+  it("never starts or resumes a session to type them", async () => {
+    const { controller, create, writes } = await attached({ leaveStarting: true });
+
+    expect(controller.typeKeys("1")).toBe(false);
+    await create.started();
+    await settle();
+    expect(writes).toEqual([]);
+  });
+});

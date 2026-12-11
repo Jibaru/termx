@@ -71,7 +71,17 @@ function session(spec: SessionSpec, index: number): Session {
 
 export function agentState(status: AgentStatus, since = Date.now()): Session["agent"] {
   const waits = status !== "working" && status !== "unknown";
-  return { status, since, waitingSince: waits ? since : null, stale: false };
+  return {
+    status,
+    since,
+    waitingSince: waits ? since : null,
+    stale: false,
+    source: "hooks",
+    progress: null,
+    message: null,
+    app: null,
+    seen: false,
+  };
 }
 
 const SPECS: SessionSpec[] = [

@@ -1,7 +1,6 @@
 import { useShortcut, useWorkbench, useWorkspaceState, withShortcut } from "../workspace/context";
 import { ActivityFilterChip } from "./ActivityFilterChip";
-import { AttentionQueue } from "./AttentionQueue";
-import { PlusIcon, SidebarIcon } from "../icons/glyphs";
+import { PlusCircleIcon, SidebarIcon } from "../icons/glyphs";
 import { SessionTree } from "./SessionTree";
 import { SidebarFooter } from "./SidebarFooter";
 
@@ -10,10 +9,13 @@ interface SidebarProps {
 }
 
 /**
- * Left region: the sessions, grouped by project, with the button that
- * starts a new one. The footer names the application, says where the
- * Claude Code integration stands, and holds the notifications and the
- * diagnostics actions.
+ * Left region, a source list: the sessions, grouped by project, and "New
+ * Session" at the bottom, as in Notes. The footer under it names the
+ * application, says where the Claude Code integration stands, and holds
+ * the notifications and the diagnostics actions.
+ *
+ * What needs the user is in the attention island of the toolbar; the rows
+ * of the sessions that wait grow a second line that says why.
  */
 export function Sidebar({ onHide }: SidebarProps) {
   const workbench = useWorkbench();
@@ -23,21 +25,11 @@ export function Sidebar({ onHide }: SidebarProps) {
 
   return (
     <aside className="sidebar" aria-label="Sessions" data-testid="sidebar">
-      <header className="sidebar-header">
-        <h2 className="sidebar-title">Sessions</h2>
+      <header className="sidebar-header" data-tauri-drag-region>
+        <h2 className="sidebar-title visually-hidden">Sessions</h2>
         <button
           type="button"
-          className="icon-button"
-          data-testid="new-session-button"
-          aria-label={withShortcut("New session", newShortcut)}
-          title={withShortcut("New session", newShortcut)}
-          onClick={workbench.openNewSessionDialog}
-        >
-          <PlusIcon />
-        </button>
-        <button
-          type="button"
-          className="icon-button"
+          className="toolbar-button sidebar-toggle"
           aria-label={withShortcut("Hide the sidebar", hideShortcut)}
           title={withShortcut("Hide the sidebar", hideShortcut)}
           onClick={onHide}
@@ -46,7 +38,6 @@ export function Sidebar({ onHide }: SidebarProps) {
         </button>
       </header>
       {state.status === "ready" && <ActivityFilterChip workspace={state.workspace} />}
-      {state.status === "ready" && <AttentionQueue workspace={state.workspace} />}
       <div className="sidebar-sessions">
         {state.status === "ready" && state.workspace.sessions.length > 0 && (
           <SessionTree workspace={state.workspace} />
@@ -60,6 +51,17 @@ export function Sidebar({ onHide }: SidebarProps) {
           </p>
         )}
       </div>
+      <button
+        type="button"
+        className="sidebar-new-session"
+        data-testid="new-session-button"
+        aria-label={withShortcut("New Session", newShortcut)}
+        title={withShortcut("New Session", newShortcut)}
+        onClick={workbench.openNewSessionDialog}
+      >
+        <PlusCircleIcon />
+        <span>New Session</span>
+      </button>
       <SidebarFooter />
     </aside>
   );

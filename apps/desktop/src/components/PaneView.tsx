@@ -19,17 +19,9 @@ import {
 } from "../workspace/describe";
 import { buildSidebar } from "../workspace/grouping";
 import { visibleSessions } from "../workspace/layoutTree";
-import {
-  BranchIcon,
-  ChangesIcon,
-  CloseIcon,
-  ResumeIcon,
-  SplitDownIcon,
-  SplitRightIcon,
-} from "../icons/glyphs";
+import { CloseIcon, ResumeIcon } from "../icons/glyphs";
 import { KindIcon } from "../icons/KindIcon";
 import { StatusIcon } from "../icons/StatusIcon";
-import { AgentMessage } from "./AgentMessage";
 import { SessionGlyph } from "./SessionGlyph";
 import { TerminalView } from "./TerminalView";
 
@@ -52,10 +44,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
   const ui = useUi();
   const session =
     sessionId === null ? undefined : workspace.sessions.find((each) => each.id === sessionId);
-  const splitRight = useShortcut("splitRight");
-  const splitDown = useShortcut("splitDown");
   const closePane = useShortcut("closePane");
-  const openChanges = useShortcut("openChanges");
   const controller = session ? workbench.terminals.controllerFor(session) : undefined;
   const terminalConfig = useTerminalConfig();
   const agentsShown = useAgentsReported();
@@ -82,6 +71,9 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
         void workbench.focusPane(pane);
       }}
     >
+      {/* With one pane, the toolbar is its header (this one is hidden by
+          styles.css); in a split, each pane keeps a slim one: its session
+          and that session's glyph. */}
       <header className="pane-header">
         {session ? (
           <>
@@ -89,62 +81,12 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
             <span className="pane-title" dir="auto" title={session.title}>
               {session.title}
             </span>
-            {session.git?.branch && (
-              <span className="pane-branch">
-                <BranchIcon />
-                {session.git.branch}
-              </span>
-            )}
-            {statusOf(session) !== "running" && (
-              <span className="row-status" data-tone={describeState(session).tone}>
-                {describeState(session).label}
-              </span>
-            )}
-            <AgentMessage agent={agent} testId="pane-agent-message" />
           </>
         ) : (
           <span className="pane-title pane-title-empty">Empty pane</span>
         )}
-        <span className="pane-actions">
-          {session?.git && (
-            <button
-              type="button"
-              className="icon-button"
-              data-testid="pane-changes"
-              aria-label={withShortcut("Show the changes of this repository", openChanges)}
-              title={withShortcut("Show the changes of this repository", openChanges)}
-              onClick={() => {
-                workbench.openChanges(session.id);
-              }}
-            >
-              <ChangesIcon />
-            </button>
-          )}
-          <button
-            type="button"
-            className="icon-button"
-            data-testid="pane-split-right"
-            aria-label={withShortcut("Split right", splitRight)}
-            title={withShortcut("Split right", splitRight)}
-            onClick={() => {
-              void workbench.focusPane(pane).then(() => workbench.split("row"));
-            }}
-          >
-            <SplitRightIcon />
-          </button>
-          <button
-            type="button"
-            className="icon-button"
-            data-testid="pane-split-down"
-            aria-label={withShortcut("Split down", splitDown)}
-            title={withShortcut("Split down", splitDown)}
-            onClick={() => {
-              void workbench.focusPane(pane).then(() => workbench.split("column"));
-            }}
-          >
-            <SplitDownIcon />
-          </button>
-          {!alone && (
+        {!alone && (
+          <span className="pane-actions">
             <button
               type="button"
               className="icon-button"
@@ -158,8 +100,8 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
             >
               <CloseIcon />
             </button>
-          )}
-        </span>
+          </span>
+        )}
       </header>
       <div className="pane-body">
         {session && controller ? (
