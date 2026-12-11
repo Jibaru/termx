@@ -11,11 +11,11 @@ import { viewAgent } from "../attention/agent";
 import {
   type PermissionChoice,
   type PermissionOption,
-  type PermissionPrompt,
-  toolName,
+  type ReadPrompt,
 } from "../attention/permissionPrompt";
 import { StatusIcon } from "../icons/StatusIcon";
 import type { Session } from "../lib/ipc";
+import { useArmed } from "../lib/useArmed";
 import { springIn } from "../theme/motion";
 import { useNow } from "../workspace/clock";
 import { useShortcut, useWorkbench } from "../workspace/context";
@@ -35,20 +35,21 @@ interface WaitingPopoverProps {
 
 /**
  * "Waiting for You": every session that needs the user, from the island,
- * in a popover with an arrow that springs from it. A dialog, not modal:
- * it opens with the focus on the default button of the first session,
- * closes with Escape (the focus goes back to the island), a press
- * elsewhere, or the focus leaving it.
+ * in a popover with an arrow that springs from it. A dialog, not modal: it
+ * opens with the focus on itself, on no button, and closes with Escape
+ * (the focus goes back to the island), a press elsewhere, or the focus
+ * leaving it.
  *
- * - A permission shows what is asked, as the session's screen shows it,
- *   with Deny, Always Allow… (when Claude Code offers "don't ask again")
- *   and Allow, the default button: Return presses it.
+ * - A permission shows the whole prompt, exactly as the session's screen
+ *   shows it, with Deny, Always Allow… (when Claude Code offers "don't ask
+ *   again") and Allow. Allow and Always Allow are disabled for a moment
+ *   after the popover opens or the prompt changes (`PermissionRequest`).
  * - A question offers Open Session and Reply….
  * - A sign-in offers Open Session.
  *
- * Nothing is answered without a click or Return on a button, and an answer
- * is only typed if the session still shows the prompt that was shown here
- * (`Workbench.answerPermission`).
+ * Nothing is answered without a click, or Return on a button the user went
+ * to, and an answer is only typed if the session still shows the prompt
+ * that was shown here (`Workbench.answerPermission`).
  */
 export function WaitingPopover({ id, queue, anchor, container, onClose }: WaitingPopoverProps) {
   const workbench = useWorkbench();
@@ -65,7 +66,10 @@ export function WaitingPopover({ id, queue, anchor, container, onClose }: Waitin
     const element = box.current;
     if (!element) return;
     springIn(element);
-    (element.querySelector<HTMLElement>("[data-default]") ?? element).focus();
+    // The popover takes the keyboard, on no button: Return answers nothing
+    // until the user goes to a button (Tab), and Allow, which stays disabled
+    // for a moment, is never pressed by a Return meant for something else.
+    element.focus();
   }, []);
 
   // The focused button went away (it was answered, or the list changed
@@ -93,13 +97,19 @@ export function WaitingPopover({ id, queue, anchor, container, onClose }: Waitin
     anchor.current?.focus();
   };
 
-  // Return presses the default button because it has the focus when the
-  // popover opens; Escape closes it from anywhere in it.
+  // Escape closes it from anywhere in it. A held Return (its repeats) does
+  // nothing: an answer takes a press of its own.
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
     event.stopPropagation();
     dismiss();
+  };
+  const onKeyDownCapture = (event: KeyboardEvent) => {
+    if (event.key === "Enter" && event.repeat) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
   };
 
   return (
@@ -112,6 +122,7 @@ export function WaitingPopover({ id, queue, anchor, container, onClose }: Waitin
       data-testid="waiting-popover"
       tabIndex={-1}
       onKeyDown={onKeyDown}
+      onKeyDownCapture={onKeyDownCapture}
       onBlur={(event) => {
         const to = event.relatedTarget as Node | null;
         if (to === null) return;
@@ -274,8 +285,14 @@ function OtherWait({
 }
 
 /**
- * A permission prompt read from the screen of the session: what is asked,
- * exactly as Claude Code shows it, and the buttons that answer it.
+ * A permission prompt read from the screen of the session: the whole of it,
+ * exactly as Claude Code shows it (what the answer is compared with when
+ * the screen is read again), and the buttons that answer it.
+ *
+ * Allow, Always Allow… and its confirmation stay disabled for
+ * `ARMING_DELAY_MS` after the popover opens, after the prompt changes, and
+ * until the screen has been still for `SETTLE_MS`, so that a click or a
+ * Return meant for something else never answers it.
  */
 function PermissionRequest({
   session,
@@ -284,7 +301,7 @@ function PermissionRequest({
   onOpen,
 }: {
   session: Session;
-  prompt: PermissionPrompt;
+  prompt: ReadPrompt;
   first: boolean;
   onOpen: () => void;
 }) {
@@ -292,11 +309,13 @@ function PermissionRequest({
   const [confirmAlways, setConfirmAlways] = useState(false);
   const [sent, setSent] = useState<PermissionOption | null>(null);
   const [busy, setBusy] = useState(false);
+  const armed = useArmed(prompt.settled ? prompt.signature : `unsettled\u0000${prompt.signature}`);
   const optionOf = (choice: PermissionChoice) =>
     prompt.options.find((option) => option.choice === choice);
   const always = optionOf("always");
   const allow = optionOf("allow");
   const deny = optionOf("deny");
+  const waitTitle = "Read the request first: this button is ready in a moment.";
 
   const answer = async (choice: PermissionChoice) => {
     if (busy) return;
@@ -309,14 +328,14 @@ function PermissionRequest({
 
   return (
     <>
-      <div className="waiting-request" data-testid="waiting-request">
-        <span className="waiting-request-tool">{toolName(prompt)}</span>
-        {prompt.detail !== null && (
-          <code className="waiting-request-detail" dir="auto" data-testid="waiting-request-detail">
-            {prompt.detail}
-          </code>
-        )}
-      </div>
+      <pre
+        className="waiting-request"
+        data-testid="waiting-request"
+        tabIndex={0}
+        aria-label={`What Claude Code asks: ${prompt.text}`}
+      >
+        {prompt.text}
+      </pre>
       {sent ? (
         <p className="waiting-item-text" role="status" data-testid="waiting-sent">
           Answered “{sent.label}”.
@@ -341,8 +360,8 @@ function PermissionRequest({
               className="push-button push-button-default"
               data-default={first || undefined}
               data-testid="waiting-always-confirm-button"
-              disabled={busy}
-              title={`Answers “${always.label}” in the session`}
+              disabled={busy || !armed}
+              title={armed ? `Answers “${always.label}” in the session` : waitTitle}
               onClick={() => void answer("always")}
             >
               Always Allow
@@ -368,8 +387,8 @@ function PermissionRequest({
               type="button"
               className="push-button"
               data-testid="waiting-always"
-              disabled={busy}
-              title={`Shows what “${always.label}” allows, to confirm it`}
+              disabled={busy || !armed}
+              title={armed ? `Shows what “${always.label}” allows, to confirm it` : waitTitle}
               onClick={() => {
                 setConfirmAlways(true);
               }}
@@ -383,13 +402,10 @@ function PermissionRequest({
               className="push-button push-button-default"
               data-default={first || undefined}
               data-testid="waiting-allow"
-              disabled={busy}
-              title={`Answers “${allow.label}” in the session`}
-              aria-label={
-                prompt.detail === null
-                  ? `Allow: ${prompt.tool}`
-                  : `Allow ${toolName(prompt)}: ${prompt.detail}`
-              }
+              data-armed={armed || undefined}
+              disabled={busy || !armed}
+              title={armed ? `Answers “${allow.label}” in the session` : waitTitle}
+              aria-label={`Allow: ${prompt.summary ?? prompt.tool}`}
               onClick={() => void answer("allow")}
             >
               Allow

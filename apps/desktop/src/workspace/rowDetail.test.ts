@@ -66,12 +66,12 @@ describe("the second line of a row", () => {
     expect(rowDetail(permission, permission.agent, prompt)).toEqual({
       kind: "permission",
       text: "Wants to run",
-      code: "pnpm test auth",
+      code: "pnpm test auth …",
       since: 5_000,
     });
     expect(islandWhat(permission, prompt)).toEqual({
       text: "wants to run",
-      code: "pnpm test auth",
+      code: "pnpm test auth …",
     });
     expect(islandWhat(permission, null)).toEqual({ text: "needs your permission", code: null });
   });

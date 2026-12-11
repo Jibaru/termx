@@ -55,38 +55,63 @@ export interface PermissionOption {
 export interface PermissionPrompt {
   /** What is asked, in Claude Code's words: "Bash command", "Edit file". */
   tool: string;
-  /** The command or the file, on its first line, when the prompt shows one. */
-  detail: string | null;
+  /**
+   * Every row of the prompt between what is asked and the question: the
+   * command or the file on as many rows as it takes, and the description,
+   * as the screen shows them (cleaned, common indentation removed).
+   */
+  body: string[];
+  /**
+   * The first row of `body`, for one line (a row of the sidebar, the
+   * island), ending in "…" when there is more; `null` without a body.
+   */
+  summary: string | null;
   /** The question: "Do you want to proceed?". */
   question: string;
   /** The options the window can answer with, in their order. */
   options: PermissionOption[];
-  /** The same for the same prompt read twice, different for another one. */
+  /**
+   * The whole prompt as the screen shows it, from under the top of its box
+   * to its last option, cleaned: what the popover shows, and what is
+   * compared when the screen is read again.
+   */
+  text: string;
+  /** The same for the same prompt read twice, different for another one: `text`. */
   signature: string;
 }
 
-/** The longest text kept from the screen. */
-const MAX_TEXT = 240;
-/** At most this many rows of the dialog above its question are read. */
-const MAX_HEADER_ROWS = 14;
+/** The longest row kept; a longer one is not a prompt the window can show whole. */
+const MAX_ROW = 400;
+/** At most this many rows between the top of the box and the question. */
+const MAX_HEADER_ROWS = 24;
 /** A prompt with more than this many rows below its options is history, not a prompt. */
 const MAX_TRAILING_ROWS = 4;
+/** The longest summary, before its "…". */
+const MAX_SUMMARY = 160;
 
 const QUESTION = /^Do you want to .{1,120}\?$/;
 const OPTION = /^(?:[❯›>▶]\s*)?([1-9])[.)]\s+(.+)$/;
-const BORDER = /^[\s─━═╭╮╰╯┌┐└┘╔╗╚╝-]{3,}$/;
+/** The top of a box: corners and a rule of box-drawing characters, nothing else. */
+const BOX_TOP = /^\s*╭─{3,}╮$/;
+const BOX_BOTTOM = /^\s*╰─{3,}╯$/;
+/** A row inside a box: a side, then the content, then a side. */
+const BOX_ROW = /^\s*│(.*)│$/;
+/** A rule across the screen, from its first column, above a prompt drawn without sides. */
+const RULE = /^[─━]{10,}$/;
 
 /**
  * `text` as plain words to show: no control characters, no characters that
  * change the direction of text or hide themselves, spaces collapsed, cut to
  * a sensible length. Rendered as text, never as markup.
  */
-export function cleanText(text: string, max = MAX_TEXT): string {
-  const plain = Array.from(text, (char) => (isHidden(char.codePointAt(0) ?? 0) ? "" : char))
-    .join("")
-    .replace(/\s+/g, " ")
-    .trim();
+export function cleanText(text: string, max = 240): string {
+  const plain = stripHidden(text).replace(/\s+/g, " ").trim();
   return plain.length > max ? `${plain.slice(0, max - 1)}…` : plain;
+}
+
+/** `text` without the characters `isHidden` names; spaces are kept. */
+function stripHidden(text: string): string {
+  return Array.from(text, (char) => (isHidden(char.codePointAt(0) ?? 0) ? "" : char)).join("");
 }
 
 /**
@@ -104,14 +129,6 @@ function isHidden(code: number): boolean {
   );
 }
 
-/** A row of the screen without the sides of the box Claude Code draws around a dialog. */
-function unbox(row: string): string {
-  return row
-    .replace(/^\s*[│┃║|]\s?/, "")
-    .replace(/\s*[│┃║|]\s*$/, "")
-    .trimEnd();
-}
-
 function classify(label: string): PermissionChoice | null {
   if (/^yes,? and don[’']?t ask again\b/i.test(label)) return "always";
   if (/^yes,? allow all\b.*\bduring this session\b/i.test(label)) return "always";
@@ -120,17 +137,47 @@ function classify(label: string): PermissionChoice | null {
   return null;
 }
 
+/** The content of `row` of a box, or `null` when it is not a row of a box. */
+function insideBox(row: string): string | null {
+  const match = BOX_ROW.exec(row.trimEnd());
+  return match ? (match[1] ?? "").replace(/^ /, "").trimEnd() : null;
+}
+
+/** Rows without their common indentation, and without blank rows at either end. */
+function dedent(rows: string[]): string[] {
+  let first = 0;
+  let last = rows.length - 1;
+  while (first <= last && (rows[first] ?? "").trim() === "") first++;
+  while (last >= first && (rows[last] ?? "").trim() === "") last--;
+  const kept = rows.slice(first, last + 1);
+  const indent = Math.min(
+    ...kept.filter((row) => row.trim() !== "").map((row) => /^ */.exec(row)?.[0].length ?? 0),
+  );
+  return kept.map((row) => (row.trim() === "" ? "" : row.slice(indent)));
+}
+
 /**
  * The permission prompt at the bottom of `rows` (the screen of a session,
- * top to bottom), or `null` when there is none, or it does not read as one
- * the window can answer.
+ * top to bottom), or `null` when there is none, or it cannot be read whole
+ * and bounded with confidence: then the window offers no answer at all,
+ * rather than one for something the user was not shown.
+ *
+ * Two layouts are read: a box with sides (`╭─╮`, `│ … │`, `╰─╯`), whose
+ * every row from its top to its last option must have both sides; and a
+ * rule across the screen from its first column, under which every row of
+ * the prompt is indented or blank. A line inside the prompt (a heredoc, a
+ * `---`) can therefore never pass for the top of the box.
  */
-export function parsePermissionPrompt(rows: readonly string[]): PermissionPrompt | null {
-  const lines = rows.map(unbox);
+export function parsePermissionPrompt(screen: readonly string[]): PermissionPrompt | null {
+  const raw = screen.map((row) => stripHidden(row).trimEnd());
+  if (raw.some((row) => row.length > MAX_ROW)) return null;
+  // Where the question and the options are, read through a box's sides if any.
+  const loose = raw.map((row) => insideBox(row) ?? row);
+
   // The last question on screen: a prompt is drawn at the bottom.
   let question = -1;
-  for (let i = lines.length - 1; i >= 0; i--) {
-    if (QUESTION.test((lines[i] ?? "").trim())) {
+  for (let i = loose.length - 1; i >= 0; i--) {
+    if (QUESTION.test((loose[i] ?? "").trim())) {
       question = i;
       break;
     }
@@ -139,8 +186,8 @@ export function parsePermissionPrompt(rows: readonly string[]): PermissionPrompt
 
   const options: { key: string; label: string }[] = [];
   let end = question + 1;
-  for (; end < lines.length; end++) {
-    const match = OPTION.exec((lines[end] ?? "").trim());
+  for (; end < loose.length; end++) {
+    const match = OPTION.exec((loose[end] ?? "").trim());
     if (!match) break;
     const key = match[1] ?? "";
     // Numbered 1, 2, 3… in order, or it is not a list of options.
@@ -148,23 +195,43 @@ export function parsePermissionPrompt(rows: readonly string[]): PermissionPrompt
     options.push({ key, label: cleanText(match[2] ?? "") });
   }
   if (options.length < 2) return null;
-  const trailing = lines.slice(end).filter((line) => line.trim() !== "" && !BORDER.test(line));
+  const trailing = raw
+    .slice(end)
+    .filter((row) => row.trim() !== "" && !BOX_BOTTOM.test(row) && insideBox(row)?.trim() !== "");
   if (trailing.length > MAX_TRAILING_ROWS) return null;
 
-  // Above the question, up to the top of the box: what is asked.
-  // Without the top of the box in sight, what is asked cannot be told
-  // apart from what was printed before: no prompt, rather than a wrong one.
-  const header: string[] = [];
-  let top = false;
-  for (let i = question - 1; i >= 0 && question - i <= MAX_HEADER_ROWS; i--) {
-    const line = lines[i] ?? "";
-    if (BORDER.test(line)) {
-      top = true;
+  // Up from the question to the top of the box, within MAX_HEADER_ROWS.
+  let top = -1;
+  for (let i = question - 1; i >= 0 && question - i <= MAX_HEADER_ROWS + 1; i--) {
+    const row = raw[i] ?? "";
+    if (BOX_TOP.test(row) || RULE.test(row)) {
+      top = i;
       break;
     }
-    if (line.trim() !== "") header.unshift(cleanText(line));
   }
-  if (!top || header.length === 0) return null;
+  if (top < 0) return null;
+  const boxed = BOX_TOP.test(raw[top] ?? "");
+
+  // Every row of the prompt, from under the top to the last option, must
+  // belong to it: the content of a box row, or an indented or blank row
+  // under a rule. A row that does not (one the terminal wrapped, text that
+  // is not the prompt's) means the prompt cannot be bounded.
+  const rows: string[] = [];
+  for (let i = top + 1; i < end; i++) {
+    const row = raw[i] ?? "";
+    if (boxed) {
+      const content = insideBox(row);
+      if (content === null) return null;
+      rows.push(content);
+    } else {
+      if (row !== "" && !row.startsWith(" ")) return null;
+      rows.push(row);
+    }
+  }
+  const header = dedent(rows.slice(0, question - top - 1));
+  const tool = (header[0] ?? "").trim();
+  if (tool === "") return null;
+  const body = dedent(header.slice(1));
 
   const answerable: PermissionOption[] = [];
   const seen = new Set<PermissionChoice>();
@@ -177,15 +244,18 @@ export function parsePermissionPrompt(rows: readonly string[]): PermissionPrompt
   }
   if (!seen.has("allow") || !seen.has("deny")) return null;
 
-  const tool = header[0] ?? "";
-  const detail = header[1] ?? null;
-  const asked = cleanText(lines[question] ?? "");
+  const first = body[0] === undefined ? null : cleanText(body[0], MAX_SUMMARY);
+  const summary =
+    first === null ? null : body.length > 1 && !first.endsWith("…") ? `${first} …` : first;
+  const text = dedent(rows).join("\n");
   return {
     tool,
-    detail,
-    question: asked,
+    body,
+    summary,
+    question: cleanText(loose[question] ?? ""),
     options: answerable,
-    signature: [tool, detail ?? "", asked, ...options.map((o) => `${o.key}.${o.label}`)].join("\n"),
+    text,
+    signature: text,
   };
 }
 
@@ -194,12 +264,29 @@ export function toolName(prompt: PermissionPrompt): string {
   return prompt.tool.replace(/\s+command$/i, "");
 }
 
+/** How long the screen must be still before a prompt on it may be answered. */
+export const SETTLE_MS = 300;
+/**
+ * How long before the wait was reported the screen may have last changed:
+ * the hook and the drawing of the prompt race, by little. A screen that has
+ * been still since long before the wait shows a prompt that is not its.
+ */
+export const ORDER_SLACK_MS = 2000;
+
 /** What the window reads and types, by session. Tests replace it. */
 export interface PermissionTarget {
   /** The rows on screen of the session, or `null` without a terminal. */
   screen: (session: Session) => readonly string[] | null;
+  /** When the screen of the session last changed (ms since 1970), or `null`. */
+  changedAt: (session: Session) => number | null;
   /** Types `keys` into the session; `false` if nothing was sent. */
   type: (session: Session, keys: string) => boolean;
+}
+
+/** A prompt on screen, with whether it may be answered yet. */
+export interface ReadPrompt extends PermissionPrompt {
+  /** The screen has been still for `SETTLE_MS`: the prompt may be answered. */
+  settled: boolean;
 }
 
 /**
@@ -217,23 +304,37 @@ export function canAnswer(session: Session): boolean {
   );
 }
 
-/** The prompt of `session`, when the window may answer it and it is on screen. */
-export function readPrompt(session: Session, target: PermissionTarget): PermissionPrompt | null {
+/**
+ * The prompt of `session`, when the window may answer it and it is on
+ * screen: only if the screen changed since about when the wait was
+ * reported (the prompt came with the wait, it was not there before it).
+ */
+export function readPrompt(
+  session: Session,
+  target: PermissionTarget,
+  now = Date.now(),
+): ReadPrompt | null {
   if (!canAnswer(session)) return null;
   const screen = target.screen(session);
-  return screen ? parsePermissionPrompt(screen) : null;
+  const changedAt = target.changedAt(session);
+  const since = session.agent?.waitingSince ?? null;
+  if (!screen || changedAt === null || since === null) return null;
+  if (changedAt < since - ORDER_SLACK_MS) return null;
+  const prompt = parsePermissionPrompt(screen);
+  return prompt ? { ...prompt, settled: now - changedAt >= SETTLE_MS } : null;
 }
 
 /**
  * What became of an answer: `sent` (the key was typed), `changed` (the
- * prompt on screen is no longer the one shown, or it is gone) or
- * `unavailable` (the session no longer waits, or has no such option).
+ * prompt on screen is no longer the one shown, it is gone, or the screen
+ * is still changing) or `unavailable` (the session no longer waits, or the
+ * prompt has no such option).
  */
 export type AnswerResult = "sent" | "changed" | "unavailable";
 
 /**
  * Answers the prompt of `session` with `choice`, if it is still `expected`,
- * the prompt the user was shown.
+ * the prompt the user was shown, and the screen is still.
  */
 export function answerPrompt(
   session: Session,
@@ -243,7 +344,7 @@ export function answerPrompt(
 ): AnswerResult {
   if (!canAnswer(session)) return "unavailable";
   const now = readPrompt(session, target);
-  if (now?.signature !== expected.signature) return "changed";
+  if (now?.signature !== expected.signature || !now.settled) return "changed";
   const option = now.options.find((each) => each.choice === choice);
   if (!option) return "unavailable";
   return target.type(session, option.key) ? "sent" : "unavailable";

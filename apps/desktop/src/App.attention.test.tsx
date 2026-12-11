@@ -226,7 +226,7 @@ describe("agent states in the sidebar", () => {
     expect(row("s-1")).not.toHaveTextContent("Password required");
     const pane = screen.getByTestId("pane");
     expect(within(pane).getByTestId("pane-agent")).toHaveAttribute("data-status", "waitingForAuth");
-    expect(within(pane).getByTestId("pane-agent-message")).toHaveTextContent(
+    expect(screen.getByTestId("toolbar-agent-message")).toHaveTextContent(
       "Password required to install updates",
     );
     expect(screen.getByTestId("attention-island")).toBeInTheDocument();
@@ -280,8 +280,9 @@ describe("the attention island", () => {
     const [item] = within(popover).getAllByTestId("waiting-item");
     if (!item) throw new Error("no item");
     expect(item).toHaveTextContent("Task s-2");
-    // A question: Reply… is the default button, and has the focus.
-    expect(within(item).getByTestId("waiting-reply")).toHaveFocus();
+    // The popover takes the keyboard itself, on no button.
+    expect(popover).toHaveFocus();
+    expect(within(item).getByTestId("waiting-reply")).toHaveClass("push-button-default");
     fireEvent.click(within(item).getByTestId("waiting-open"));
     await flush();
 
@@ -295,8 +296,8 @@ describe("the attention island", () => {
     const button = screen.getByTestId("attention-island-button");
     fireEvent.click(button);
     const popover = screen.getByTestId("waiting-popover");
-    expect(within(popover).getByTestId("waiting-open")).toHaveFocus();
-    fireEvent.keyDown(within(popover).getByTestId("waiting-open"), { key: "Escape" });
+    expect(popover).toHaveFocus();
+    fireEvent.keyDown(popover, { key: "Escape" });
 
     expect(screen.queryByTestId("waiting-popover")).toBeNull();
     expect(button).toHaveFocus();

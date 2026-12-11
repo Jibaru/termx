@@ -45,8 +45,8 @@ export function rowDetail(
     const since = view.waitingSince ?? view.since;
     switch (view.icon) {
       case "waitingForPermission":
-        return prompt?.detail
-          ? { kind: "permission", text: permissionVerb(prompt), code: prompt.detail, since }
+        return prompt?.summary
+          ? { kind: "permission", text: permissionVerb(prompt), code: prompt.summary, since }
           : { kind: "permission", text: "Needs your permission", code: null, since };
       case "waitingForAuth":
         return { kind: "auth", text: "Waiting for you to sign in", code: null, since };
@@ -76,8 +76,8 @@ export function islandWhat(
   const view = viewAgent(session.agent);
   switch (view?.icon) {
     case "waitingForPermission":
-      return prompt?.detail
-        ? { text: permissionVerb(prompt).replace(/^Wants/, "wants"), code: prompt.detail }
+      return prompt?.summary
+        ? { text: permissionVerb(prompt).replace(/^Wants/, "wants"), code: prompt.summary }
         : { text: "needs your permission", code: null };
     case "waitingForAuth":
       return { text: "wants you to sign in", code: null };

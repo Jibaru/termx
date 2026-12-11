@@ -7,6 +7,7 @@ import {
   type PermissionChoice,
   type PermissionPrompt,
   type PermissionTarget,
+  type ReadPrompt,
   readPrompt,
 } from "../attention/permissionPrompt";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
@@ -241,6 +242,7 @@ export class Workbench {
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     this.permissions = options.permissions ?? {
       screen: (session) => terminals.get(session.id)?.screenLines() ?? null,
+      changedAt: (session) => terminals.get(session.id)?.outputAt() ?? null,
       type: (session, keys) => terminals.get(session.id)?.typeKeys(keys) ?? false,
     };
     terminals.setLinkHost(this.links);
@@ -858,7 +860,7 @@ export class Workbench {
    * The permission prompt `id` shows, when the window may answer it (see
    * `attention/permissionPrompt.ts`), or `null`.
    */
-  permissionPrompt = (id: SessionId): PermissionPrompt | null => {
+  permissionPrompt = (id: SessionId): ReadPrompt | null => {
     const session = this.session(id);
     return session ? readPrompt(session, this.permissions) : null;
   };

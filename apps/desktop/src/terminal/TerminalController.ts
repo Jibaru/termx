@@ -311,6 +311,8 @@ export class TerminalController implements WebglHolder {
   private sessionSize: { cols: number; rows: number } | null = null;
 
   private readonly pendingInput: PendingInput[] = [];
+  /** When output of the program last reached the screen, in milliseconds since 1970. */
+  private lastOutputAt: number | null = null;
   private writing = false;
 
   private container: HTMLElement | null = null;
@@ -605,6 +607,14 @@ export class TerminalController implements WebglHolder {
   }
 
   /**
+   * When output of the program last reached the screen (milliseconds since
+   * 1970), or `null` before any did: how long the screen has been still.
+   */
+  outputAt(): number | null {
+    return this.lastOutputAt;
+  }
+
+  /**
    * Types `keys` into the running program, as if the user pressed them,
    * behind whatever they typed before. Nothing is sent, and `false` is
    * returned, unless a process runs: unlike a key pressed in the pane,
@@ -789,6 +799,7 @@ export class TerminalController implements WebglHolder {
     // from the flow control, which exists to bound exactly that.
     this.terminal.write(bytes, () => {
       if (generation !== this.generation) return;
+      this.lastOutputAt = Date.now();
       this.unacknowledged += bytes.length;
       this.acknowledge();
     });
