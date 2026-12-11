@@ -333,3 +333,112 @@ export function ChevronDownIcon(props: GlyphProps) {
     </Glyph>
   );
 }
+
+// --- The sections of the settings -----------------------------------------
+
+/** The settings: a gear. */
+export function GearIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="gear" {...props}>
+      <circle cx="8" cy="8" r="2.1" />
+      <path d="M8 1.65v1.9M8 12.45v1.9M1.65 8h1.9M12.45 8h1.9M3.5 3.5l1.35 1.35M11.15 11.15l1.35 1.35M3.5 12.5l1.35-1.35M11.15 4.85l1.35-1.35" />
+      <circle cx="8" cy="8" r="4.6" />
+    </Glyph>
+  );
+}
+
+/** Key bindings: a keyboard. */
+export function KeyboardIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="keyboard" {...props}>
+      <rect x="1.65" y="3.65" width="12.7" height="8.7" rx="2.4" />
+      <path d="M4.4 6.5h.01M6.8 6.5h.01M9.2 6.5h.01M11.6 6.5h.01M5.4 9.6h5.2" />
+    </Glyph>
+  );
+}
+
+/** A terminal or a shell: a window with a prompt. */
+export function TerminalIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="terminal" {...props}>
+      {WINDOW}
+      <path d="m4.6 6.3 1.9 1.7-1.9 1.7M8.2 10.1h3" />
+    </Glyph>
+  );
+}
+
+/** Type: a capital A. */
+export function TextIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="text" {...props}>
+      <path d="M3.2 13.35 8 2.65l4.8 10.7M5 9.5h6" />
+    </Glyph>
+  );
+}
+
+/** Appearance: a circle half filled. */
+export function AppearanceIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="appearance" {...props}>
+      <circle cx="8" cy="8" r="6.35" />
+      <path d="M8 1.65a6.35 6.35 0 0 1 0 12.7Z" fill="currentColor" />
+    </Glyph>
+  );
+}
+
+/** Claude Code: a four-pointed spark. */
+export function SparkIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="spark" {...props}>
+      <path d="M8 1.65c.5 3.35 1.65 4.85 5.35 6.35C9.65 9.5 8.5 11 8 14.35 7.5 11 6.35 9.5 2.65 8 6.35 6.5 7.5 5 8 1.65Z" />
+    </Glyph>
+  );
+}
+
+/** The editor: a pencil. */
+export function PencilIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="pencil" {...props}>
+      <path d="M10.6 2.6a1.6 1.6 0 0 1 2.3 0l.5.5a1.6 1.6 0 0 1 0 2.3L5.6 13.2l-3.3.5.5-3.3Z" />
+      <path d="m9.4 3.8 2.8 2.8" />
+    </Glyph>
+  );
+}
+
+/** Tools for Claude: a plug. */
+export function PlugIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="plug" {...props}>
+      <path d="M5.6 1.65v3M10.4 1.65v3M3.9 4.65h8.2v2.2a4.1 4.1 0 0 1-8.2 0Z" />
+      <path d="M8 10.95v3.4" />
+    </Glyph>
+  );
+}
+
+/** The log: lines of a list. */
+export function ListIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="list" {...props}>
+      <path d="M5.4 4h8.95M5.4 8h8.95M5.4 12h8.95M1.9 4h.01M1.9 8h.01M1.9 12h.01" />
+    </Glyph>
+  );
+}
+
+/** Sessions: windows stacked. */
+export function StackIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="stack" {...props}>
+      <rect x="1.65" y="5.15" width="10.2" height="9.2" rx="2.4" />
+      <path d="M4.4 2.9a1.25 1.25 0 0 1 1.25-1.25h6.45a2.25 2.25 0 0 1 2.25 2.25v6.45a1.25 1.25 0 0 1-1.25 1.25" />
+    </Glyph>
+  );
+}
+
+/** The chevrons of a pop-up button: one up, one down. */
+export function ChevronUpDownIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="chevron-up-down" {...props}>
+      <path d="m4.75 6 3.25-3.25L11.25 6M4.75 10 8 13.25 11.25 10" />
+    </Glyph>
+  );
+}
