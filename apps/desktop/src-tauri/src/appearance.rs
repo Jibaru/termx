@@ -84,30 +84,45 @@ pub enum TitleBar {
 /// The material of the system behind the window.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Backdrop {
-    /// The sidebar material of macOS, which follows the active state of the
-    /// window.
+    /// Liquid Glass (macOS 26 and later): an `NSGlassEffectView` with
+    /// rounded corners behind the floating sidebar only, sized to the frame
+    /// the page reports (see `glass`). The rest of the window is painted by
+    /// the page.
+    Glass,
+    /// The sidebar material of macOS 15 and earlier (`NSVisualEffectView`
+    /// behind the whole window), which follows the active state of the
+    /// window. The page paints everything but the sidebar.
     Sidebar,
     /// Mica, on Windows 11.
     Mica,
 }
 
 impl Backdrop {
-    /// The window effects of Tauri that show this material.
+    /// The window effects of Tauri that show this material: none for
+    /// Liquid Glass, which termx puts behind the sidebar itself, since
+    /// Tauri's covers the whole window.
     #[must_use]
-    pub fn effects(self) -> WindowEffectsConfig {
+    pub fn effects(self) -> Option<WindowEffectsConfig> {
         let (effect, state) = match self {
+            Self::Glass => return None,
             Self::Sidebar => (Effect::Sidebar, Some(EffectState::FollowsWindowActiveState)),
             Self::Mica => (Effect::Mica, None),
         };
-        WindowEffectsConfig {
+        Some(WindowEffectsConfig {
             effects: vec![effect],
             state,
             radius: None,
             color: None,
             interactive: false,
-        }
+        })
     }
 }
+
+/// How far the floating sidebar of macOS is from the edges of the window,
+/// and the radius of its corners, in points: `--sidebar-inset` and
+/// `--sidebar-radius` in `styles/window.css`.
+pub const SIDEBAR_INSET: f64 = 8.0;
+pub const SIDEBAR_RADIUS: f64 = 12.0;
 
 /// How the window is created on a platform. Fixed for the life of the
 /// window: a window cannot become transparent later.
@@ -122,16 +137,28 @@ pub struct WindowPlan {
     pub backdrop: Option<Backdrop>,
 }
 
-/// What the window of `platform` is made of. `windows_build` is the build
-/// number of Windows, where it is known.
+/// What the window of `platform` is made of, without Liquid Glass: see
+/// [`plan_for`].
 #[must_use]
 pub fn plan(platform: Platform, windows_build: Option<u32>) -> WindowPlan {
+    plan_for(platform, windows_build, false)
+}
+
+/// What the window of `platform` is made of. `windows_build` is the build
+/// number of Windows, where it is known; `liquid_glass` whether macOS has
+/// Liquid Glass (26 and later).
+#[must_use]
+pub fn plan_for(platform: Platform, windows_build: Option<u32>, liquid_glass: bool) -> WindowPlan {
     match platform {
         Platform::Macos => WindowPlan {
             platform,
             transparent: true,
             title_bar: TitleBar::Overlay,
-            backdrop: Some(Backdrop::Sidebar),
+            backdrop: Some(if liquid_glass {
+                Backdrop::Glass
+            } else {
+                Backdrop::Sidebar
+            }),
         },
         // An unknown build is taken as Windows 10: opaque is always safe.
         Platform::Windows if windows_build.is_some_and(|build| build >= MICA_MIN_BUILD) => {
@@ -255,7 +282,11 @@ impl AppearanceState {
     #[must_use]
     pub fn start() -> Self {
         Self::new(
-            plan(Platform::current(), crate::terminal::windows_build_number()),
+            plan_for(
+                Platform::current(),
+                crate::terminal::windows_build_number(),
+                crate::glass::available(),
+            ),
             read_accessibility(),
         )
     }
@@ -353,7 +384,7 @@ pub fn window_config(
         });
     }
     config.window_effects = match (plan.backdrop, material) {
-        (Some(backdrop), Material::Vibrant) => Some(backdrop.effects()),
+        (Some(backdrop), Material::Vibrant) => backdrop.effects(),
         _ => None,
     };
     config
@@ -427,7 +458,13 @@ pub fn apply_material<R: Runtime>(
     let Some(backdrop) = plan.backdrop else {
         return;
     };
-    let effects = (material == Material::Vibrant).then(|| backdrop.effects());
+    if backdrop == Backdrop::Glass {
+        crate::glass::set_visible(window, material == Material::Vibrant);
+        return;
+    }
+    let effects = (material == Material::Vibrant)
+        .then(|| backdrop.effects())
+        .flatten();
     // Always `Ok` in Tauri 2.12.
     let _ = window.set_effects(effects);
 }
@@ -622,6 +659,37 @@ mod tests {
         assert_eq!(plan.title_bar, TitleBar::Overlay);
         assert_eq!(plan.backdrop, Some(Backdrop::Sidebar));
         assert_eq!(material(&plan, NONE), Material::Vibrant);
+    }
+
+    #[test]
+    fn macos_26_puts_liquid_glass_behind_the_sidebar_only() {
+        let plan = plan_for(Platform::Macos, None, true);
+        assert!(plan.transparent);
+        assert_eq!(plan.title_bar, TitleBar::Overlay);
+        assert_eq!(plan.backdrop, Some(Backdrop::Glass));
+        assert_eq!(material(&plan, NONE), Material::Vibrant);
+        // No window-wide effect: the glass is sized to the sidebar.
+        let config = window_config(&conf_window(), &plan, Material::Vibrant, None);
+        assert!(config.window_effects.is_none());
+        assert!(config.transparent);
+        // Reduce transparency and Increase contrast still win.
+        let reduced = with(Accessibility {
+            reduce_transparency: true,
+            increase_contrast: false,
+        });
+        assert_eq!(material(&plan, reduced), Material::Opaque);
+    }
+
+    #[test]
+    fn liquid_glass_is_only_for_macos() {
+        for platform in [Platform::Windows, Platform::Linux] {
+            let plan = plan_for(platform, Some(22_631), true);
+            assert_ne!(plan.backdrop, Some(Backdrop::Glass), "{platform:?}");
+        }
+        assert_eq!(
+            plan_for(Platform::Macos, None, false).backdrop,
+            Some(Backdrop::Sidebar)
+        );
     }
 
     #[test]
@@ -840,10 +908,14 @@ mod tests {
 
     #[test]
     fn the_backdrops_ask_for_the_right_effects() {
-        let sidebar = Backdrop::Sidebar.effects();
+        assert_eq!(Backdrop::Glass.effects(), None);
+        let sidebar = Backdrop::Sidebar.effects().unwrap();
         assert_eq!(sidebar.effects, vec![Effect::Sidebar]);
         assert_eq!(sidebar.state, Some(EffectState::FollowsWindowActiveState));
-        assert_eq!(Backdrop::Mica.effects().effects, vec![Effect::Mica]);
+        assert_eq!(
+            Backdrop::Mica.effects().unwrap().effects,
+            vec![Effect::Mica]
+        );
     }
 
     #[test]

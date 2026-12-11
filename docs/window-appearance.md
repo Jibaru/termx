@@ -8,24 +8,36 @@ and as fast to draw as in an opaque window.
 
 | Platform                          | Title bar                                              | Behind the sidebar       | Terminals |
 | --------------------------------- | ------------------------------------------------------ | ------------------------ | --------- |
-| macOS                             | None: the traffic lights sit in the top of the sidebar | The sidebar material     | Opaque    |
+| macOS 26 and later                | None: the traffic lights sit in the top of the sidebar | Liquid Glass             | Opaque    |
+| macOS 15 and earlier              | None: the traffic lights sit in the top of the sidebar | The sidebar material     | Opaque    |
 | Windows 11 (build 22000 or later) | The title bar of Windows, with its caption buttons     | Mica                     | Opaque    |
 | Windows 10                        | The title bar of Windows                               | The colours of the theme | Opaque    |
 | Linux                             | The title bar of the desktop                           | The colours of the theme | Opaque    |
 
 ## macOS
 
-The window has no title bar of its own. The page goes to the top of the
-window, and the close, minimise and zoom buttons are laid over the top of the
-sidebar, 20 points from the left edge and centred 30 points from the top. The
-strip at the top of the terminals (the toolbar) and the top of the sidebar move
-the window when dragged. A double click there does what **System Settings >
-Desktop & Dock > Double-click a window's title bar to** says: zoom, fill (termx
-zooms), minimise, or nothing.
+The window has no title bar of its own. The sidebar floats over the window,
+8 points from its edges, with corners rounded at 12 points, and the close,
+minimise and zoom buttons sit in its top row, 20 points from the left edge of
+the window and centred 30 points from the top. The strip at the top of the
+terminals (the toolbar) and the top of the sidebar move the window when
+dragged. A double click there does what **System Settings > Desktop & Dock >
+Double-click a window's title bar to** says: zoom, fill (termx zooms),
+minimise, or nothing.
 
-Behind the sidebar is the sidebar material of macOS (`NSVisualEffectView`), the
-one Finder and Mail use. Like theirs, it turns flat and grey while another
-window is active, and the selected session turns grey too.
+On macOS 26 and later, the sidebar is Liquid Glass: an `NSGlassEffectView`
+with the same rounded corners, placed behind the sidebar only. The page reports
+the frame of the sidebar whenever it changes (`window_set_glass_frame`), and
+termx moves the glass to it. On macOS 15 and earlier, the sidebar material
+(`NSVisualEffectView`, the one Finder and Mail use) is behind the window, and
+the page paints everything except the sidebar. Either way the page tints the
+sidebar only lightly (`GLASS_TINT_ALPHA`, 12%), so that the material carries
+the look. The secondary labels take the colour of the text at the alpha of the
+system's secondary label. The labels keep 4.5:1 over the colour of the window.
+Over a bright or busy desktop, legibility is the work of the material, which
+adapts its tint to what is behind it, and has to be checked on a real Mac. The
+sidebar material turns flat and grey while another window is active, and so
+does the selected session.
 
 The material is turned off, and the sidebar painted with the colours of the
 theme, while **Reduce transparency** or **Increase contrast** is on (System

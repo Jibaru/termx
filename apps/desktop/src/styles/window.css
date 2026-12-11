@@ -7,15 +7,21 @@
    behind the canvas of xterm.js, may use `backdrop-filter`. Only the
    sidebar lets the material of the system show through. */
 
+/* --- Title bar over the page and floating sidebar (macOS) --- */
+
 :root {
   /* The unified toolbar of macOS, which replaces the title bar. */
   --titlebar-height: 52px;
+  /* The floating sidebar: inset from the edges of the window, with rounded
+     corners (`appearance::SIDEBAR_INSET` and `SIDEBAR_RADIUS` in Rust, the
+     frame of the Liquid Glass behind it). */
+  --sidebar-inset: 8px;
+  --sidebar-radius: 12px;
   /* The traffic lights end 80 px from the left edge of the window
-     (`appearance::TRAFFIC_LIGHTS` in Rust), plus a gap. */
-  --traffic-lights-inset: 92px;
+     (`appearance::TRAFFIC_LIGHTS` in Rust): 72 px into the sidebar, plus a
+     gap. */
+  --traffic-lights-inset: 84px;
 }
-
-/* --- Title bar over the page (macOS) --- */
 
 .window-toolbar {
   display: none;
@@ -28,21 +34,47 @@
   background-color: var(--color-bg);
 }
 
-/* The traffic lights sit in the top of the sidebar, centred 30 px from the
-   top of the window: 8 px of inset and a 44 px row, as in the design. */
+/* The sidebar floats over the window, as in the design. Around it, the page
+   paints the colour of the window with a spread shadow, which follows its
+   rounded corners: the sidebar itself stays a hole for the material of the
+   system. Later siblings (the resizer, the main area) paint over the
+   shadow. */
+:root[data-titlebar="overlay"] .sidebar {
+  margin: var(--sidebar-inset) 0 var(--sidebar-inset) var(--sidebar-inset);
+  border-radius: var(--sidebar-radius);
+  box-shadow:
+    inset 0 0 0 0.5px var(--separator),
+    0 0 0 100vmax var(--color-bg);
+}
+
+:root[data-titlebar="overlay"] .sidebar-resizer {
+  border-right: 0;
+  background-color: var(--color-bg);
+}
+
+:root[data-titlebar="overlay"] .sidebar-resizer:hover,
+:root[data-titlebar="overlay"] .sidebar-resizer:focus-visible {
+  background-color: var(--color-accent-strong);
+}
+
+/* The traffic lights sit in the top row of the sidebar, centred 30 px from
+   the top of the window: 8 px of inset and a 44 px row, as in the design. */
 :root[data-titlebar="overlay"] .sidebar-header {
-  min-height: var(--titlebar-height);
-  padding-top: 8px;
+  min-height: calc(var(--titlebar-height) - var(--sidebar-inset));
+  padding-top: 0;
+  padding-bottom: 0;
   padding-left: var(--traffic-lights-inset);
 }
 
+/* With the sidebar hidden, the rail is part of the window, and the traffic
+   lights are over the toolbar. */
 :root[data-titlebar="overlay"] .sidebar-rail {
   padding-top: var(--titlebar-height);
+  background-color: var(--color-bg);
 }
 
-/* With the sidebar hidden, the traffic lights are over the toolbar. */
 :root[data-titlebar="overlay"] .app-shell[data-sidebar="hidden"] .window-toolbar {
-  padding-left: calc(var(--traffic-lights-inset) - 32px);
+  padding-left: calc(var(--traffic-lights-inset) + var(--sidebar-inset) - 32px);
 }
 
 /* In the native full screen of macOS the traffic lights hide with the menu
@@ -53,8 +85,7 @@
 
 :root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-header {
   min-height: 0;
-  padding-top: var(--space-2);
-  padding-left: var(--space-5);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
 }
 
 :root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-rail {
@@ -70,6 +101,22 @@
    the material shows behind the sidebar. */
 :root[data-material="vibrant"] {
   --surface-sidebar: var(--material-sidebar);
+}
+
+/* On macOS the native material carries the look (Liquid Glass on 26 and
+   later, the sidebar material before): the tint of the surface is nearly
+   gone (`GLASS_TINT_ALPHA` in theme/palette.ts), and the secondary labels
+   take the colour of the text at the alpha of the system's secondary
+   label, so that they follow the tint the material takes from what is
+   behind it. Windows keeps `MATERIAL_ALPHA` over Mica. */
+:root[data-material="vibrant"][data-titlebar="overlay"] {
+  --glass-tint-alpha: 0.12;
+  --material-alpha: var(--glass-tint-alpha);
+}
+
+:root[data-material="vibrant"][data-titlebar="overlay"] .sidebar {
+  --color-text-muted: rgba(var(--color-text-rgb), 0.62);
+  --label-2: rgba(var(--color-text-rgb), 0.62);
 }
 
 :root[data-material="vibrant"],

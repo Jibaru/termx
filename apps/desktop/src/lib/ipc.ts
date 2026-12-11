@@ -1406,6 +1406,22 @@ export function setWindowPageOpaque(opaque: boolean): Promise<void> {
   return call("window_set_page_opaque", { opaque });
 }
 
+/** A frame in CSS pixels (points) from the top left of the page. */
+export interface GlassFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where the floating sidebar is, or `null` when it is hidden: on macOS 26 and
+ * later, Liquid Glass is put behind exactly that frame. Ignored elsewhere.
+ */
+export function setWindowGlassFrame(frame: GlassFrame | null): Promise<void> {
+  return call("window_set_glass_frame", { frame });
+}
+
 // --- Updates ----------------------------------------------------------------
 //
 // termx looks for new releases itself (see `src-tauri/src/updates.rs`); the

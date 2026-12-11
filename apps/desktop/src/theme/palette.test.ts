@@ -20,6 +20,7 @@ import {
   ICON_BACKGROUNDS,
   ICON_ROLES,
   MATERIAL_ALPHA,
+  GLASS_TINT_ALPHA,
   type Palette,
   type PaletteRole,
 } from "./palette";
@@ -212,6 +213,23 @@ describe("the palette", () => {
       ] as const) {
         expect(chroma(palette[role]), role).toBeLessThanOrEqual(12);
       }
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "keeps the labels at 4.5:1 on the light tint over the native material of macOS, %s",
+    (name) => {
+      const palette = builtIn(name);
+      // Over the colour of the window, which is what the glass shows over
+      // the window itself. Over a bright or busy desktop, legibility is the
+      // work of the native material, which adapts its tint to what is behind
+      // it: that is checked on a real Mac (docs/window-appearance.md).
+      const material = composite(palette.surface, GLASS_TINT_ALPHA, palette.bg);
+      expect(contrast(palette.text, material)).toBeGreaterThanOrEqual(4.5);
+      expect(contrast(palette.textMuted, material)).toBeGreaterThanOrEqual(4.5);
+      // The secondary label on glass: the text at 62% (styles/window.css).
+      const secondary = composite(palette.text, 0.62, material);
+      expect(contrast(secondary, material)).toBeGreaterThanOrEqual(4.5);
     },
   );
 

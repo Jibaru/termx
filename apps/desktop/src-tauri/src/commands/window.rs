@@ -43,3 +43,23 @@ pub fn window_set_page_opaque<R: tauri::Runtime>(
     let changed = state.set_page_opaque(opaque);
     appearance::publish(&app, changed);
 }
+
+/// Where the floating sidebar is, in points from the top left of the page,
+/// or `None` when it is hidden: Liquid Glass (macOS 26 and later) is put
+/// behind exactly that frame. Ignored elsewhere.
+#[tauri::command]
+pub fn window_set_glass_frame<R: tauri::Runtime>(
+    window: tauri::WebviewWindow<R>,
+    state: tauri::State<'_, AppearanceState>,
+    frame: Option<crate::glass::GlassFrame>,
+) {
+    if state.plan().backdrop != Some(appearance::Backdrop::Glass) {
+        return;
+    }
+    let visible = state.appearance().material == appearance::Material::Vibrant;
+    crate::glass::set_frame(
+        &window,
+        frame.and_then(crate::glass::GlassFrame::valid),
+        visible,
+    );
+}

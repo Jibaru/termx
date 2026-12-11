@@ -67,6 +67,7 @@ macro_rules! command_handlers {
             crate::commands::window::window_title_bar_double_click,
             crate::commands::window::window_ready,
             crate::commands::window::window_set_page_opaque,
+            crate::commands::window::window_set_glass_frame,
             crate::commands::workspace::workspace_subscribe,
             crate::commands::workspace::workspace_snapshot,
             crate::commands::workspace::workspace_refresh_git,
@@ -116,6 +117,7 @@ pub mod config;
 mod contract;
 #[cfg(feature = "e2e")]
 mod e2e;
+pub mod glass;
 #[cfg(test)]
 mod ipc_tests;
 pub mod logging;

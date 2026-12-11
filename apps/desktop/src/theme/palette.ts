@@ -244,6 +244,15 @@ export function composite(colour: string, alpha: number, background: string): st
  */
 export const MATERIAL_ALPHA = { dark: 0.58, light: 0.66 } as const;
 
+/**
+ * The tint of the surface over the native material of macOS
+ * (`styles/window.css`): nearly none, so that Liquid Glass (macOS 26 and
+ * later) or the sidebar material carries the look. Legibility over a bright
+ * or busy desktop is then the work of the material, which adapts its tint
+ * to what is behind it; it is to be checked on a real Mac.
+ */
+export const GLASS_TINT_ALPHA = 0.12;
+
 /** Relative luminance of a `#rrggbb` colour, as WCAG defines it. */
 export function luminance(hex: string): number {
   const channels = [1, 3, 5].map((start) => Number.parseInt(hex.slice(start, start + 2), 16) / 255);

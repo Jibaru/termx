@@ -78,6 +78,13 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
   "NSWorkspace",
   # "Reduce transparency" and "Increase contrast" (`appearance`).
   "NSAccessibility",
+  # Liquid Glass behind the floating sidebar (`glass`).
+  "NSApplication",
+  "NSGlassEffectView",
+  "NSGraphics",
+  "NSResponder",
+  "NSView",
+  "NSWindow",
 ] }
 objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "std",
@@ -89,6 +96,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
   "NSObject",
   # What a double click on the title bar does (`appearance`).
   "NSUserDefaults",
+  "NSGeometry",
 ] }
 
 [dev-dependencies]

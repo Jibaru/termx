@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 
 import styles from "../styles.css?raw";
 import windowCss from "../styles/window.css?raw";
-import { MATERIAL_ALPHA } from "../theme/palette";
+import { GLASS_TINT_ALPHA, MATERIAL_ALPHA } from "../theme/palette";
 
 import type { WindowAppearance } from "./ipc";
 import { manualFocusSource } from "./windowFocus";
@@ -338,6 +338,19 @@ describe("the stylesheet of the window", () => {
   it("greys the selection of an inactive window with a token of its own", () => {
     expect(windowCss).toContain("--color-selected: var(--color-selected-inactive);");
     expect(windowCss).toContain("--color-selected-inactive: rgba(var(--color-text-rgb), 0.2);");
+  });
+
+  it("floats the sidebar on macOS, inset with rounded corners, as the glass behind it", () => {
+    expect(windowCss).toContain("--sidebar-inset: 8px;");
+    expect(windowCss).toContain("--sidebar-radius: 12px;");
+    expect(windowCss).toMatch(
+      /:root\[data-titlebar="overlay"\] \.sidebar \{[^}]*border-radius: var\(--sidebar-radius\)/,
+    );
+  });
+
+  it("lets the native material of macOS carry the look, with a light tint", () => {
+    expect(windowCss).toContain(`--glass-tint-alpha: ${String(GLASS_TINT_ALPHA)};`);
+    expect(GLASS_TINT_ALPHA).toBeLessThanOrEqual(0.15);
   });
 
   it("never blurs what is behind the terminals", () => {
