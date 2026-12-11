@@ -143,7 +143,28 @@ export function SettingsDialog() {
   );
   const [query, setQuery] = useState("");
   const { problems, change, say } = useChange();
-  const found = useMemo(() => searchSettings(SECTIONS, ACTIONS, query), [query]);
+  // What the search finds, and always every option with a problem: one the
+  // file has, or one a change just met, is never hidden by a search.
+  const found = useMemo(() => {
+    const matches = searchSettings(SECTIONS, ACTIONS, query);
+    const troubled = new Set([
+      ...Object.keys(problems).filter((key) => problems[key] !== undefined),
+      ...(view ? [...view.errors, ...view.warnings].flatMap((problem) => problem.key ?? []) : []),
+    ]);
+    for (const section of SECTIONS) {
+      const keys = [
+        ...section.fields.map((field) => field.path),
+        ...(section.key === "keybindings"
+          ? ACTIONS.map((action) => `keybindings.${action.key}`)
+          : []),
+      ].filter((key) => troubled.has(key));
+      if (keys.length === 0) continue;
+      const already = matches.get(section.key);
+      if (already === "all") continue;
+      matches.set(section.key, new Set([...(already ?? []), ...keys]));
+    }
+    return matches;
+  }, [query, problems, view]);
   const shown = SECTIONS.filter((candidate) => found.has(candidate.key));
   // The section chosen, or the first one the search finds once it hides it.
   const section = found.has(chosen)
@@ -412,6 +433,12 @@ interface ControlProps {
 }
 
 function Control({ id, field, value, set, say }: ControlProps) {
+  // The help text of the row, when it has one (FieldRow writes it).
+  const meaning =
+    field.kind === "choice" &&
+    field.choices.some((choice) => choice.value === value && choice.description);
+  const described = field.description || meaning ? `${id}-help` : undefined;
+  const chosenDescription = field.choices.find((choice) => choice.value === value)?.description;
   switch (field.kind) {
     case "boolean":
       return (
@@ -420,7 +447,7 @@ function Control({ id, field, value, set, say }: ControlProps) {
           type="checkbox"
           role="switch"
           className="switch"
-          aria-describedby={field.description ? `${id}-help` : undefined}
+          aria-describedby={described}
           checked={value === true}
           onChange={(event) => {
             set(event.target.checked);
@@ -433,6 +460,7 @@ function Control({ id, field, value, set, say }: ControlProps) {
           <Segmented
             id={id}
             labelledBy={`${id}-label`}
+            describedBy={described}
             choices={field.choices}
             value={typeof value === "string" ? value : ""}
             choose={set}
@@ -444,6 +472,8 @@ function Control({ id, field, value, set, say }: ControlProps) {
           <select
             id={id}
             className="popup-select"
+            aria-describedby={described}
+            title={chosenDescription === "" ? undefined : chosenDescription}
             value={typeof value === "string" ? value : ""}
             onChange={(event) => {
               set(event.target.value);
@@ -497,12 +527,14 @@ function Control({ id, field, value, set, say }: ControlProps) {
 function Segmented({
   id,
   labelledBy,
+  describedBy,
   choices,
   value,
   choose,
 }: {
   id: string;
   labelledBy: string;
+  describedBy: string | undefined;
   choices: Field["choices"];
   value: string;
   choose: (value: string) => void;
@@ -510,17 +542,17 @@ function Segmented({
   const group = useRef<HTMLDivElement>(null);
   const index = choices.findIndex((choice) => choice.value === value);
   const onKeyDown = (event: ReactKeyboardEvent) => {
-    const step =
-      event.key === "ArrowRight" || event.key === "ArrowDown"
-        ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp"
-          ? -1
-          : 0;
-    if (step === 0) return;
+    let target: number | null = null;
+    const from = Math.max(index, 0);
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") target = from + 1;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = from - 1;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = choices.length - 1;
+    if (target === null) return;
     event.preventDefault();
-    const next = choices[(Math.max(index, 0) + step + choices.length) % choices.length];
+    const next = choices[(target + choices.length) % choices.length];
     if (!next) return;
-    choose(next.value);
+    if (next.value !== value) choose(next.value);
     group.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)?.focus();
   };
   return (
@@ -529,6 +561,7 @@ function Segmented({
       id={id}
       role="radiogroup"
       aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
       className="segmented form-segmented"
       onKeyDown={onKeyDown}
     >
@@ -611,48 +644,110 @@ function DraftInput({
   );
 }
 
+/**
+ * A number: a field and a stepper. The field is written when it loses the
+ * focus or on Enter; the stepper, and Up and Down in the field, change it
+ * by `stepOf` and write it at once, from what the field shows when that is
+ * a valid number (so a value typed and not yet written is not lost), else
+ * from the value in effect. Each change is one write: the stepper keeps the
+ * focus where it is, and the field does not write again what the stepper
+ * wrote.
+ */
 function NumberInput({ id, field, value, set, say }: ControlProps) {
   const text = typeof value === "number" ? String(value) : "";
+  const [draft, setDraft] = useState(text);
+  const [shown, setShown] = useState(text);
+  // The value the stepper last wrote, until the file says so.
+  const [written, setWritten] = useState<string | null>(null);
+  // The file changed while the field shows it: show the new value.
+  if (text !== shown) {
+    setShown(text);
+    setDraft(text);
+    setWritten(null);
+  }
   const range =
     field.minimum !== undefined && field.maximum !== undefined
       ? `From ${String(field.minimum)} to ${String(field.maximum)}.`
       : "";
   const step = stepOf(field);
+
+  /** The number `input` holds, or `null` when it is not one this option takes. */
+  const parse = (input: string): number | null => {
+    const number = Number(input);
+    const whole = field.kind !== "integer" || Number.isInteger(number);
+    const inRange =
+      (field.minimum === undefined || number >= field.minimum) &&
+      (field.maximum === undefined || number <= field.maximum);
+    return input.trim() !== "" && Number.isFinite(number) && whole && inRange ? number : null;
+  };
+
+  const write = (next: number) => {
+    const shownNext = String(next);
+    setDraft(shownNext);
+    setWritten(shownNext);
+    say(field.path, undefined);
+    set(next);
+  };
+
+  const commit = () => {
+    if (draft === text || draft === written) return;
+    const number = parse(draft);
+    if (number === null) {
+      say(
+        field.path,
+        `Expected ${field.kind === "integer" ? "a whole number" : "a number"}. ${range}`,
+      );
+      return;
+    }
+    write(number);
+  };
+
+  const current = (): number => {
+    const typed = parse(draft);
+    if (typed !== null) return typed;
+    if (typeof value === "number") return value;
+    return typeof field.default === "number" ? field.default : (field.minimum ?? 0);
+  };
+
   const nudge = (direction: 1 | -1) => {
-    const base =
-      typeof value === "number" ? value : typeof field.default === "number" ? field.default : 0;
+    const base = current();
     let next = Math.round((base + direction * step) / step) * step;
     // Clear the dust of binary fractions: 1.2000000000000002.
     next = Number(next.toFixed(step < 1 ? 1 : 0));
     if (field.minimum !== undefined) next = Math.max(field.minimum, next);
     if (field.maximum !== undefined) next = Math.min(field.maximum, next);
-    if (next === value) return;
-    say(field.path, undefined);
-    set(next);
+    if (next === base && String(next) === draft) return;
+    write(next);
   };
+
+  const atMax = field.maximum !== undefined && current() >= field.maximum;
+  const atMin = field.minimum !== undefined && current() <= field.minimum;
+  const keepFocus = (event: { preventDefault: () => void }) => {
+    // The field keeps the focus: no blur, so no second write.
+    event.preventDefault();
+  };
+
   return (
     <span className="form-number">
-      <DraftInputNumber
+      <input
         id={id}
-        value={text}
+        type="number"
+        className="form-field form-number-field"
+        value={draft}
         min={field.minimum}
         max={field.maximum}
-        step={field.kind === "integer" ? 1 : 0.1}
-        commit={(draft) => {
-          const number = Number(draft);
-          const whole = field.kind !== "integer" || Number.isInteger(number);
-          const inRange =
-            (field.minimum === undefined || number >= field.minimum) &&
-            (field.maximum === undefined || number <= field.maximum);
-          if (draft.trim() === "" || !Number.isFinite(number) || !whole || !inRange) {
-            say(
-              field.path,
-              `Expected ${field.kind === "integer" ? "a whole number" : "a number"}. ${range}`,
-            );
-            return;
+        step={step}
+        aria-describedby={field.description ? `${id}-help` : undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            nudge(event.key === "ArrowUp" ? 1 : -1);
           }
-          say(field.path, undefined);
-          set(number);
         }}
       />
       <span className="stepper">
@@ -662,9 +757,8 @@ function NumberInput({ id, field, value, set, say }: ControlProps) {
           tabIndex={-1}
           aria-label={`Increase ${field.title}`}
           data-testid={`${id}-increase`}
-          disabled={
-            typeof value === "number" && field.maximum !== undefined && value >= field.maximum
-          }
+          disabled={atMax}
+          onMouseDown={keepFocus}
           onClick={() => {
             nudge(1);
           }}
@@ -677,9 +771,8 @@ function NumberInput({ id, field, value, set, say }: ControlProps) {
           tabIndex={-1}
           aria-label={`Decrease ${field.title}`}
           data-testid={`${id}-decrease`}
-          disabled={
-            typeof value === "number" && field.minimum !== undefined && value <= field.minimum
-          }
+          disabled={atMin}
+          onMouseDown={keepFocus}
           onClick={() => {
             nudge(-1);
           }}
@@ -688,50 +781,6 @@ function NumberInput({ id, field, value, set, say }: ControlProps) {
         </button>
       </span>
     </span>
-  );
-}
-
-function DraftInputNumber({
-  id,
-  value,
-  min,
-  max,
-  step,
-  commit,
-}: {
-  id: string;
-  value: string;
-  min: number | undefined;
-  max: number | undefined;
-  step: number;
-  commit: (text: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  const [shown, setShown] = useState(value);
-  if (value !== shown) {
-    setShown(value);
-    setDraft(value);
-  }
-  const done = () => {
-    if (draft !== value) commit(draft);
-  };
-  return (
-    <input
-      id={id}
-      type="number"
-      className="form-field form-number-field"
-      value={draft}
-      min={min}
-      max={max}
-      step={step}
-      onChange={(event) => {
-        setDraft(event.target.value);
-      }}
-      onBlur={done}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") done();
-      }}
-    />
   );
 }
 

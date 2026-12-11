@@ -335,4 +335,76 @@ describe("the settings", () => {
     fireEvent.change(search, { target: { value: "" } });
     expect(screen.getByTestId("settings-section-font")).toBeInTheDocument();
   });
+
+  it("step from a value typed and not yet written, in one write", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    fireEvent.click(screen.getByTestId("settings-section-font"));
+    const size = screen.getByLabelText("Font size");
+    act(() => {
+      size.focus();
+    });
+    fireEvent.change(size, { target: { value: "20" } });
+    const up = screen.getByRole("button", { name: "Increase Font size" });
+    // A press on the stepper leaves the focus in the field: no blur.
+    expect(fireEvent.mouseDown(up)).toBe(false);
+    fireEvent.click(up);
+    await flush();
+    // The field loses the focus later: nothing more is written.
+    fireEvent.blur(size);
+    await flush();
+    expect(view.config.callsOf("setConfig")).toEqual([
+      [[{ op: "set", key: "font.size", value: 21 }]],
+    ]);
+  });
+
+  it("step with Up and Down in the field as the stepper does, and write at once", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    fireEvent.click(screen.getByTestId("settings-section-preview"));
+    const delay = screen.getByRole("spinbutton", { name: /delay/i });
+    const before = Number((delay as HTMLInputElement).value);
+    fireEvent.keyDown(delay, { key: "ArrowUp" });
+    await flush();
+    // 100 to 3000 ms: a step of 10, as the stepper.
+    expect(view.config.callsOf("setConfig")).toEqual([
+      [[{ op: "set", key: "preview.hover_delay_ms", value: before + 10 }]],
+    ]);
+  });
+
+  it("keep an option with a problem in sight whatever the search", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    fireEvent.click(screen.getByTestId("settings-section-font"));
+    const size = screen.getByLabelText("Font size");
+    fireEvent.change(size, { target: { value: "200" } });
+    fireEvent.blur(size);
+    await flush();
+    fireEvent.change(screen.getByTestId("settings-search"), { target: { value: "family" } });
+    expect(screen.getByTestId("setting-font-family")).toBeInTheDocument();
+    // Not found by the search, but it has a problem: still shown, with it.
+    expect(screen.getByTestId("setting-font-size-problem")).toHaveTextContent("From 6 to 72.");
+    expect(screen.queryByTestId("setting-font-line_height")).toBeNull();
+  });
+
+  it("go to the ends of a segmented control with Home and End", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    fireEvent.click(screen.getByTestId("settings-section-terminal"));
+    const style = screen.getByRole("radiogroup", { name: "Cursor style" });
+    expect(style).toHaveAttribute("aria-describedby", "setting-terminal-cursor_style-help");
+    fireEvent.keyDown(within(style).getByRole("radio", { checked: true }), { key: "End" });
+    await flush();
+    expect(view.config.callsOf("setConfig")).toEqual([
+      [[{ op: "set", key: "terminal.cursor_style", value: "bar" }]],
+    ]);
+  });
 });
