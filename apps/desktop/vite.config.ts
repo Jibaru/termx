@@ -27,7 +27,8 @@ export default defineConfig({
     include: ["src/**/*.test.{ts,tsx}"],
     // The theme tests read the tokens of the stylesheet and the fonts, the
     // glyph tests the motion of theirs, and windowAppearance.test.ts the
-    // rules of styles/window.css.
-    css: { include: [/styles\.css/, /fonts\.css/, /glyphs\.css/, /window\.css/] },
+    // rules of styles/window.css, and the contrast tests the switch and the
+    // focus rings of styles/dialogs.css.
+    css: { include: [/styles\.css/, /fonts\.css/, /glyphs\.css/, /window\.css/, /dialogs\.css/] },
   },
 });

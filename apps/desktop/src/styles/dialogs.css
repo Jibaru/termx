@@ -1,0 +1,1557 @@
+/* --- Dialogs, panels, menus, popovers and toasts ---------------------------
+   Graphite phase 5: everything that opens over the window, drawn in the
+   manner of macOS with the tokens of styles.css and the controls of
+   toolbar.css.
+
+   - Floating panels (the command palette, the activity inbox), as
+     Spotlight and Raycast: a large search field, results in groups under
+     small headers, the selection an accent pill, the key equivalents at
+     the end of each row, and a bar of actions with their keycaps.
+   - Alerts: a concise title and text, the buttons at the bottom right, the
+     default one blue and a destructive one red.
+   - The settings, as System Settings: a list of sections, and inset
+     groups of rows on the right.
+   - Menus, the popover of the footer, the toast and the hover card share
+     one panel: the raised surface nearly opaque (the material of the
+     island's popover), a hairline edge, an inner highlight and
+     --shadow-overlay. No backdrop-filter: these float over the canvas of
+     xterm.js, which must not be composited through a blur on every frame
+     it draws (docs/window-appearance.md). */
+
+:root {
+  /* The panel material: the raised surface, opaque, so that no text of a
+     terminal shows through a dialog, a panel or a menu. */
+  --panel-bg: var(--color-surface-raised);
+  --panel-highlight: inset 0 0.5px 0 rgb(255 255 255 / 9%);
+  --panel-shadow: var(--panel-highlight), var(--shadow-overlay);
+  --keycap-bg: rgba(var(--color-text-rgb), 0.1);
+  --keycap-edge: rgba(var(--color-text-rgb), 0.08);
+  --group-bg: rgba(var(--color-text-rgb), 0.045);
+  --group-edge: rgba(var(--color-text-rgb), 0.07);
+  --backdrop-alert: rgb(0 0 0 / 38%);
+  --backdrop-panel: rgb(0 0 0 / 18%);
+  /* The switch: opaque palette roles, 3:1 or more for the track against
+     its group and for the knob against the track, on and off, in both
+     built-in themes (palette.test.ts). On, a step of the accent towards
+     its strong variant: light enough against the group, dark enough under
+     the white knob. */
+  --switch-off: var(--color-indicator);
+  --switch-on: color-mix(in srgb, var(--color-accent) 85%, var(--color-accent-strong));
+  --switch-knob: #ffffff;
+  --selection-pill: var(--color-accent-strong);
+}
+
+:root[data-appearance="light"] {
+  --panel-highlight: inset 0 0.5px 0 rgb(255 255 255 / 70%);
+  --group-bg: #ffffff;
+  --group-edge: rgb(0 0 0 / 8%);
+  --keycap-bg: rgb(0 0 0 / 6%);
+  --keycap-edge: rgb(0 0 0 / 10%);
+  --backdrop-alert: rgb(0 0 0 / 18%);
+  --backdrop-panel: rgb(0 0 0 / 6%);
+}
+
+/* --- The backdrop and the frame of a dialog ---------------------------- */
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding-top: 14vh;
+  background-color: var(--backdrop-alert);
+  animation: backdrop-in var(--duration-quick) var(--ease);
+}
+
+.modal-backdrop[data-variant="panel"] {
+  padding-top: 16vh;
+  background-color: var(--backdrop-panel);
+}
+
+.modal-backdrop[data-variant="window"] {
+  align-items: center;
+  padding-top: 0;
+}
+
+@keyframes backdrop-in {
+  from {
+    opacity: 0;
+  }
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  max-height: 80vh;
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  color: var(--label);
+  transform-origin: top center;
+}
+
+/* An alert: a concise title, the text, the buttons at the bottom right. */
+.modal-alert {
+  gap: var(--space-4);
+  width: min(460px, calc(100vw - 32px));
+  padding: var(--space-7) var(--space-7) var(--space-6);
+  overflow: auto;
+}
+
+.modal-title {
+  margin: 0;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  line-height: 18px;
+}
+
+.modal-text {
+  margin: 0;
+  color: var(--label-2);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.modal-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+/* The buttons of a dialog are push buttons: a bezel, the default one in
+   the accent, a destructive one red. */
+.modal .button {
+  height: 24px;
+  min-width: 72px;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-sm);
+  background-color: var(--bezel);
+  box-shadow: var(--bezel-shadow);
+  color: var(--label);
+  font-size: var(--text-md);
+  cursor: default;
+}
+
+.modal .button:hover:not(:disabled) {
+  background-color: var(--bezel-hover);
+}
+
+.modal .button:active:not(:disabled) {
+  background-color: var(--bezel-press);
+}
+
+.modal .button-primary,
+.modal .button-primary:hover:not(:disabled) {
+  background: linear-gradient(var(--push-default-top), var(--color-accent-strong));
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 18%),
+    0 0.5px 1.5px rgb(0 0 0 / 22%),
+    inset 0 0.5px 0 rgb(255 255 255 / 28%);
+  color: #ffffff;
+  filter: none;
+}
+
+.modal .button-danger,
+.modal .button-danger:hover:not(:disabled) {
+  background: var(--color-danger-strong);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 18%),
+    0 0.5px 1.5px rgb(0 0 0 / 22%),
+    inset 0 0.5px 0 rgb(255 255 255 / 22%);
+  color: #ffffff;
+}
+
+.modal .button-primary:active:not(:disabled) {
+  background: var(--color-accent-strong);
+}
+
+.modal .button-danger:active:not(:disabled) {
+  filter: brightness(0.92);
+}
+
+.modal .text-input,
+.form-field {
+  min-height: 24px;
+  padding: 2px var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--group-bg);
+  box-shadow:
+    inset 0 0 0 0.5px var(--separator-strong),
+    inset 0 0.5px 1px rgb(0 0 0 / 12%);
+  color: var(--label);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.modal .text-input:focus-visible,
+.form-field:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* Push buttons outside toolbar.css: a smaller size, for rows. */
+.push-button-small {
+  height: 20px;
+  padding: 0 var(--space-4);
+  font-size: var(--text-sm);
+}
+
+/* --- Floating panels: the command palette and the activity inbox ------- */
+
+.modal-panel {
+  width: min(680px, calc(100vw - 32px));
+  max-height: min(560px, 72vh);
+  border-radius: 14px;
+}
+
+.palette {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.panel-search {
+  display: flex;
+  flex: none;
+  gap: var(--space-4);
+  align-items: center;
+  height: 52px;
+  padding: 0 var(--space-6) 0 18px;
+  border-bottom: 0.5px solid var(--separator-strong);
+}
+
+.panel-search-icon {
+  flex: none;
+  color: var(--label-2);
+}
+
+.panel-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: 18px;
+  letter-spacing: -0.01em;
+}
+
+.panel-search-input::placeholder {
+  color: var(--label-3);
+}
+
+/* The field is the panel's: the caret shows where the keys go, and the
+   halo would ring the whole top of the panel. */
+.panel-search-input:focus-visible {
+  outline: none;
+}
+
+.panel-status {
+  flex: none;
+  margin: var(--space-3) var(--space-3) 0;
+  padding: var(--space-3) var(--space-5);
+  border-radius: var(--radius-md);
+  background-color: var(--fill-1);
+  font-size: 12px;
+  line-height: 16px;
+}
+
+.palette-recording {
+  background-color: rgba(var(--color-accent-rgb), 0.14);
+}
+
+.palette-message[data-error] {
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-text);
+}
+
+.palette-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background-color: var(--color-warning-bg);
+  color: var(--color-warning-text);
+}
+
+.palette-conflict p {
+  margin: 0;
+}
+
+.palette-conflict-actions {
+  display: flex;
+  gap: var(--space-3);
+  justify-content: flex-end;
+}
+
+.panel-list {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-1) var(--space-3) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.panel-group + .panel-group {
+  margin-top: var(--space-2);
+}
+
+/* The small header of a group, as in Spotlight. */
+.panel-group-title {
+  padding: var(--space-3) var(--space-3) var(--space-1);
+  color: var(--label-2);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-semibold);
+  line-height: 14px;
+}
+
+.panel-row {
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+  min-height: 32px;
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-md);
+  color: var(--label);
+  font-size: var(--text-md);
+  cursor: default;
+}
+
+.panel-row-tall {
+  min-height: 42px;
+}
+
+.panel-row:hover {
+  background-color: var(--fill-1);
+}
+
+/* The selection: an accent pill, its text white. */
+.panel-row[aria-selected="true"] {
+  background-color: var(--selection-pill);
+  color: #ffffff;
+}
+
+.panel-row[aria-selected="true"] .icon {
+  color: #ffffff;
+}
+
+.panel-row[data-recording] {
+  box-shadow: inset 0 0 0 2px var(--focus-ring-on-fill);
+}
+
+.panel-row > .icon,
+.panel-row-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+}
+
+.panel-row-main {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.panel-row-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  unicode-bidi: isolate;
+}
+
+.panel-row-tall .panel-row-label {
+  flex: none;
+  font-weight: var(--weight-medium);
+  line-height: 17px;
+}
+
+.panel-row-label mark {
+  background: none;
+  color: inherit;
+  font-weight: var(--weight-semibold);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+
+.panel-row-detail,
+.panel-row-subtitle {
+  overflow: hidden;
+  color: var(--label-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-row-detail {
+  flex: none;
+  max-width: 40%;
+  font-size: 12px;
+  unicode-bidi: isolate;
+}
+
+.panel-row-subtitle {
+  display: flex;
+  font-size: var(--text-xs);
+  line-height: 15px;
+}
+
+.panel-row-project,
+.panel-row-age {
+  flex: none;
+  unicode-bidi: isolate;
+}
+
+.panel-row-message {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  unicode-bidi: isolate;
+}
+
+.panel-row-age {
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-row-dot {
+  flex: none;
+  padding: 0 var(--space-1);
+}
+
+/* The key equivalent, as a menu writes it: plain, at the end. */
+.panel-row-shortcut {
+  flex: none;
+  margin-left: auto;
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.panel-row[aria-selected="true"] .panel-row-detail,
+.panel-row[aria-selected="true"] .panel-row-subtitle,
+.panel-row[aria-selected="true"] .panel-row-shortcut {
+  color: rgb(255 255 255 / 82%);
+}
+
+.panel-empty {
+  padding: var(--space-7) var(--space-6);
+  color: var(--label-2);
+  font-size: var(--text-md);
+  text-align: center;
+}
+
+/* The bar of actions at the bottom: each with its keycap. */
+.action-bar {
+  display: flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  justify-content: flex-end;
+  height: 38px;
+  padding: 0 var(--space-3);
+  border-top: 0.5px solid var(--separator-strong);
+  background-color: var(--fill-1);
+}
+
+.action-bar-item {
+  display: inline-flex;
+  gap: var(--space-2);
+  align-items: center;
+  height: 26px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--label-2);
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+
+.action-bar-item:first-child {
+  color: var(--label);
+  font-weight: var(--weight-medium);
+}
+
+.action-bar-item:hover:not(:disabled) {
+  background-color: var(--tb-hover);
+  color: var(--label);
+}
+
+.action-bar-item:disabled {
+  opacity: 0.45;
+}
+
+.action-bar-item + .action-bar-item::before {
+  position: relative;
+  left: calc(0px - var(--space-3) - 1px);
+  color: var(--label-3);
+  content: "·";
+}
+
+.keycap {
+  display: inline-grid;
+  place-items: center;
+  min-width: 20px;
+  height: 18px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-xs);
+  background-color: var(--keycap-bg);
+  box-shadow: inset 0 -0.5px 0 var(--keycap-edge);
+  color: inherit;
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  line-height: 1;
+  white-space: nowrap;
+}
+
+/* --- The settings: a window in the manner of System Settings ------------ */
+
+.modal-window {
+  width: min(860px, calc(100vw - 32px));
+  height: min(620px, 86vh);
+  max-height: 86vh;
+}
+
+.settings-window {
+  display: grid;
+  flex: 1;
+  grid-template-columns: 210px minmax(0, 1fr);
+  min-height: 0;
+}
+
+.settings-sidebar {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: var(--space-5) var(--space-3) var(--space-3);
+  border-right: 0.5px solid var(--separator);
+  background-color: var(--fill-1);
+}
+
+.settings-search {
+  position: relative;
+  flex: none;
+  margin: 0 var(--space-1) var(--space-4);
+}
+
+.settings-search-icon {
+  position: absolute;
+  top: 50%;
+  left: 8px;
+  color: var(--label-2);
+  translate: 0 -50%;
+}
+
+.settings-search-input {
+  width: 100%;
+  height: 24px;
+  padding: 0 var(--space-3) 0 26px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--fill-2);
+  color: var(--label);
+  font: inherit;
+  font-size: var(--text-md);
+}
+
+.settings-search-input::placeholder {
+  color: var(--label-2);
+}
+
+.settings-search-input:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+.settings-nav-item {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  height: 28px;
+  padding: 0 var(--space-3) 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  cursor: default;
+}
+
+/* The chosen section is an accent pill: the ring of a filled control,
+   inside it, rather than the halo, which the pill would swallow. */
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--focus-ring-on-fill);
+  outline-offset: -4px;
+}
+
+.settings-nav-item:hover {
+  background-color: var(--fill-1);
+}
+
+.settings-nav-item[aria-current="page"] {
+  background-color: var(--selection-pill);
+  color: #ffffff;
+}
+
+.settings-nav-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The glyph of a section on a rounded tile, as System Settings shows it,
+   in the greys of Graphite: one accent, kept for the selection. */
+.settings-nav-glyph {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(#8e8e93, #6e6e73);
+  box-shadow: inset 0 0.5px 0 rgb(255 255 255 / 25%);
+  color: #ffffff;
+}
+
+.settings-nav-empty {
+  margin: var(--space-6) 0;
+  color: var(--label-2);
+  text-align: center;
+}
+
+.settings-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.settings-header {
+  display: flex;
+  flex: none;
+  align-items: center;
+  height: 52px;
+  padding: 0 var(--space-7);
+  border-bottom: 0.5px solid var(--separator);
+}
+
+.settings-title {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: var(--weight-semibold);
+  letter-spacing: -0.01em;
+}
+
+.settings-content {
+  flex: 1;
+  min-height: 0;
+  padding: var(--space-6) var(--space-7) var(--space-7);
+  overflow-y: auto;
+}
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.settings-problems {
+  max-height: 96px;
+  margin-bottom: var(--space-5);
+  padding: var(--space-3) var(--space-5);
+  overflow-y: auto;
+  border-radius: var(--radius-md);
+  background-color: var(--color-danger-bg);
+  color: var(--color-danger-text);
+  font-size: 12px;
+}
+
+.settings-problems .form-error {
+  color: inherit;
+}
+
+.settings-problems ul {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-6);
+}
+
+.settings-file {
+  display: flex;
+  flex: none;
+  gap: var(--space-3);
+  align-items: center;
+  padding: var(--space-4) var(--space-7);
+  border-top: 0.5px solid var(--separator);
+}
+
+.settings-path {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--label-2);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* An inset group: a rounded box of rows, a hairline between them. */
+.form-group {
+  width: 100%;
+  margin: 0;
+  border-radius: 10px;
+  background-color: var(--group-bg);
+  box-shadow: inset 0 0 0 0.5px var(--group-edge);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.form-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--space-1) var(--space-6);
+  align-items: center;
+  min-height: 40px;
+  margin: 0 var(--space-5);
+  padding: var(--space-3) 0;
+}
+
+.form-row + .form-row {
+  border-top: 0.5px solid var(--separator);
+}
+
+.form-row-text {
+  min-width: 0;
+}
+
+.form-row-label {
+  display: block;
+  font-size: var(--text-md);
+  line-height: 17px;
+}
+
+.form-row[data-set] .form-row-label::after {
+  margin-left: var(--space-2);
+  color: var(--color-accent);
+  content: "•";
+}
+
+.form-row-help {
+  margin: 2px 0 0;
+  color: var(--label-2);
+  font-size: var(--text-xs);
+  line-height: 15px;
+}
+
+.form-row-help code,
+.form-help code {
+  font-family: var(--font-mono);
+  font-size: 0.95em;
+}
+
+.form-row-control {
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  justify-content: flex-end;
+}
+
+/* A list and the themes take the whole width, under their label. */
+.form-row[data-kind="list"],
+.form-row-stacked {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.form-row[data-kind="list"] .form-row-control {
+  grid-column: 1 / -1;
+  justify-content: stretch;
+}
+
+.form-row[data-kind="list"] .form-reset {
+  order: 1;
+}
+
+.form-row-problem {
+  grid-column: 1 / -1;
+  font-size: var(--text-xs);
+}
+
+/* Secondary text under a group. */
+.form-help {
+  margin: 0 var(--space-5);
+  color: var(--label-2);
+  font-size: var(--text-xs);
+  line-height: 15px;
+}
+
+.form-reset {
+  height: 20px;
+  padding: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--color-accent);
+  font: inherit;
+  font-size: 12px;
+  cursor: default;
+}
+
+.form-reset:hover {
+  background-color: var(--tb-hover);
+}
+
+.form-field {
+  width: 220px;
+  max-width: 100%;
+}
+
+.form-list {
+  width: 100%;
+  min-height: 60px;
+  padding: var(--space-2) var(--space-3);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  resize: vertical;
+}
+
+/* A switch: the track in the accent when on, a white knob that slides. */
+.switch {
+  position: relative;
+  flex: none;
+  width: 32px;
+  height: 18px;
+  margin: 0;
+  border-radius: var(--radius-pill);
+  background-color: var(--switch-off);
+  box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 12%);
+  cursor: default;
+  appearance: none;
+  transition: background-color var(--duration-morph) var(--ease);
+}
+
+.switch::before {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background-color: var(--switch-knob);
+  box-shadow:
+    0 0 0 0.5px rgb(0 0 0 / 10%),
+    0 1px 2px rgb(0 0 0 / 30%);
+  content: "";
+  transition: translate var(--duration-morph) var(--ease);
+}
+
+.switch:checked {
+  background-color: var(--switch-on);
+}
+
+.switch:checked::before {
+  translate: 14px 0;
+}
+
+/* Outside the track, with a gap: the halo is the accent, as the track is
+   when on. */
+.switch:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+/* A pop-up button: a bezel with the value and the up-and-down chevrons. */
+.popup-button {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  border-radius: var(--radius-sm);
+  background-color: var(--bezel);
+  box-shadow: var(--bezel-shadow);
+}
+
+.popup-button:hover {
+  background-color: var(--bezel-hover);
+}
+
+.popup-select {
+  height: 100%;
+  min-width: 96px;
+  padding: 0 26px 0 var(--space-4);
+  border: 0;
+  border-radius: inherit;
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: var(--text-md);
+  cursor: default;
+  appearance: none;
+}
+
+.popup-select:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.popup-select option {
+  background-color: var(--color-surface-raised);
+  color: var(--color-text);
+}
+
+.popup-chevrons {
+  position: absolute;
+  right: 7px;
+  color: var(--label-2);
+  pointer-events: none;
+}
+
+/* A segmented control of a form: the segments of toolbar.css, with text. */
+.form-segmented {
+  height: 24px;
+}
+
+.form-segment {
+  width: auto;
+  min-width: 56px;
+  height: 20px;
+  padding: 0 var(--space-4);
+  color: var(--label);
+  font: inherit;
+  font-size: 12px;
+}
+
+.form-segment[data-checked]::before,
+.form-segment[data-checked] + .segment::before {
+  display: none;
+}
+
+.form-segment[data-checked],
+.form-segment[data-checked]:hover {
+  background-color: var(--seg-knob);
+  box-shadow: var(--seg-knob-shadow);
+}
+
+/* A number: a narrow field and a stepper. */
+.form-number {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+}
+
+.form-number-field {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  appearance: textfield;
+}
+
+.form-number-field::-webkit-inner-spin-button,
+.form-number-field::-webkit-outer-spin-button {
+  margin: 0;
+  appearance: none;
+}
+
+.stepper {
+  display: inline-flex;
+  flex-direction: column;
+  width: 15px;
+  height: 22px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background-color: var(--bezel);
+  box-shadow: var(--bezel-shadow);
+}
+
+.stepper-button {
+  display: grid;
+  flex: 1;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--label-2);
+  cursor: default;
+}
+
+.stepper-button .icon {
+  width: 9px;
+  height: 9px;
+}
+
+.stepper-up .icon {
+  rotate: 180deg;
+}
+
+.stepper-button:active:not(:disabled) {
+  background-color: var(--bezel-press);
+  color: var(--label);
+}
+
+.stepper-button:disabled {
+  opacity: 0.4;
+}
+
+/* The themes: tiles in a grid under their label. */
+.theme-options {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: var(--space-5);
+  padding: var(--space-2) 0 var(--space-1);
+}
+
+.theme-option {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  align-items: center;
+  min-width: 0;
+  cursor: default;
+}
+
+.theme-tile {
+  display: block;
+  width: 100%;
+  padding: 3px;
+  border-radius: 9px;
+  box-shadow: inset 0 0 0 0.5px var(--separator-strong);
+}
+
+.theme-option[data-checked] .theme-tile {
+  box-shadow: 0 0 0 2.5px var(--color-accent);
+}
+
+/* Outside the accent edge of the chosen tile, with a gap. */
+.theme-option input:focus-visible + .theme-tile {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 4px;
+}
+
+.theme-option input:disabled ~ .theme-name {
+  color: var(--label-3);
+}
+
+.theme-name {
+  font-size: 12px;
+  text-align: center;
+}
+
+.theme-option[data-checked] .theme-name {
+  font-weight: var(--weight-semibold);
+}
+
+.theme-preview-pair {
+  display: flex;
+  overflow: hidden;
+  border-radius: 6px;
+}
+
+.theme-preview-pair .theme-preview {
+  flex: 1;
+  border-radius: 0;
+}
+
+.theme-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 58px;
+  padding: var(--space-3);
+  overflow: hidden;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+}
+
+.theme-preview-ui {
+  display: flex;
+  gap: 3px;
+}
+
+.theme-swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+}
+
+.theme-preview-terminal {
+  display: flex;
+  gap: var(--space-1);
+}
+
+/* The key bindings: a group of rows, the key as a menu writes it. */
+.keybindings {
+  table-layout: auto;
+}
+
+.binding-row th,
+.binding-row td {
+  padding: var(--space-3) 0;
+  vertical-align: middle;
+}
+
+.binding-row + .binding-row th,
+.binding-row + .binding-row td {
+  border-top: 0.5px solid var(--separator);
+}
+
+.binding-action {
+  padding-left: var(--space-5) !important;
+  font-size: var(--text-md);
+  font-weight: var(--weight-regular);
+  text-align: left;
+}
+
+.binding-row[data-set] .binding-action::after {
+  margin-left: var(--space-2);
+  color: var(--color-accent);
+  content: "•";
+}
+
+.binding-scope {
+  color: var(--label-2);
+  font-size: var(--text-xs);
+}
+
+.binding-problem {
+  display: block;
+  font-size: var(--text-xs);
+}
+
+.binding-key {
+  width: 1%;
+  padding-right: var(--space-5) !important;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.binding-chord {
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.binding-chord[data-none] {
+  color: var(--label-2);
+  font-style: italic;
+}
+
+.binding-actions {
+  width: 1%;
+  padding-right: var(--space-5) !important;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.binding-actions > * + * {
+  margin-left: var(--space-1);
+}
+
+.push-button[data-capturing] {
+  background: rgba(var(--color-accent-rgb), 0.22);
+  box-shadow: 0 0 0 1px var(--color-accent);
+}
+
+/* --- Menus and context menus --------------------------------------------- */
+
+.menu {
+  position: fixed;
+  z-index: 30;
+  display: flex;
+  flex-direction: column;
+  min-width: 220px;
+  padding: 5px;
+  border-radius: var(--radius-sm);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+}
+
+.menu:focus-visible {
+  outline: none;
+}
+
+.menu-item {
+  display: flex;
+  gap: var(--space-7);
+  align-items: center;
+  justify-content: space-between;
+  height: 22px;
+  padding: 0 var(--space-3) 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--label);
+  font: inherit;
+  font-size: var(--text-md);
+  text-align: left;
+  white-space: nowrap;
+  cursor: default;
+}
+
+/* The pointer focuses the item it is over: one highlight for both. */
+.menu-item:focus {
+  background-color: var(--selection-pill);
+  color: #ffffff;
+  outline: none;
+}
+
+.menu-item[data-danger] {
+  color: var(--color-danger);
+}
+
+.menu-item[data-danger]:focus {
+  background-color: var(--color-danger-strong);
+  color: #ffffff;
+}
+
+/* Dimmed, and never highlighted: it cannot be chosen. */
+.menu-item:disabled {
+  color: var(--label-3);
+}
+
+.menu-shortcut {
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-md);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.04em;
+}
+
+.menu-item:focus .menu-shortcut {
+  color: rgb(255 255 255 / 82%);
+}
+
+.menu-item:disabled .menu-shortcut {
+  color: var(--label-3);
+}
+
+.menu-separator {
+  height: 0.5px;
+  margin: 5px var(--space-4);
+  background-color: var(--separator-strong);
+}
+
+/* --- The popover of the footer --------------------------------------------- */
+
+.popover {
+  position: absolute;
+  right: 8px;
+  bottom: calc(100% + 4px);
+  left: 8px;
+  z-index: 30;
+  padding: var(--space-4) var(--space-5);
+  border-radius: var(--radius-lg);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  animation: panel-fade var(--duration-quick) var(--ease);
+}
+
+@keyframes panel-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+/* --- Toasts: a capsule at the bottom centre ---------------------------- */
+
+/* Above the hint, which can show at the same time. */
+.toast {
+  position: absolute;
+  bottom: 44px;
+  left: 50%;
+  z-index: 10;
+  display: flex;
+  gap: var(--space-3);
+  align-items: center;
+  max-width: calc(100% - 24px);
+  height: 34px;
+  padding: 0 var(--space-2) 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  translate: -50% 0;
+  animation: toast-in var(--duration-slow) var(--ease);
+}
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .toast {
+    animation: panel-fade var(--duration-quick) linear;
+  }
+}
+
+.toast-text {
+  min-width: 0;
+  overflow: hidden;
+  font-size: var(--text-md);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.toast-subject {
+  font-weight: var(--weight-medium);
+  unicode-bidi: isolate;
+}
+
+.toast-action {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  height: 24px;
+  padding: 0 var(--space-4);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: rgba(var(--color-accent-rgb), 0.16);
+  color: var(--color-accent);
+  font: inherit;
+  font-size: var(--text-md);
+  font-weight: var(--weight-semibold);
+  cursor: default;
+}
+
+.toast-action:hover {
+  background-color: rgba(var(--color-accent-rgb), 0.24);
+}
+
+.toast-key {
+  color: var(--label-2);
+  font-family: var(--font-ui);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+}
+
+.toast-dismiss {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: var(--label-2);
+  cursor: default;
+}
+
+.toast-dismiss:hover {
+  background-color: var(--tb-hover);
+  color: var(--label);
+}
+
+.toast-action:focus-visible,
+.toast-dismiss:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+/* --- The hover card ---------------------------------------------------- */
+
+.hover-card {
+  position: fixed;
+  z-index: 25;
+  display: flex;
+  flex-direction: column;
+  width: max-content;
+  min-width: 220px;
+  max-width: min(440px, calc(100vw - 16px));
+  max-height: min(360px, calc(100vh - 16px));
+  overflow: hidden;
+  border-radius: var(--radius-lg);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  color: var(--label);
+  font-family: var(--font-ui);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  transform-origin: top left;
+  animation: hover-card-in var(--duration-morph) var(--ease);
+}
+
+.hover-card[data-placed="false"] {
+  visibility: hidden;
+}
+
+@keyframes hover-card-in {
+  from {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hover-card {
+    animation: panel-fade var(--duration-quick) linear;
+  }
+}
+
+.hover-card-header,
+.hover-card-footer {
+  display: flex;
+  flex: none;
+  gap: var(--space-2);
+  align-items: center;
+  padding: var(--space-2) var(--space-4);
+}
+
+.hover-card-header {
+  border-bottom: 0.5px solid var(--separator);
+  color: var(--label-2);
+}
+
+.hover-card-path {
+  overflow: hidden;
+  color: var(--label);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.hover-card-line {
+  color: var(--label-2);
+}
+
+.hover-card-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.hover-card-footer {
+  justify-content: space-between;
+  border-top: 0.5px solid var(--separator);
+  background-color: var(--fill-1);
+}
+
+.hover-card-action {
+  display: inline-flex;
+  gap: var(--space-1);
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background-color: rgba(var(--color-accent-rgb), 0.14);
+  color: var(--color-accent);
+  font: inherit;
+  font-weight: var(--weight-medium);
+  cursor: default;
+}
+
+.hover-card-action:hover {
+  background-color: rgba(var(--color-accent-rgb), 0.22);
+}
+
+/* --- A request to type into a session: an alert in the corner ---------- */
+
+.send-request {
+  padding: var(--space-5) var(--space-6);
+  border-left: 0;
+  border-radius: var(--radius-lg);
+  background-color: var(--panel-bg);
+  box-shadow: var(--panel-shadow);
+  font-size: var(--text-md);
+  overflow-wrap: anywhere;
+}
+
+.send-request-title {
+  font-weight: var(--weight-regular);
+}
+
+.send-request-text {
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-md);
+  background-color: var(--fill-1);
+  box-shadow: inset 0 0 0 0.5px var(--fill-2);
+}
+
+.send-request-actions {
+  gap: var(--space-3);
+  margin-top: var(--space-4);
+}
+
+/* --- Windows High Contrast ------------------------------------------------
+   The system colours replace the palette: the switch, the segmented control,
+   the selections and the focus ring keep a shape of their own. */
+@media (forced-colors: active) {
+  .switch {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .switch::before {
+    top: 1px;
+    left: 1px;
+    background-color: CanvasText;
+    box-shadow: none;
+  }
+
+  .switch:checked {
+    background-color: Highlight;
+  }
+
+  .switch:checked::before {
+    background-color: HighlightText;
+  }
+
+  .segmented {
+    border: 1px solid CanvasText;
+  }
+
+  .form-segment[data-checked],
+  .panel-row[aria-selected="true"],
+  .menu-item:focus,
+  .settings-nav-item[aria-current="page"] {
+    background-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .modal,
+  .menu,
+  .popover,
+  .toast,
+  .hover-card {
+    border: 1px solid CanvasText;
+  }
+
+  :focus-visible,
+  .theme-option input:focus-visible + .theme-tile {
+    outline-color: Highlight;
+  }
+}

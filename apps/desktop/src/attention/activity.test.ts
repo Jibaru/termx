@@ -7,11 +7,13 @@ import {
   ACTIVITY_FILTERS,
   filterCount,
   filterSidebar,
+  groupInbox,
   inboxEntries,
   keepSelection,
   matchesFilter,
   moveSelection,
   nextFilter,
+  searchInbox,
 } from "./activity";
 
 const OTHER = { key: "/work/api", name: "api", root: "/work/api", kind: "git" as const };
@@ -170,5 +172,38 @@ describe("the activity inbox", () => {
     expect(keepSelection(["a"], "c", ["a", "b", "c"])).toBe("a");
     expect(keepSelection([], "a", ["a"])).toBeNull();
     expect(keepSelection(["x"], null, [])).toBe("x");
+  });
+});
+
+describe("searching and grouping the inbox", () => {
+  const entries = inboxEntries(
+    workspace([
+      running("a", { status: "waitingForInput", waitingSince: 10, message: "Which schema first?" }),
+      running("b", { status: "waitingForPermission", waitingSince: 20 }, { project: OTHER }),
+      running("c", { status: "error", since: 5 }, { title: "Résumé du build" }),
+      running("d", { status: "done", since: 3 }),
+    ]),
+    true,
+  );
+  const message = (entry: (typeof entries)[number]) => entry.session.agent?.message ?? "";
+  const ids = (found: typeof entries) => found.map((entry) => entry.session.id);
+
+  it("finds every word of the query in the title, the project or the message", () => {
+    expect(ids(searchInbox(entries, "", message))).toEqual(ids(entries));
+    expect(ids(searchInbox(entries, "api", message))).toEqual(["b"]);
+    expect(ids(searchInbox(entries, "SCHEMA which", message))).toEqual(["a"]);
+    // Accents aside.
+    expect(ids(searchInbox(entries, "resume", message))).toEqual(["c"]);
+    expect(ids(searchInbox(entries, "schema api", message))).toEqual([]);
+  });
+
+  it("groups runs of one reason, in order", () => {
+    expect(
+      groupInbox(entries).map((group) => [group.reason, group.entries.map((e) => e.session.id)]),
+    ).toEqual([
+      ["waiting", ["b", "a"]],
+      ["error", ["c"]],
+      ["done", ["d"]],
+    ]);
   });
 });

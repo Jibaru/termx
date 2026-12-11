@@ -69,4 +69,33 @@ describe("Menu", () => {
     fireEvent.pointerDown(document.body);
     expect(onClose).toHaveBeenLastCalledWith("outside");
   });
+
+  it("goes to the first and the last item with Home and End", () => {
+    const { menu } = renderMenu([item("One"), item("Two"), item("Three", true)]);
+    fireEvent.keyDown(menu, { key: "End" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "Two" }));
+    fireEvent.keyDown(menu, { key: "Home" });
+    expect(document.activeElement).toBe(screen.getByRole("menuitem", { name: "One" }));
+  });
+
+  it("highlights the item under the pointer, as the keyboard does", () => {
+    renderMenu([item("One"), item("Two")]);
+    const two = screen.getByRole("menuitem", { name: "Two" });
+    fireEvent.pointerMove(two);
+    expect(document.activeElement).toBe(two);
+  });
+
+  it("draws separators where asked, and before the first destructive item", () => {
+    const { menu } = renderMenu([
+      item("One"),
+      { ...item("Two"), separator: true },
+      item("Three"),
+      { ...item("Close"), danger: true },
+      { ...item("Delete"), danger: true },
+    ]);
+    const order = [...menu.children].map((child) =>
+      child.getAttribute("role") === "separator" ? "|" : child.textContent,
+    );
+    expect(order).toEqual(["One", "|", "Two", "Three", "|", "Close", "Delete"]);
+  });
 });

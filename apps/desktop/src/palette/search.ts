@@ -30,16 +30,24 @@ export type PaletteItem =
       label: string;
       /** Its project. */
       detail: string;
+      /** What runs in it, for its glyph. */
+      sessionKind: Session["kind"];
+      /** Its "go to session n" shortcut, for the first nine; else `null`. */
+      shortcut: string | null;
     };
 
 /** Commands the palette does not offer: opening itself. */
 const HIDDEN: ReadonlySet<CommandId> = new Set<CommandId>(["openCommandPalette"]);
 
-/** The items of the palette: the commands, then the sessions in `order`. */
+/**
+ * The items of the palette: the commands, then the sessions in `order`,
+ * with the shortcuts of `keyEquivalents` (see `sessionKeyEquivalents`).
+ */
 export function paletteItems(
   bindings: readonly Binding[],
   platform: Platform,
   sessions: readonly Session[],
+  keyEquivalents: ReadonlyMap<SessionId, string> = new Map(),
 ): PaletteItem[] {
   const commands = (Object.keys(COMMAND_LABELS) as CommandId[])
     .filter((command) => !HIDDEN.has(command))
@@ -59,6 +67,8 @@ export function paletteItems(
     session: session.id,
     label: session.title,
     detail: session.project.name,
+    sessionKind: session.kind,
+    shortcut: keyEquivalents.get(session.id) ?? null,
   }));
   return [...commands, ...goTo];
 }
@@ -178,4 +188,34 @@ export function searchPalette(items: readonly PaletteItem[], query: string): Ran
   });
   ranked.sort((a, b) => b.score - a.score || a.order - b.order);
   return ranked.map(({ item, positions }) => ({ item, positions }));
+}
+
+/** The results of one kind, under a small header. */
+export interface PaletteGroup {
+  kind: PaletteItem["kind"];
+  title: string;
+  results: RankedItem[];
+}
+
+const GROUP_TITLES: Record<PaletteItem["kind"], string> = {
+  command: "Commands",
+  session: "Sessions",
+};
+
+/**
+ * `results` in groups of one kind, as the palette shows them: the group of
+ * the best result first, and the order of `results` within each. The
+ * selection moves through them in this order.
+ */
+export function groupResults(results: readonly RankedItem[]): PaletteGroup[] {
+  const groups: PaletteGroup[] = [];
+  for (const result of results) {
+    let group = groups.find((candidate) => candidate.kind === result.item.kind);
+    if (!group) {
+      group = { kind: result.item.kind, title: GROUP_TITLES[result.item.kind], results: [] };
+      groups.push(group);
+    }
+    group.results.push(result);
+  }
+  return groups;
 }

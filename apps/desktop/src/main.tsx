@@ -13,6 +13,7 @@ import "./theme/fonts.css";
 import "./styles.css";
 import "./styles/glyphs.css";
 import "./styles/toolbar.css";
+import "./styles/dialogs.css";
 // After styles.css, so that its rules win at equal specificity.
 import "./styles/window.css";
 

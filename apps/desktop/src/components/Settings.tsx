@@ -1,4 +1,12 @@
-import { type ReactNode, useCallback, useEffect, useState } from "react";
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 
 import { chordFromEvent, isComposing, isModifierOnly } from "../config/capture";
 import { describeDiagnostic } from "../config/describe";
@@ -7,9 +15,32 @@ import {
   type ActionField,
   type Field,
   type Section,
+  isSegmented,
+  searchSettings,
   sections,
+  stepOf,
   valueAt,
 } from "../config/schema";
+import type { GlyphProps } from "../icons/Glyph";
+import {
+  AppearanceIcon,
+  BellIcon,
+  ChevronDownIcon,
+  ChevronUpDownIcon,
+  GearIcon,
+  KeyboardIcon,
+  ListIcon,
+  PencilIcon,
+  PlugIcon,
+  PreviewPaneIcon,
+  SearchIcon,
+  SidebarIcon,
+  SparkIcon,
+  StackIcon,
+  TerminalIcon,
+  TextIcon,
+  UpdateIcon,
+} from "../icons/glyphs";
 import { formatChord, MENU_ENTRIES, menuShortcuts } from "../keybindings/keybindings";
 import { reportError } from "../lib/errorReporting";
 import type { ConfigChangeOp, ConfigView, ResolvedTheme, ThemeListing } from "../lib/ipc";
@@ -19,14 +50,46 @@ import { useConfigView, useUi, useWorkbench, useWorkbenchContext } from "../work
 import { Modal } from "./Modal";
 
 /**
- * The settings: `config.toml` as a form. Every section and option comes
- * from the JSON Schema of the file, and every change goes through the Rust
- * side, which writes only the key it changes and refuses a change the file
- * cannot take (the problem is then shown under the option).
+ * The settings: `config.toml` as a window in the manner of System
+ * Settings. Every section and option comes from the JSON Schema of the
+ * file: the sections are a list on the left, with a glyph each and a
+ * search above them, and the options of the one chosen are rows of an
+ * inset group on the right, each a label and a control of its kind (a
+ * switch, a pop-up button, a segmented control, a field with a stepper).
+ * Every change goes through the Rust side, which writes only the key it
+ * changes and refuses a change the file cannot take (the problem is then
+ * shown under the option).
  */
 
 const SECTIONS = sections();
 const ACTIONS = actions();
+
+/** The glyph of each section of the schema; a gear for one it adds later. */
+const SECTION_GLYPHS: Record<string, (props: GlyphProps) => ReactNode> = {
+  theme: AppearanceIcon,
+  font: TextIcon,
+  terminal: TerminalIcon,
+  shell: TerminalIcon,
+  sessions: StackIcon,
+  sidebar: SidebarIcon,
+  preview: PreviewPaneIcon,
+  alerts: BellIcon,
+  claude: SparkIcon,
+  mcp: PlugIcon,
+  editor: PencilIcon,
+  keybindings: KeyboardIcon,
+  log: ListIcon,
+  updates: UpdateIcon,
+};
+
+function SectionGlyph({ section }: { section: string }) {
+  const Icon = SECTION_GLYPHS[section] ?? GearIcon;
+  return (
+    <span className="settings-nav-glyph" data-section={section} aria-hidden="true">
+      <Icon size={12} />
+    </span>
+  );
+}
 
 /** A description with its `code` spans. */
 function Text({ text }: { text: string }) {
@@ -41,6 +104,8 @@ function Text({ text }: { text: string }) {
 }
 
 type Problems = Record<string, string | undefined>;
+type Change = (key: string, changes: ConfigChangeOp[]) => Promise<void>;
+type Say = (key: string, message: string | undefined) => void;
 
 function useChange() {
   const workbench = useWorkbench();
@@ -73,66 +138,124 @@ export function SettingsDialog() {
   const view = useConfigView();
   const { dialog } = useUi();
   const asked = dialog.kind === "settings" ? dialog.section : undefined;
-  const [current, setCurrent] = useState(
+  const [chosen, setChosen] = useState(
     SECTIONS.find((candidate) => candidate.key === asked)?.key ?? SECTIONS[0]?.key ?? "theme",
   );
+  const [query, setQuery] = useState("");
   const { problems, change, say } = useChange();
-  const section = SECTIONS.find((candidate) => candidate.key === current) ?? SECTIONS[0];
+  // What the search finds, and always every option with a problem: one the
+  // file has, or one a change just met, is never hidden by a search.
+  const found = useMemo(() => {
+    const matches = searchSettings(SECTIONS, ACTIONS, query);
+    const troubled = new Set([
+      ...Object.keys(problems).filter((key) => problems[key] !== undefined),
+      ...(view ? [...view.errors, ...view.warnings].flatMap((problem) => problem.key ?? []) : []),
+    ]);
+    for (const section of SECTIONS) {
+      const keys = [
+        ...section.fields.map((field) => field.path),
+        ...(section.key === "keybindings"
+          ? ACTIONS.map((action) => `keybindings.${action.key}`)
+          : []),
+      ].filter((key) => troubled.has(key));
+      if (keys.length === 0) continue;
+      const already = matches.get(section.key);
+      if (already === "all") continue;
+      matches.set(section.key, new Set([...(already ?? []), ...keys]));
+    }
+    return matches;
+  }, [query, problems, view]);
+  const shown = SECTIONS.filter((candidate) => found.has(candidate.key));
+  // The section chosen, or the first one the search finds once it hides it.
+  const section = found.has(chosen)
+    ? SECTIONS.find((candidate) => candidate.key === chosen)
+    : shown[0];
+  const only = section ? found.get(section.key) : undefined;
 
   return (
-    <Modal title="Settings" testId="settings" onClose={workbench.closeDialog} wide>
-      <div className="settings-file">
-        <span className="settings-path" title={view?.path}>
-          {view?.available ? view.path : "No configuration folder: the defaults are in use."}
-        </span>
-        <button
-          type="button"
-          className="button button-small"
-          data-testid="settings-open-file"
-          disabled={!view?.available}
-          onClick={workbench.openConfigFile}
-        >
-          Open config file
-        </button>
-        <button
-          type="button"
-          className="button button-small"
-          data-testid="settings-reveal-themes"
-          disabled={!view?.available}
-          onClick={workbench.revealThemesFolder}
-        >
-          Reveal themes folder
-        </button>
-      </div>
-      {view && <FileProblems view={view} />}
-      <div className="settings-body">
-        <nav className="settings-nav" aria-label="Sections">
-          {SECTIONS.map((candidate) => (
-            <button
-              key={candidate.key}
-              type="button"
-              className="settings-nav-item"
-              aria-current={candidate.key === current ? "page" : undefined}
-              data-testid={`settings-section-${candidate.key}`}
-              onClick={() => {
-                setCurrent(candidate.key);
+    <Modal title="Settings" testId="settings" onClose={workbench.closeDialog} variant="window">
+      <div className="settings-window">
+        <nav className="settings-sidebar" aria-label="Sections">
+          <div className="settings-search">
+            <SearchIcon size={12} className="settings-search-icon" />
+            <input
+              type="search"
+              className="settings-search-input"
+              data-testid="settings-search"
+              aria-label="Search the settings"
+              placeholder="Search"
+              spellCheck={false}
+              autoComplete="off"
+              value={query}
+              onChange={(event) => {
+                setQuery(event.target.value);
               }}
-            >
-              {candidate.title}
-            </button>
-          ))}
-        </nav>
-        <div className="settings-content" data-testid="settings-content">
-          {section && view && (
-            <SectionView
-              section={section}
-              view={view}
-              problems={problems}
-              change={change}
-              say={say}
             />
-          )}
-          {!view && <p className="modal-text">Reading the configuration…</p>}
+          </div>
+          <div className="settings-nav">
+            {shown.map((candidate) => (
+              <button
+                key={candidate.key}
+                type="button"
+                className="settings-nav-item"
+                aria-current={candidate.key === section?.key ? "page" : undefined}
+                data-testid={`settings-section-${candidate.key}`}
+                onClick={() => {
+                  setChosen(candidate.key);
+                }}
+              >
+                <SectionGlyph section={candidate.key} />
+                <span className="settings-nav-title">{candidate.title}</span>
+              </button>
+            ))}
+            {shown.length === 0 && (
+              <p className="settings-nav-empty" data-testid="settings-search-empty">
+                No Results
+              </p>
+            )}
+          </div>
+        </nav>
+        <div className="settings-pane">
+          <header className="settings-header">
+            <h2 className="settings-title">{section?.title ?? "Settings"}</h2>
+          </header>
+          <div className="settings-content" data-testid="settings-content">
+            {view && <FileProblems view={view} />}
+            {section && view && (
+              <SectionView
+                section={section}
+                only={only === "all" ? undefined : only}
+                view={view}
+                problems={problems}
+                change={change}
+                say={say}
+              />
+            )}
+            {!view && <p className="form-help">Reading the configuration…</p>}
+          </div>
+          <footer className="settings-file">
+            <span className="settings-path" title={view?.path}>
+              {view?.available ? view.path : "No configuration folder: the defaults are in use."}
+            </span>
+            <button
+              type="button"
+              className="push-button"
+              data-testid="settings-reveal-themes"
+              disabled={!view?.available}
+              onClick={workbench.revealThemesFolder}
+            >
+              Reveal Themes Folder
+            </button>
+            <button
+              type="button"
+              className="push-button"
+              data-testid="settings-open-file"
+              disabled={!view?.available}
+              onClick={workbench.openConfigFile}
+            >
+              Open Config File
+            </button>
+          </footer>
         </div>
       </div>
     </Modal>
@@ -162,38 +285,46 @@ function FileProblems({ view }: { view: ConfigView }) {
 
 interface SectionProps {
   section: Section;
+  /** The keys a search found in it; all of them without. */
+  only: Set<string> | undefined;
   view: ConfigView;
   problems: Problems;
-  change: (key: string, changes: ConfigChangeOp[]) => Promise<void>;
-  say: (key: string, message: string | undefined) => void;
+  change: Change;
+  say: Say;
 }
 
-function SectionView({ section, view, problems, change, say }: SectionProps) {
+function SectionView({ section, only, view, problems, change, say }: SectionProps) {
+  const fields =
+    section.key === "theme"
+      ? []
+      : section.fields.filter((field) => only === undefined || only.has(field.path));
   return (
     <section className="settings-section" aria-label={section.title}>
-      <h3 className="settings-section-title">{section.title}</h3>
-      {section.description && (
-        <p className="settings-description">
-          <Text text={section.description} />
-        </p>
-      )}
       {section.key === "theme" && (
         <ThemePicker view={view} problem={problems.theme} change={change} />
       )}
       {section.key === "keybindings" && (
-        <KeybindingsEditor view={view} problems={problems} change={change} say={say} />
+        <KeybindingsEditor view={view} only={only} problems={problems} change={change} say={say} />
       )}
-      {section.key !== "theme" &&
-        section.fields.map((field) => (
-          <FieldRow
-            key={field.path}
-            field={field}
-            view={view}
-            problem={problems[field.path]}
-            change={change}
-            say={say}
-          />
-        ))}
+      {fields.length > 0 && (
+        <div className="form-group">
+          {fields.map((field) => (
+            <FieldRow
+              key={field.path}
+              field={field}
+              view={view}
+              problem={problems[field.path]}
+              change={change}
+              say={say}
+            />
+          ))}
+        </div>
+      )}
+      {section.description && (
+        <p className="form-help settings-description">
+          <Text text={section.description} />
+        </p>
+      )}
     </section>
   );
 }
@@ -202,12 +333,36 @@ function fileProblem(view: ConfigView, key: string): string | undefined {
   return [...view.errors, ...view.warnings].find((problem) => problem.key === key)?.message;
 }
 
+/** The small button of a row that puts its option back to the default. */
+function ResetButton({
+  label,
+  testId,
+  onReset,
+}: {
+  label: string;
+  testId?: string;
+  onReset: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className="form-reset"
+      aria-label={`Reset ${label} to the default`}
+      title="Reset to the default"
+      data-testid={testId}
+      onClick={onReset}
+    >
+      Reset
+    </button>
+  );
+}
+
 interface FieldProps {
   field: Field;
   view: ConfigView;
   problem: string | undefined;
-  change: (key: string, changes: ConfigChangeOp[]) => Promise<void>;
-  say: (key: string, message: string | undefined) => void;
+  change: Change;
+  say: Say;
 }
 
 function FieldRow({ field, view, problem, change, say }: FieldProps) {
@@ -218,34 +373,50 @@ function FieldRow({ field, view, problem, change, say }: FieldProps) {
     void change(field.path, [{ op: "set", key: field.path, value: next }]);
   };
   const shown = problem ?? fileProblem(view, field.path);
+  const segmented = isSegmented(field);
+  // What the choice made means, under the description of the option.
+  const meaning =
+    field.kind === "choice"
+      ? field.choices.find((choice) => choice.value === value)?.description
+      : undefined;
   return (
-    <div className="setting" data-testid={id} data-set={isSet || undefined}>
-      <div className="setting-head">
-        <label className="setting-label" htmlFor={id}>
-          {field.title}
-        </label>
-        {isSet && (
-          <button
-            type="button"
-            className="button button-small"
-            aria-label={`Reset ${field.title} to the default`}
-            data-testid={`${id}-reset`}
-            onClick={() => {
-              void change(field.path, [{ op: "unset", key: field.path }]);
-            }}
-          >
-            Reset to default
-          </button>
+    <div className="form-row" data-testid={id} data-set={isSet || undefined} data-kind={field.kind}>
+      <div className="form-row-text">
+        {segmented ? (
+          <span className="form-row-label" id={`${id}-label`}>
+            {field.title}
+          </span>
+        ) : (
+          <label className="form-row-label" htmlFor={id}>
+            {field.title}
+          </label>
+        )}
+        {(field.description || meaning) && (
+          <p className="form-row-help" id={`${id}-help`}>
+            {field.description && <Text text={field.description} />}
+            {meaning && (
+              <span className="form-row-meaning">
+                {field.description ? " " : ""}
+                {meaning}
+              </span>
+            )}
+          </p>
         )}
       </div>
-      <Control id={id} field={field} value={value} set={set} say={say} />
-      {field.description && (
-        <p className="settings-description">
-          <Text text={field.description} />
-        </p>
-      )}
+      <div className="form-row-control">
+        {isSet && (
+          <ResetButton
+            label={field.title}
+            testId={`${id}-reset`}
+            onReset={() => {
+              void change(field.path, [{ op: "unset", key: field.path }]);
+            }}
+          />
+        )}
+        <Control id={id} field={field} value={value} set={set} say={say} />
+      </div>
       {shown && (
-        <p className="form-error" role="alert" data-testid={`${id}-problem`}>
+        <p className="form-error form-row-problem" role="alert" data-testid={`${id}-problem`}>
           {shown}
         </p>
       )}
@@ -258,17 +429,25 @@ interface ControlProps {
   field: Field;
   value: unknown;
   set: (value: unknown) => void;
-  say: (key: string, message: string | undefined) => void;
+  say: Say;
 }
 
 function Control({ id, field, value, set, say }: ControlProps) {
+  // The help text of the row, when it has one (FieldRow writes it).
+  const meaning =
+    field.kind === "choice" &&
+    field.choices.some((choice) => choice.value === value && choice.description);
+  const described = field.description || meaning ? `${id}-help` : undefined;
+  const chosenDescription = field.choices.find((choice) => choice.value === value)?.description;
   switch (field.kind) {
     case "boolean":
       return (
         <input
           id={id}
           type="checkbox"
-          className="setting-checkbox"
+          role="switch"
+          className="switch"
+          aria-describedby={described}
           checked={value === true}
           onChange={(event) => {
             set(event.target.checked);
@@ -276,21 +455,38 @@ function Control({ id, field, value, set, say }: ControlProps) {
         />
       );
     case "choice":
+      if (isSegmented(field)) {
+        return (
+          <Segmented
+            id={id}
+            labelledBy={`${id}-label`}
+            describedBy={described}
+            choices={field.choices}
+            value={typeof value === "string" ? value : ""}
+            choose={set}
+          />
+        );
+      }
       return (
-        <select
-          id={id}
-          className="text-input"
-          value={typeof value === "string" ? value : ""}
-          onChange={(event) => {
-            set(event.target.value);
-          }}
-        >
-          {field.choices.map((choice) => (
-            <option key={choice.value} value={choice.value} title={choice.description}>
-              {choice.description ? `${choice.value}: ${choice.description}` : choice.value}
-            </option>
-          ))}
-        </select>
+        <span className="popup-button">
+          <select
+            id={id}
+            className="popup-select"
+            aria-describedby={described}
+            title={chosenDescription === "" ? undefined : chosenDescription}
+            value={typeof value === "string" ? value : ""}
+            onChange={(event) => {
+              set(event.target.value);
+            }}
+          >
+            {field.choices.map((choice) => (
+              <option key={choice.value} value={choice.value} title={choice.description}>
+                {choice.value}
+              </option>
+            ))}
+          </select>
+          <ChevronUpDownIcon size={12} className="popup-chevrons" />
+        </span>
       );
     case "integer":
     case "number":
@@ -324,6 +520,76 @@ function Control({ id, field, value, set, say }: ControlProps) {
   }
 }
 
+/**
+ * NSSegmentedControl for a choice of two or three: a radio group, one tab
+ * stop, the arrows move the choice as in any radio group.
+ */
+function Segmented({
+  id,
+  labelledBy,
+  describedBy,
+  choices,
+  value,
+  choose,
+}: {
+  id: string;
+  labelledBy: string;
+  describedBy: string | undefined;
+  choices: Field["choices"];
+  value: string;
+  choose: (value: string) => void;
+}) {
+  const group = useRef<HTMLDivElement>(null);
+  const index = choices.findIndex((choice) => choice.value === value);
+  const onKeyDown = (event: ReactKeyboardEvent) => {
+    let target: number | null = null;
+    const from = Math.max(index, 0);
+    if (event.key === "ArrowRight" || event.key === "ArrowDown") target = from + 1;
+    else if (event.key === "ArrowLeft" || event.key === "ArrowUp") target = from - 1;
+    else if (event.key === "Home") target = 0;
+    else if (event.key === "End") target = choices.length - 1;
+    if (target === null) return;
+    event.preventDefault();
+    const next = choices[(target + choices.length) % choices.length];
+    if (!next) return;
+    if (next.value !== value) choose(next.value);
+    group.current?.querySelector<HTMLElement>(`[data-value="${CSS.escape(next.value)}"]`)?.focus();
+  };
+  return (
+    <div
+      ref={group}
+      id={id}
+      role="radiogroup"
+      aria-labelledby={labelledBy}
+      aria-describedby={describedBy}
+      className="segmented form-segmented"
+      onKeyDown={onKeyDown}
+    >
+      {choices.map((choice, position) => {
+        const checked = choice.value === value;
+        return (
+          <button
+            key={choice.value}
+            type="button"
+            role="radio"
+            aria-checked={checked}
+            data-value={choice.value}
+            data-checked={checked || undefined}
+            className="segment form-segment"
+            title={choice.description || undefined}
+            tabIndex={checked || (index === -1 && position === 0) ? 0 : -1}
+            onClick={() => {
+              if (!checked) choose(choice.value);
+            }}
+          >
+            {choice.value}
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
 /** A text field that is written when it loses the focus or on Enter. */
 function DraftInput({
   id,
@@ -350,7 +616,7 @@ function DraftInput({
     return (
       <textarea
         id={id}
-        className="text-input setting-list"
+        className="form-field form-list"
         rows={3}
         value={draft}
         placeholder="One per line"
@@ -365,7 +631,7 @@ function DraftInput({
     <input
       id={id}
       type="text"
-      className="text-input"
+      className="form-field"
       value={draft}
       onChange={(event) => {
         setDraft(event.target.value);
@@ -378,80 +644,143 @@ function DraftInput({
   );
 }
 
+/**
+ * A number: a field and a stepper. The field is written when it loses the
+ * focus or on Enter; the stepper, and Up and Down in the field, change it
+ * by `stepOf` and write it at once, from what the field shows when that is
+ * a valid number (so a value typed and not yet written is not lost), else
+ * from the value in effect. Each change is one write: the stepper keeps the
+ * focus where it is, and the field does not write again what the stepper
+ * wrote.
+ */
 function NumberInput({ id, field, value, set, say }: ControlProps) {
   const text = typeof value === "number" ? String(value) : "";
+  const [draft, setDraft] = useState(text);
+  const [shown, setShown] = useState(text);
+  // The value the stepper last wrote, until the file says so.
+  const [written, setWritten] = useState<string | null>(null);
+  // The file changed while the field shows it: show the new value.
+  if (text !== shown) {
+    setShown(text);
+    setDraft(text);
+    setWritten(null);
+  }
   const range =
     field.minimum !== undefined && field.maximum !== undefined
       ? `From ${String(field.minimum)} to ${String(field.maximum)}.`
       : "";
-  return (
-    <DraftInputNumber
-      id={id}
-      value={text}
-      min={field.minimum}
-      max={field.maximum}
-      step={field.kind === "integer" ? 1 : 0.1}
-      commit={(draft) => {
-        const number = Number(draft);
-        const whole = field.kind !== "integer" || Number.isInteger(number);
-        const inRange =
-          (field.minimum === undefined || number >= field.minimum) &&
-          (field.maximum === undefined || number <= field.maximum);
-        if (draft.trim() === "" || !Number.isFinite(number) || !whole || !inRange) {
-          say(
-            field.path,
-            `Expected ${field.kind === "integer" ? "a whole number" : "a number"}. ${range}`,
-          );
-          return;
-        }
-        say(field.path, undefined);
-        set(number);
-      }}
-    />
-  );
-}
+  const step = stepOf(field);
 
-function DraftInputNumber({
-  id,
-  value,
-  min,
-  max,
-  step,
-  commit,
-}: {
-  id: string;
-  value: string;
-  min: number | undefined;
-  max: number | undefined;
-  step: number;
-  commit: (text: string) => void;
-}) {
-  const [draft, setDraft] = useState(value);
-  const [shown, setShown] = useState(value);
-  if (value !== shown) {
-    setShown(value);
-    setDraft(value);
-  }
-  const done = () => {
-    if (draft !== value) commit(draft);
+  /** The number `input` holds, or `null` when it is not one this option takes. */
+  const parse = (input: string): number | null => {
+    const number = Number(input);
+    const whole = field.kind !== "integer" || Number.isInteger(number);
+    const inRange =
+      (field.minimum === undefined || number >= field.minimum) &&
+      (field.maximum === undefined || number <= field.maximum);
+    return input.trim() !== "" && Number.isFinite(number) && whole && inRange ? number : null;
   };
+
+  const write = (next: number) => {
+    const shownNext = String(next);
+    setDraft(shownNext);
+    setWritten(shownNext);
+    say(field.path, undefined);
+    set(next);
+  };
+
+  const commit = () => {
+    if (draft === text || draft === written) return;
+    const number = parse(draft);
+    if (number === null) {
+      say(
+        field.path,
+        `Expected ${field.kind === "integer" ? "a whole number" : "a number"}. ${range}`,
+      );
+      return;
+    }
+    write(number);
+  };
+
+  const current = (): number => {
+    const typed = parse(draft);
+    if (typed !== null) return typed;
+    if (typeof value === "number") return value;
+    return typeof field.default === "number" ? field.default : (field.minimum ?? 0);
+  };
+
+  const nudge = (direction: 1 | -1) => {
+    const base = current();
+    let next = Math.round((base + direction * step) / step) * step;
+    // Clear the dust of binary fractions: 1.2000000000000002.
+    next = Number(next.toFixed(step < 1 ? 1 : 0));
+    if (field.minimum !== undefined) next = Math.max(field.minimum, next);
+    if (field.maximum !== undefined) next = Math.min(field.maximum, next);
+    if (next === base && String(next) === draft) return;
+    write(next);
+  };
+
+  const atMax = field.maximum !== undefined && current() >= field.maximum;
+  const atMin = field.minimum !== undefined && current() <= field.minimum;
+  const keepFocus = (event: { preventDefault: () => void }) => {
+    // The field keeps the focus: no blur, so no second write.
+    event.preventDefault();
+  };
+
   return (
-    <input
-      id={id}
-      type="number"
-      className="text-input setting-number"
-      value={draft}
-      min={min}
-      max={max}
-      step={step}
-      onChange={(event) => {
-        setDraft(event.target.value);
-      }}
-      onBlur={done}
-      onKeyDown={(event) => {
-        if (event.key === "Enter") done();
-      }}
-    />
+    <span className="form-number">
+      <input
+        id={id}
+        type="number"
+        className="form-field form-number-field"
+        value={draft}
+        min={field.minimum}
+        max={field.maximum}
+        step={step}
+        aria-describedby={field.description ? `${id}-help` : undefined}
+        onChange={(event) => {
+          setDraft(event.target.value);
+        }}
+        onBlur={commit}
+        onKeyDown={(event) => {
+          if (event.key === "Enter") commit();
+          else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+            event.preventDefault();
+            nudge(event.key === "ArrowUp" ? 1 : -1);
+          }
+        }}
+      />
+      <span className="stepper">
+        <button
+          type="button"
+          className="stepper-button stepper-up"
+          tabIndex={-1}
+          aria-label={`Increase ${field.title}`}
+          data-testid={`${id}-increase`}
+          disabled={atMax}
+          onMouseDown={keepFocus}
+          onClick={() => {
+            nudge(1);
+          }}
+        >
+          <ChevronDownIcon size={12} />
+        </button>
+        <button
+          type="button"
+          className="stepper-button stepper-down"
+          tabIndex={-1}
+          aria-label={`Decrease ${field.title}`}
+          data-testid={`${id}-decrease`}
+          disabled={atMin}
+          onMouseDown={keepFocus}
+          onClick={() => {
+            nudge(-1);
+          }}
+        >
+          <ChevronDownIcon size={12} />
+        </button>
+      </span>
+    </span>
   );
 }
 
@@ -548,53 +877,58 @@ function ThemePicker({
   ];
   const shown = problem ?? fileProblem(view, "theme");
   return (
-    <div className="setting">
-      <div className="setting-head">
-        <span className="setting-label" id="theme-label">
-          Theme
-        </span>
-        {view.setKeys.includes("theme") && (
-          <button
-            type="button"
-            className="button button-small"
-            aria-label="Reset Theme to the default"
-            onClick={() => {
-              void change("theme", [{ op: "unset", key: "theme" }]);
-            }}
-          >
-            Reset to default
-          </button>
-        )}
-      </div>
-      <div className="theme-options" role="radiogroup" aria-labelledby="theme-label">
-        {options.map((option) => (
-          <label
-            key={option.id}
-            className="theme-option"
-            data-checked={chosen === option.id || undefined}
-            data-testid={`theme-${option.id}`}
-          >
-            <input
-              type="radio"
-              name="theme"
-              value={option.id}
-              checked={chosen === option.id}
-              disabled={option.error !== null}
-              onChange={() => {
-                choose(option.id);
+    <div className="form-group" data-testid="setting-theme">
+      <div className="form-row form-row-stacked">
+        <div className="form-row-text">
+          <span className="form-row-label" id="theme-label">
+            Theme
+          </span>
+        </div>
+        <div className="form-row-control">
+          {view.setKeys.includes("theme") && (
+            <ResetButton
+              label="Theme"
+              onReset={() => {
+                void change("theme", [{ op: "unset", key: "theme" }]);
               }}
             />
-            {option.preview}
-            <span className="theme-name">{option.name}</span>
-            {option.error && <span className="form-error">{option.error}</span>}
-          </label>
-        ))}
+          )}
+        </div>
+        <div className="theme-options" role="radiogroup" aria-labelledby="theme-label">
+          {options.map((option) => (
+            <label
+              key={option.id}
+              className="theme-option"
+              data-checked={chosen === option.id || undefined}
+              data-testid={`theme-${option.id}`}
+            >
+              <input
+                type="radio"
+                name="theme"
+                className="visually-hidden"
+                value={option.id}
+                checked={chosen === option.id}
+                disabled={option.error !== null}
+                onChange={() => {
+                  choose(option.id);
+                }}
+              />
+              <span className="theme-tile">{option.preview}</span>
+              <span className="theme-name">{option.name}</span>
+              {option.error && <span className="form-error">{option.error}</span>}
+            </label>
+          ))}
+        </div>
+        {shown && (
+          <p
+            className="form-error form-row-problem"
+            role="alert"
+            data-testid="setting-theme-problem"
+          >
+            {shown}
+          </p>
+        )}
       </div>
-      {shown && (
-        <p className="form-error" role="alert" data-testid="setting-theme-problem">
-          {shown}
-        </p>
-      )}
     </div>
   );
 }
@@ -603,11 +937,14 @@ function ThemePicker({
 
 function KeybindingsEditor({
   view,
+  only,
   problems,
   change,
   say,
 }: {
   view: ConfigView;
+  /** The keys a search found; all of them without. */
+  only: Set<string> | undefined;
   problems: Problems;
   change: (key: string, changes: ConfigChangeOp[]) => Promise<void>;
   say: (key: string, message: string | undefined) => void;
@@ -661,19 +998,20 @@ function KeybindingsEditor({
     };
   }, [capturing, platform, change, say]);
 
+  const shownActions = ACTIONS.filter(
+    (action) => only === undefined || only.has(`keybindings.${action.key}`),
+  );
   return (
-    <table className="keybindings" data-testid="keybindings">
-      <thead>
+    <table className="form-group keybindings" data-testid="keybindings">
+      <thead className="visually-hidden">
         <tr>
           <th scope="col">Action</th>
           <th scope="col">Key</th>
-          <th scope="col">
-            <span className="visually-hidden">Change</span>
-          </th>
+          <th scope="col">Change</th>
         </tr>
       </thead>
       <tbody>
-        {ACTIONS.map((action) => (
+        {shownActions.map((action) => (
           <ActionRow
             key={action.key}
             action={action}
@@ -719,11 +1057,11 @@ function ActionRow({
   const shown = chord ? formatChord(chord, platform) : "None";
   const fallback = action.defaults[platform] ?? "none";
   return (
-    <tr data-testid={`binding-${action.key}`} data-set={isSet || undefined}>
+    <tr className="binding-row" data-testid={`binding-${action.key}`} data-set={isSet || undefined}>
       <th scope="row" className="binding-action">
         {action.title}
         {action.scope === "outside-terminal" && (
-          <span className="settings-description"> (outside the terminal)</span>
+          <span className="binding-scope"> (outside the terminal)</span>
         )}
         {problem && (
           <span className="form-error binding-problem" role="alert">
@@ -731,15 +1069,19 @@ function ActionRow({
           </span>
         )}
       </th>
-      <td>
-        <kbd className="binding-chord" title={`Default: ${fallback}`}>
+      <td className="binding-key">
+        <kbd
+          className="binding-chord"
+          data-none={chord ? undefined : true}
+          title={`Default: ${fallback}`}
+        >
           {shown}
         </kbd>
       </td>
       <td className="binding-actions">
         <button
           type="button"
-          className="button button-small"
+          className="push-button push-button-small"
           data-testid={`binding-${action.key}-change`}
           aria-label={`Change the key of ${action.title}`}
           data-capturing={capturing || undefined}
@@ -750,7 +1092,7 @@ function ActionRow({
         {chord && (
           <button
             type="button"
-            className="button button-small"
+            className="form-reset"
             aria-label={`Remove the key of ${action.title}`}
             onClick={() => {
               void change(key, [{ op: "set", key, value: "none" }]);
@@ -762,7 +1104,7 @@ function ActionRow({
         {isSet && (
           <button
             type="button"
-            className="button button-small"
+            className="form-reset"
             aria-label={`Reset the key of ${action.title} to the default`}
             data-testid={`binding-${action.key}-reset`}
             onClick={() => {

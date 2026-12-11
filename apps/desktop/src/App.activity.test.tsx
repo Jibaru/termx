@@ -125,16 +125,17 @@ describe("the activity inbox", () => {
     expect(first).toHaveTextContent("Needs permission");
     expect(first).toHaveTextContent("30s");
     expect(first.querySelector("svg")?.dataset.shape).toBe("status-waitingForPermission");
-    // The list has the keyboard, on the first one.
-    const list = within(inbox).getByTestId("activity-list");
-    expect(document.activeElement).toBe(list);
+    // The search field has the keyboard, the selection on the first one.
+    const field = within(inbox).getByTestId("activity-search");
+    expect(document.activeElement).toBe(field);
+    expect(field).toHaveAttribute("aria-activedescendant", first.id);
     expect(first).toHaveAttribute("aria-selected", "true");
   });
 
   it("moves with the arrows and Tab, opens with Enter and marks it seen", async () => {
     const view = await renderApp(workspace(SESSIONS));
     openInbox();
-    const list = screen.getByTestId("activity-list");
+    const list = screen.getByTestId("activity-search");
     const selected = () =>
       screen
         .getAllByTestId("activity-item")
@@ -167,7 +168,7 @@ describe("the activity inbox", () => {
       workspace([claude("s-done", { status: "done" }), claude("s-2", null)]),
     );
     openInbox();
-    press({ key: "Enter" }, screen.getByTestId("activity-list"));
+    press({ key: "Enter" }, screen.getByTestId("activity-search"));
     await flush();
     expect(view.callsOf("focusPane")).toEqual([[1]]);
   });
@@ -175,7 +176,7 @@ describe("the activity inbox", () => {
   it("updates live, keeps the selection on its session, and closes with Escape", async () => {
     const view = await renderApp(workspace(SESSIONS));
     openInbox();
-    const list = screen.getByTestId("activity-list");
+    const list = screen.getByTestId("activity-search");
     press({ key: "ArrowDown" }, list);
 
     // A new wait, louder and older, comes first.
@@ -194,12 +195,12 @@ describe("the activity inbox", () => {
   it("keeps the keyboard when empty, and closes with Escape or its shortcut", async () => {
     await renderApp(workspace([claude("s-1", { status: "idle" })]));
     openInbox();
-    const list = screen.getByTestId("activity-list");
+    const list = screen.getByTestId("activity-search");
     expect(screen.getByTestId("activity-empty")).toBeVisible();
-    // A hidden element cannot have the focus in a browser: the list stays shown.
-    expect(list).not.toHaveAttribute("hidden");
+    // The field keeps the keyboard, and says why the list is empty.
     expect(list).toBeVisible();
     expect(document.activeElement).toBe(list);
+    expect(list).toHaveAttribute("aria-describedby", "activity-help activity-empty");
     press({ key: "Escape" }, list);
     expect(screen.queryByTestId("activity-inbox")).toBeNull();
 
@@ -207,7 +208,7 @@ describe("the activity inbox", () => {
     openInbox();
     press(
       { code: "KeyL", key: "L", ctrlKey: true, shiftKey: true },
-      screen.getByTestId("activity-list"),
+      screen.getByTestId("activity-search"),
     );
     expect(screen.queryByTestId("activity-inbox")).toBeNull();
   });
@@ -218,7 +219,7 @@ describe("the activity inbox", () => {
     );
     openInbox();
     view.update(claude("s-1", { status: "working" }));
-    const list = screen.getByTestId("activity-list");
+    const list = screen.getByTestId("activity-search");
     expect(screen.getByTestId("activity-empty")).toBeVisible();
     expect(list).toBeVisible();
     expect(document.activeElement).toBe(list);
@@ -231,7 +232,7 @@ describe("the activity inbox", () => {
       claude(id, { status: "waitingForInput", waitingSince: ago(seconds) });
     const view = await renderApp(workspace([wait("a", 30), wait("b", 20), wait("c", 10)]));
     openInbox();
-    const list = screen.getByTestId("activity-list");
+    const list = screen.getByTestId("activity-search");
     const selected = () =>
       screen
         .getAllByTestId("activity-item")
@@ -244,5 +245,96 @@ describe("the activity inbox", () => {
     // b waits again: the selection stays where it went.
     view.update(wait("b", 1));
     expect(selected()).toBe("c");
+  });
+
+  it("groups the sessions under a header for each reason", async () => {
+    await renderApp(workspace(SESSIONS));
+    openInbox();
+    const groups = screen.getAllByTestId("activity-group");
+    expect(groups.map((group) => group.dataset.reason)).toEqual([
+      "waiting",
+      "error",
+      "done",
+      "working",
+    ]);
+    const first = groups[0];
+    if (!first) throw new Error("no group");
+    expect(first).toHaveAccessibleName("Needs You");
+    expect(
+      within(first)
+        .getAllByTestId("activity-item")
+        .map((item) => item.dataset.sessionId),
+    ).toEqual(["s-perm", "s-input"]);
+  });
+
+  it("finds sessions by what is typed, and says when none matches", async () => {
+    const view = await renderApp(workspace(SESSIONS));
+    openInbox();
+    const field = screen.getByTestId("activity-search");
+    const ids = () =>
+      screen.queryAllByTestId("activity-item").map((item) => item.dataset.sessionId);
+
+    // By project.
+    fireEvent.change(field, { target: { value: "api" } });
+    expect(ids()).toEqual(["s-perm", "s-error"]);
+    // By title.
+    fireEvent.change(field, { target: { value: "s-done" } });
+    expect(ids()).toEqual(["s-done"]);
+    press({ key: "Enter" }, field);
+    await flush();
+    expect(screen.queryByTestId("activity-inbox")).toBeNull();
+    expect(view.callsOf("showSession")).toEqual([[1, "s-done"]]);
+
+    openInbox();
+    fireEvent.change(screen.getByTestId("activity-search"), { target: { value: "zzzzqq" } });
+    expect(ids()).toEqual([]);
+    expect(screen.getByTestId("activity-empty")).toHaveTextContent("No session matches.");
+  });
+
+  it("leaves Home and End to the field once something is typed", async () => {
+    await renderApp(workspace(SESSIONS));
+    openInbox();
+    const field = screen.getByTestId("activity-search");
+    const selected = () =>
+      screen
+        .getAllByTestId("activity-item")
+        .find((item) => item.getAttribute("aria-selected") === "true")?.dataset.sessionId;
+    press({ key: "End" }, field);
+    expect(selected()).toBe("s-work");
+    fireEvent.change(field, { target: { value: "task" } });
+    press({ key: "Home" }, field);
+    // The selection stayed; the caret moved instead.
+    expect(selected()).toBe("s-work");
+  });
+
+  it("has a bar of actions with their keys, that open and close", async () => {
+    const view = await renderApp(workspace(SESSIONS));
+    openInbox();
+    const bar = screen.getByTestId("activity-actions");
+    expect(bar).toHaveTextContent("Enter");
+    expect(bar).toHaveTextContent("Open");
+    expect(bar).toHaveTextContent("Esc");
+    expect(bar).toHaveTextContent("Close");
+    // Its buttons leave the keyboard in the field.
+    for (const button of within(bar).getAllByRole("button")) {
+      expect(button).toHaveAttribute("tabindex", "-1");
+    }
+    fireEvent.click(screen.getByTestId("activity-open"));
+    await flush();
+    expect(view.callsOf("showSession")).toEqual([[1, "s-perm"]]);
+
+    openInbox();
+    fireEvent.click(screen.getByTestId("activity-close"));
+    expect(screen.queryByTestId("activity-inbox")).toBeNull();
+  });
+
+  it("shows the go-to-session key of the sessions that have one", async () => {
+    await renderApp(workspace(SESSIONS));
+    openInbox();
+    const keys = screen
+      .getAllByTestId("activity-item")
+      .map((item) => item.querySelector(".panel-row-shortcut")?.textContent ?? null);
+    expect(keys.every((key) => key === null || /^Ctrl\+Shift\+\d$/.test(key))).toBe(true);
+    expect(keys.some((key) => key !== null)).toBe(true);
   });
 });

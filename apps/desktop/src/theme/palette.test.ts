@@ -6,6 +6,7 @@ import contract from "../lib/ipc.contract.json";
 import darkTheme from "../../../../crates/termx-config/src/themes/termx-dark.toml?raw";
 import lightTheme from "../../../../crates/termx-config/src/themes/termx-light.toml?raw";
 import styles from "../styles.css?raw";
+import dialogStyles from "../styles/dialogs.css?raw";
 import { DEFAULT_TERMINAL_THEME } from "../terminal/config";
 import {
   applyPalette,
@@ -169,6 +170,89 @@ describe("the palette", () => {
       for (const role of ["accentStrong", "dangerStrong", "surfaceRaised", "bg"] as const) {
         expect(contrast(colour, palette[role]), role).toBeGreaterThanOrEqual(3);
       }
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "rings what has the focus with a soft accent halo at 3:1 or more, %s",
+    (name) => {
+      const palette = builtIn(name);
+      const alpha = Number(/--focus-ring-alpha: ([\d.]+);/.exec(styles)?.[1]);
+      expect(alpha).toBeGreaterThan(0);
+      expect(styles).toContain(
+        "--focus-ring: rgba(var(--color-accent-rgb), var(--focus-ring-alpha));",
+      );
+      expect(styles).toContain("--focus-ring-width: 3px;");
+      // Drawn over the surfaces of the window, of a panel and of a dialog.
+      for (const role of ["bg", "surface", "surfaceRaised", "hover"] as const) {
+        const ring = composite(palette.accent, alpha, palette[role]);
+        expect(contrast(ring, palette[role]), role).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
+  /** The background of an inset group of the settings, in `name`. */
+  const groupOf = (name: "dark" | "light", palette: Palette): string => {
+    if (name === "light") {
+      expect(dialogStyles).toContain("--group-bg: #ffffff;");
+      return "#ffffff";
+    }
+    expect(dialogStyles).toContain("--group-bg: rgba(var(--color-text-rgb), 0.045);");
+    return composite(palette.text, 0.045, palette.surfaceRaised);
+  };
+
+  it.each(["dark", "light"] as const)(
+    "draws a switch at 3:1 or more, track on its group and knob on its track, %s",
+    (name) => {
+      const palette = builtIn(name);
+      const group = groupOf(name, palette);
+      expect(dialogStyles).toContain("--switch-off: var(--color-indicator);");
+      expect(dialogStyles).toContain(
+        "--switch-on: color-mix(in srgb, var(--color-accent) 85%, var(--color-accent-strong));",
+      );
+      expect(dialogStyles).toContain("--switch-knob: #ffffff;");
+      const on = composite(palette.accent, 0.85, palette.accentStrong);
+      const off = palette.indicator;
+      for (const [state, track] of [
+        ["on", on],
+        ["off", off],
+      ] as const) {
+        expect(contrast(track, group), `${state} track`).toBeGreaterThanOrEqual(3);
+        expect(contrast("#ffffff", track), `${state} knob`).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "keeps the halo off accent fills: outside them with a gap, or the ring of a fill, %s",
+    (name) => {
+      const palette = builtIn(name);
+      const alpha = Number(/--focus-ring-alpha: ([\d.]+);/.exec(styles)?.[1]);
+      // Where the halo falls instead: on the group around the control.
+      const group = groupOf(name, palette);
+      expect(contrast(composite(palette.accent, alpha, group), group)).toBeGreaterThanOrEqual(3);
+      const offset = (selector: string) => {
+        const rule = new RegExp(
+          `${selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} \\{([^}]*)\\}`,
+        ).exec(dialogStyles)?.[1];
+        return Number(/outline-offset: (-?\d+)px/.exec(rule ?? "")?.[1]);
+      };
+      expect(offset(".switch:focus-visible")).toBeGreaterThanOrEqual(2);
+      expect(offset(".theme-option input:focus-visible + .theme-tile")).toBeGreaterThanOrEqual(2);
+      expect(dialogStyles).not.toContain(".theme-option:focus-within");
+      // The chosen section is an accent pill: the ring of a fill, inside it.
+      expect(dialogStyles).toMatch(
+        /\.settings-nav-item:focus-visible \{\s*outline: 2px solid var\(--focus-ring-on-fill\);/,
+      );
+    },
+  );
+
+  it.each(["dark", "light"] as const)(
+    "writes a missing key binding at 4.5:1 or more on its group, %s",
+    (name) => {
+      const palette = builtIn(name);
+      expect(dialogStyles).toMatch(/\.binding-chord\[data-none\] \{\s*color: var\(--label-2\);/);
+      expect(contrast(palette.textMuted, groupOf(name, palette))).toBeGreaterThanOrEqual(4.5);
     },
   );
 

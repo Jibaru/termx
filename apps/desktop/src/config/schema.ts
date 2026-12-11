@@ -193,3 +193,70 @@ export function valueAt(config: unknown, path: string): unknown {
   }
   return node;
 }
+
+/**
+ * What a search of the settings finds: for each section it finds, `"all"`
+ * when the section itself matches (its title or description), or the keys
+ * of the options that match (their title, description or key; for the key
+ * bindings, the titles of the actions). Case and accents aside, as a plain
+ * substring, as the search of System Settings does. Without a query,
+ * every section.
+ */
+export function searchSettings(
+  all: readonly Section[],
+  bindable: readonly ActionField[],
+  query: string,
+): Map<string, "all" | Set<string>> {
+  const found = new Map<string, "all" | Set<string>>();
+  const needle = fold(query.trim());
+  for (const section of all) {
+    if (needle === "" || has(needle, section.title, section.description)) {
+      found.set(section.key, "all");
+      continue;
+    }
+    const keys = new Set<string>();
+    for (const field of section.fields) {
+      if (has(needle, field.title, field.description, field.path)) keys.add(field.path);
+    }
+    if (section.key === "keybindings") {
+      for (const action of bindable) {
+        if (has(needle, action.title, action.key)) keys.add(`keybindings.${action.key}`);
+      }
+    }
+    if (keys.size > 0) found.set(section.key, keys);
+  }
+  return found;
+}
+
+function fold(text: string): string {
+  return text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+}
+
+function has(needle: string, ...texts: string[]): boolean {
+  return texts.some((text) => fold(text).includes(needle));
+}
+
+/** Whether the choices of `field` fit a segmented control: few and short. */
+export function isSegmented(field: Field): boolean {
+  return (
+    field.kind === "choice" &&
+    field.choices.length >= 2 &&
+    field.choices.length <= 3 &&
+    field.choices.every((choice) => choice.value.length <= 10)
+  );
+}
+
+/**
+ * How much a click of the stepper of `field` changes it: a tenth for a
+ * small range of decimals (a line height), else a step that crosses the
+ * range in some hundred clicks or fewer (1 for a font size, 100 for a
+ * delay in milliseconds up to a minute).
+ */
+export function stepOf(field: Field): number {
+  const range =
+    field.minimum !== undefined && field.maximum !== undefined
+      ? field.maximum - field.minimum
+      : 100;
+  if (field.kind === "number" && range < 20) return 0.1;
+  return Math.max(1, 10 ** (Math.floor(Math.log10(Math.max(range, 1))) - 2));
+}

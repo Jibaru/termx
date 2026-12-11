@@ -1,4 +1,21 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useRef } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+
+import { springIn } from "../theme/motion";
+
+/**
+ * How a dialog looks:
+ *
+ * - `alert`: a macOS alert, a concise title over its text, the buttons at
+ *   the bottom right (confirmations, the new-session dialog).
+ * - `panel`: a floating panel in the manner of Spotlight, without a title
+ *   (the command palette, the activity inbox): it leads with its field.
+ * - `window`: a window with its own layout, without a title bar (the
+ *   settings).
+ *
+ * The title of a `panel` or a `window` is not shown; it still names the
+ * dialog for screen readers.
+ */
+export type ModalVariant = "alert" | "panel" | "window";
 
 interface ModalProps {
   title: string;
@@ -8,8 +25,7 @@ interface ModalProps {
   children: ReactNode;
   /** Describes the dialog, for screen readers. */
   describedBy?: string;
-  /** A large dialog, such as the settings. */
-  wide?: boolean;
+  variant?: ModalVariant;
 }
 
 const FOCUSABLE =
@@ -17,7 +33,8 @@ const FOCUSABLE =
 
 /**
  * A dialog over the window. Escape or a click outside closes it, Tab stays
- * inside it, and the focus goes back where it was when it closes.
+ * inside it, and the focus goes back where it was when it closes. It
+ * springs in from a little smaller than its size, and fades in.
  */
 export function Modal({
   title,
@@ -26,9 +43,13 @@ export function Modal({
   onClose,
   children,
   describedBy,
-  wide = false,
+  variant = "alert",
 }: ModalProps) {
   const dialog = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    if (dialog.current) springIn(dialog.current);
+  }, []);
 
   useEffect(() => {
     const previous = document.activeElement as HTMLElement | null;
@@ -66,6 +87,7 @@ export function Modal({
   return (
     <div
       className="modal-backdrop"
+      data-variant={variant}
       onMouseDown={(event) => {
         if (event.target === event.currentTarget) onClose();
       }}
@@ -76,11 +98,11 @@ export function Modal({
         aria-modal="true"
         aria-label={title}
         aria-describedby={describedBy}
-        className={wide ? "modal modal-wide" : "modal"}
+        className={`modal modal-${variant}`}
         data-testid={testId}
         onKeyDown={onKeyDown}
       >
-        <h2 className="modal-title">{title}</h2>
+        {variant === "alert" && <h2 className="modal-title">{title}</h2>}
         {children}
       </div>
     </div>

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { defaultBindings } from "../keybindings/keybindings";
 import { session } from "../test/workspaceFixtures";
-import { fuzzyMatch, paletteItems, searchPalette } from "./search";
+import { fuzzyMatch, groupResults, paletteItems, searchPalette } from "./search";
 
 const api = { key: "/work/api", name: "api", root: "/work/api", kind: "git" as const };
 
@@ -91,5 +91,41 @@ describe("searching", () => {
 
   it("finds nothing for letters no item has", () => {
     expect(labels("qqqq")).toEqual([]);
+  });
+});
+
+describe("the groups of the palette", () => {
+  it("put commands and sessions under their own header, the best group first", () => {
+    const all = groupResults(searchPalette(items, ""));
+    expect(all.map((group) => group.title)).toEqual(["Commands", "Sessions"]);
+    expect(all[1]?.results.map((result) => result.item.label)).toEqual([
+      "Fix login redirect bug",
+      "dev server",
+    ]);
+    // A session found first leads.
+    const found = groupResults(searchPalette(items, "dev serv"));
+    expect(found[0]?.title).toBe("Sessions");
+    expect(found[0]?.results[0]?.item.label).toBe("dev server");
+  });
+
+  it("keep the rank within a group", () => {
+    const ranked = searchPalette(items, "split");
+    const grouped = groupResults(ranked).flatMap((group) => group.results);
+    expect(grouped.map((result) => result.item.key)).toEqual(
+      ranked.map((result) => result.item.key),
+    );
+  });
+
+  it("give a session its go-to shortcut when it has one", () => {
+    const withKeys = paletteItems(
+      defaultBindings("linux"),
+      "linux",
+      [session("s-1"), session("s-2")],
+      new Map([["s-1", "Ctrl+1"]]),
+    );
+    expect(withKeys.find((item) => item.key === "session:s-1")).toMatchObject({
+      shortcut: "Ctrl+1",
+    });
+    expect(withKeys.find((item) => item.key === "session:s-2")).toMatchObject({ shortcut: null });
   });
 });

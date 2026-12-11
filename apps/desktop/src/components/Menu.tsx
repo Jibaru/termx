@@ -1,4 +1,13 @@
-import { type KeyboardEvent, type RefObject, useEffect, useRef } from "react";
+import {
+  Fragment,
+  type KeyboardEvent,
+  type RefObject,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+} from "react";
+
+import { springIn } from "../theme/motion";
 
 export interface MenuItem {
   label: string;
@@ -8,6 +17,8 @@ export interface MenuItem {
   danger?: boolean;
   disabled?: boolean;
   testId?: string;
+  /** A separator above it, between two groups of items. */
+  separator?: boolean;
 }
 
 interface MenuProps {
@@ -32,8 +43,12 @@ interface MenuProps {
 export type MenuCloseReason = "escape" | "tab" | "select" | "outside";
 
 /**
- * A small context menu: opens with its first item focused, moves with the
- * arrow keys, closes with Escape, a click elsewhere or a choice.
+ * A small context menu in the manner of macOS: a panel with rows that the
+ * pointer highlights in the accent, the shortcuts on the right, and
+ * separators between groups (before an item that asks for one, and before
+ * the first destructive one). It opens with its first item focused, moves
+ * with the arrow keys, Home and End, follows the pointer, and closes with
+ * Escape, a click elsewhere or a choice.
  */
 export function Menu({
   label,
@@ -51,6 +66,11 @@ export function Menu({
     close.current = onClose;
   });
 
+  // A menu fades in at once, without the spring of a popover.
+  useLayoutEffect(() => {
+    if (menu.current) springIn(menu.current, { from: 1 });
+  }, []);
+
   useEffect(() => {
     // With every item disabled, the menu itself takes the focus, so that
     // Escape and Tab still close it.
@@ -67,14 +87,18 @@ export function Menu({
     };
   }, [anchor]);
 
+  const enabled = () => [
+    ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
+  ];
+
   const move = (event: KeyboardEvent, step: number) => {
     event.preventDefault();
-    const entries = [
-      ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
-    ];
+    const entries = enabled();
     const index = entries.indexOf(document.activeElement as HTMLElement);
     entries[(index + step + entries.length) % entries.length]?.focus();
   };
+
+  const firstDanger = items.findIndex((item) => item.danger);
 
   return (
     <div
@@ -93,30 +117,42 @@ export function Menu({
         event.stopPropagation();
         if (event.key === "ArrowDown") move(event, 1);
         else if (event.key === "ArrowUp") move(event, -1);
-        else if (event.key === "Escape" || event.key === "Tab") {
+        else if (event.key === "Home" || event.key === "End") {
+          event.preventDefault();
+          const entries = enabled();
+          (event.key === "Home" ? entries[0] : entries.at(-1))?.focus();
+        } else if (event.key === "Escape" || event.key === "Tab") {
           event.preventDefault();
           onClose(event.key === "Escape" ? "escape" : "tab");
         }
       }}
     >
-      {items.map((item) => (
-        <button
-          key={item.label}
-          type="button"
-          role="menuitem"
-          tabIndex={-1}
-          className="menu-item"
-          data-danger={item.danger ? true : undefined}
-          data-testid={item.testId}
-          disabled={item.disabled}
-          onClick={() => {
-            onClose("select");
-            item.onSelect();
-          }}
-        >
-          <span>{item.label}</span>
-          {item.shortcut && <kbd className="menu-shortcut">{item.shortcut}</kbd>}
-        </button>
+      {items.map((item, index) => (
+        <Fragment key={item.label}>
+          {index > 0 && (item.separator === true || index === firstDanger) && (
+            <div role="separator" className="menu-separator" />
+          )}
+          <button
+            type="button"
+            role="menuitem"
+            tabIndex={-1}
+            className="menu-item"
+            data-danger={item.danger ? true : undefined}
+            data-testid={item.testId}
+            disabled={item.disabled}
+            onPointerMove={(event) => {
+              // The pointer and the keyboard share one highlight.
+              if (document.activeElement !== event.currentTarget) event.currentTarget.focus();
+            }}
+            onClick={() => {
+              onClose("select");
+              item.onSelect();
+            }}
+          >
+            <span className="menu-label">{item.label}</span>
+            {item.shortcut && <kbd className="menu-shortcut">{item.shortcut}</kbd>}
+          </button>
+        </Fragment>
       ))}
     </div>
   );
