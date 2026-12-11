@@ -36,7 +36,8 @@
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.icns",
-      "icons/icon.ico"
+      "icons/icon.ico",
+      "icons/Icon.icon"
     ],
     "publisher": "The termx contributors",
     "copyright": "Copyright (c) the termx contributors. MIT License.",
