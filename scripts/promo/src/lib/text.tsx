@@ -1,69 +1,157 @@
-// The words of the 40 s piece: a caption at the lower left and key caps at
-// the lower right, both drawn by the video (sharp at any camera angle),
-// drifting in on a spring and fading out.
+// The words of the 40 s piece, in the manner of Apple's product films: big
+// headlines over the picture, revealed word by word (a fade up, from a blur,
+// on a spring) and gone quickly, with the picture dimmed behind them; and
+// key caps at the lower right. All drawn by the video, sharp at any angle.
 import { loadFont } from "@remotion/google-fonts/Inter";
-import { interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
 
-export const { fontFamily: inter } = loadFont("normal", {
-  weights: ["500", "600", "700"],
+const { fontFamily: inter } = loadFont("normal", {
+  weights: ["400", "500", "600", "700"],
   subsets: ["latin"],
 });
 
-/** 0 → 1 on a spring from `from` seconds, back to 0 over the 0.4 s before `to`. */
-function useShown(from: number, to: number) {
+/**
+ * The system font of macOS (SF Pro, Display at large sizes) where the video
+ * is rendered on a Mac, as the window of termx uses; Inter elsewhere.
+ */
+export const display = `-apple-system, BlinkMacSystemFont, "SF Pro Display", ${inter}, sans-serif`;
+export const text = `-apple-system, BlinkMacSystemFont, "SF Pro Text", ${inter}, sans-serif`;
+
+export interface Headline {
+  text: string;
+  sub?: string;
+  from: number;
+  to: number;
+  /** Where the headline sits, as a fraction of the height (its centre). */
+  y?: number;
+}
+
+const EXIT = 0.32;
+
+/** How much a headline is on screen at `t` (0…1): what the picture behind is dimmed by. */
+export function presence(headlines: Headline[], t: number): number {
+  let most = 0;
+  for (const { from, to } of headlines) {
+    const v = interpolate(t, [from - 0.15, from + 0.45, to - EXIT, to], [0, 1, 1, 0], {
+      extrapolateLeft: "clamp",
+      extrapolateRight: "clamp",
+      easing: Easing.inOut(Easing.sin),
+    });
+    most = Math.max(most, v);
+  }
+  return most;
+}
+
+/** One word (or line) rising into place from a blur, `delay` seconds after the headline starts. */
+function useReveal(from: number, to: number, delay: number) {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const enter = spring({
-    frame: frame - from * fps,
+    frame: frame - (from + delay) * fps,
     fps,
-    config: { stiffness: 90, damping: 20, mass: 1 },
+    config: { stiffness: 140, damping: 22, mass: 0.9 },
   });
-  const leave = interpolate(frame, [(to - 0.4) * fps, to * fps], [1, 0], {
+  const exit = interpolate(frame, [(to - EXIT) * fps, to * fps], [0, 1], {
     extrapolateLeft: "clamp",
     extrapolateRight: "clamp",
+    easing: Easing.in(Easing.quad),
   });
-  return { enter, opacity: Math.min(1, enter) * leave };
+  const shown = Math.min(1, enter);
+  return {
+    opacity: shown * (1 - exit),
+    translate: `0 ${String((1 - enter) * 34 - exit * 10)}px`,
+    filter: `blur(${String(Math.max(0, (1 - shown) * 12 + exit * 6))}px)`,
+  };
 }
 
-export function Caption({ text, from, to }: { text: string; from: number; to: number }) {
-  const { enter, opacity } = useShown(from, to);
-  const { height } = useVideoConfig();
+function Word({
+  word,
+  from,
+  to,
+  delay,
+}: {
+  word: string;
+  from: number;
+  to: number;
+  delay: number;
+}) {
+  const style = useReveal(from, to, delay);
   return (
-    <>
-      {/* A soft shade behind the words, so that they read over any picture. */}
-      <div
+    <span style={{ display: "inline-block", whiteSpace: "pre", ...style }}>
+      <span
         style={{
-          position: "absolute",
-          left: -200,
-          bottom: -160,
-          width: 1500,
-          height: 520,
-          background:
-            "radial-gradient(closest-side, rgb(6 7 9 / 72%), rgb(6 7 9 / 40%) 55%, transparent)",
-          opacity: Math.min(1, opacity * 1.2),
-        }}
-      />
-      <div
-        style={{
-          position: "absolute",
-          left: 120,
-          bottom: height * 0.11,
-          fontFamily: inter,
-          fontWeight: 600,
-          fontSize: 56,
-          letterSpacing: "-0.015em",
-          lineHeight: 1.1,
-          color: "#f5f5f7",
-          textShadow: "0 2px 28px rgb(0 0 0 / 55%), 0 1px 3px rgb(0 0 0 / 40%)",
-          opacity,
-          translate: `0 ${String((1 - enter) * 24)}px`,
-          filter: `blur(${String(Math.max(0, (1 - enter) * 6))}px)`,
-          whiteSpace: "nowrap",
+          backgroundImage: "linear-gradient(180deg, #ffffff 30%, #d9d9e0 100%)",
+          WebkitBackgroundClip: "text",
+          backgroundClip: "text",
+          color: "transparent",
         }}
       >
-        {text}
+        {word}
+      </span>
+    </span>
+  );
+}
+
+function Sub({ sub, from, to, delay }: { sub: string; from: number; to: number; delay: number }) {
+  const style = useReveal(from, to, delay);
+  return (
+    <div
+      style={{
+        marginTop: 26,
+        fontFamily: text,
+        fontWeight: 400,
+        fontSize: 38,
+        letterSpacing: "-0.01em",
+        color: "rgb(235 235 245 / 68%)",
+        ...style,
+      }}
+    >
+      {sub}
+    </div>
+  );
+}
+
+export function HeadlineView({ text: words, sub, from, to, y = 0.5 }: Headline) {
+  const frame = useCurrentFrame();
+  const { fps, height } = useVideoConfig();
+  if (frame < (from - 0.1) * fps || frame > to * fps) return null;
+  const list = words.split(" ");
+  return (
+    <div
+      style={{
+        position: "absolute",
+        left: 0,
+        right: 0,
+        top: height * y,
+        translate: "0 -50%",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        textAlign: "center",
+        filter: "drop-shadow(0 4px 30px rgb(0 0 0 / 45%))",
+      }}
+    >
+      <div
+        style={{
+          fontFamily: display,
+          fontWeight: 700,
+          fontSize: 108,
+          lineHeight: 1.04,
+          letterSpacing: "-0.02em",
+        }}
+      >
+        {list.map((word, i) => (
+          <Word
+            key={`${word}-${String(i)}`}
+            word={i < list.length - 1 ? `${word} ` : word}
+            from={from}
+            to={to}
+            delay={i * 0.07}
+          />
+        ))}
       </div>
-    </>
+      {sub && <Sub sub={sub} from={from} to={to} delay={list.length * 0.07 + 0.12} />}
+    </div>
   );
 }
 
@@ -78,14 +166,14 @@ export function KeyCaps({
   from: number;
   to: number;
 }) {
-  const { enter, opacity } = useShown(from, to);
+  const style = useReveal(from, to, 0);
   const { height } = useVideoConfig();
   return (
     <div
       style={{
         position: "absolute",
-        right: 120,
-        bottom: height * 0.11 + 4,
+        right: 110,
+        bottom: height * 0.09,
         display: "flex",
         alignItems: "center",
         gap: 10,
@@ -94,11 +182,9 @@ export function KeyCaps({
         background: "rgb(28 28 32 / 72%)",
         backdropFilter: "blur(24px) saturate(160%)",
         boxShadow: "0 0 0 1px rgb(255 255 255 / 14%), 0 16px 40px rgb(0 0 0 / 45%)",
-        fontFamily: inter,
+        fontFamily: text,
         color: "#f5f5f7",
-        opacity,
-        translate: `0 ${String((1 - enter) * 20)}px`,
-        scale: String(0.96 + 0.04 * Math.min(1, enter)),
+        ...style,
       }}
     >
       {caps.map((cap) => (

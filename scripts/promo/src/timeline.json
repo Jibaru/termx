@@ -12,13 +12,34 @@
     "seconds": 42,
     "overlap": 0.4,
     "scenes": [
-      { "id": "overview", "start": 0 },
-      { "id": "allow", "start": 14.1 },
-      { "id": "inbox", "start": 20.1 },
-      { "id": "palette", "start": 24.1 },
-      { "id": "hover", "start": 28.1 },
-      { "id": "hero", "start": 32.6 },
-      { "id": "end", "start": 37.1 }
+      {
+        "id": "overview",
+        "start": 0
+      },
+      {
+        "id": "allow",
+        "start": 14.1
+      },
+      {
+        "id": "inbox",
+        "start": 20.1
+      },
+      {
+        "id": "palette",
+        "start": 24.1
+      },
+      {
+        "id": "hover",
+        "start": 28.1
+      },
+      {
+        "id": "hero",
+        "start": 32.6
+      },
+      {
+        "id": "end",
+        "start": 37.1
+      }
     ],
     "overview": {
       "notesDone": 6.0,
@@ -28,20 +49,29 @@
       "progress2": 9.2,
       "asks": 10.6
     },
-    "allow": { "toIsland": 0.5, "openIsland": 1.25, "toAllow": 1.6, "allow": 2.9, "away": 3.5 },
-    "inbox": { "keys": 0.6, "open": 0.95, "down1": 2.3, "down2": 2.9 },
-    "palette": { "keys": 0.6, "open": 0.95, "type": 1.5, "down": 3.0 },
-    "hover": { "move": 0.6, "arrive": 1.35 },
-    "captions": [
-      { "text": "Many agents. One terminal.", "from": 0.8, "to": 4.6 },
-      { "text": "Every session, at a glance", "from": 5.4, "to": 9.8 },
-      { "text": "Claude needs you?", "from": 11.0, "to": 14.0 },
-      { "text": "Allow it without switching", "from": 15.0, "to": 20.0 },
-      { "text": "Catch up in seconds", "from": 20.9, "to": 24.0 },
-      { "text": "Everything is a keystroke", "from": 24.9, "to": 28.0 },
-      { "text": "Peek before you open", "from": 28.9, "to": 32.5 },
-      { "text": "Native. Local. Yours.", "from": 33.4, "to": 37.0 }
-    ],
+    "allow": {
+      "toIsland": 0.5,
+      "openIsland": 1.25,
+      "toAllow": 1.6,
+      "allow": 2.9,
+      "away": 3.5
+    },
+    "inbox": {
+      "keys": 0.6,
+      "open": 0.95,
+      "down1": 2.3,
+      "down2": 2.9
+    },
+    "palette": {
+      "keys": 0.6,
+      "open": 0.95,
+      "type": 1.5,
+      "down": 3.0
+    },
+    "hover": {
+      "move": 0.6,
+      "arrive": 1.35
+    },
     "sounds": [
       [6.0, "tick"],
       [7.4, "tick"],
@@ -51,6 +81,55 @@
       [25.05, "tick"],
       [33.0, "chime"],
       [37.6, "swell"]
+    ],
+    "headlines": [
+      {
+        "text": "Many agents. One terminal.",
+        "from": 0.6,
+        "to": 3.5
+      },
+      {
+        "text": "Every session. At a glance.",
+        "from": 4.0,
+        "to": 5.9
+      },
+      {
+        "text": "Claude needs you?",
+        "sub": "The island shows who is waiting, and why.",
+        "from": 12.2,
+        "to": 14.1,
+        "y": 0.66
+      },
+      {
+        "text": "Approve without switching.",
+        "sub": "Allow it right from the toolbar.",
+        "from": 18.6,
+        "to": 20.3,
+        "y": 0.62
+      },
+      {
+        "text": "Catch up in seconds.",
+        "from": 22.3,
+        "to": 24.1,
+        "y": 0.2
+      },
+      {
+        "text": "Everything, a keystroke away.",
+        "from": 26.5,
+        "to": 28.2,
+        "y": 0.2
+      },
+      {
+        "text": "Peek before you open.",
+        "from": 30.4,
+        "to": 32.6,
+        "y": 0.22
+      },
+      {
+        "text": "Native. Local. Yours.",
+        "from": 33.5,
+        "to": 36.9
+      }
     ]
   }
 }

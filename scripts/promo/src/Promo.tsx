@@ -16,7 +16,7 @@ import {
 import { Grain, Room, Vignette } from "./lib/effects";
 import { keyed } from "./lib/keys";
 import { ShotImage, useShot, type ShotMeta } from "./lib/shot";
-import { Caption, inter, KeyCaps } from "./lib/text";
+import { type Headline, HeadlineView, KeyCaps, presence, text } from "./lib/text";
 import { type Camera, type Focus, TiltPlane } from "./lib/TiltPlane";
 import { Wallpaper } from "./lib/wallpaper";
 import timeline from "./timeline.json";
@@ -256,22 +256,27 @@ function Hero() {
   );
 }
 
-/** Scene 9: the icon, the name, and where to find it. */
+/** Scene 9: the icon, the name, and where to find it, each rising in from a blur. */
 function EndCard() {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
   const at = (s: number) =>
-    spring({ frame: frame - s * fps, fps, config: { stiffness: 80, damping: 18, mass: 1 } });
+    spring({ frame: frame - s * fps, fps, config: { stiffness: 120, damping: 22, mass: 0.9 } });
+  const rise = (p: number, distance: number) => ({
+    opacity: Math.min(1, p),
+    translate: `0 ${String((1 - p) * distance)}px`,
+    filter: `blur(${String(Math.max(0, (1 - Math.min(1, p)) * 10))}px)`,
+  });
   const icon = at(0.35);
-  const name = at(0.75);
-  const line = at(1.25);
+  const name = at(0.7);
+  const line = at(1.15);
   return (
     <AbsoluteFill>
       <Room />
       <AbsoluteFill
         style={{
           background:
-            "radial-gradient(40% 45% at 50% 46%, rgb(106 75 196 / 16%) 0%, rgb(29 127 150 / 6%) 45%, transparent 75%)",
+            "radial-gradient(42% 48% at 50% 44%, rgb(106 75 196 / 15%) 0%, rgb(29 127 150 / 6%) 45%, transparent 75%)",
         }}
       />
       <AbsoluteFill style={{ display: "grid", placeItems: "center" }}>
@@ -279,34 +284,35 @@ function EndCard() {
           <Img
             src={staticFile("brand/icon.svg")}
             style={{
-              width: 260,
-              height: 260,
-              opacity: icon,
-              scale: String(0.9 + 0.1 * icon),
-              filter: "drop-shadow(0 24px 50px rgb(0 0 0 / 55%))",
+              width: 300,
+              height: 300,
+              ...rise(icon, 24),
+              scale: String(0.92 + 0.08 * Math.min(1, icon)),
             }}
           />
           <div
             style={{
-              marginTop: 36,
-              font: "700 124px/1 ui-monospace, 'SF Mono', Menlo, monospace",
-              letterSpacing: "-0.04em",
-              color: "#f5f5f7",
-              opacity: name,
-              translate: `0 ${String((1 - name) * 18)}px`,
+              marginTop: 30,
+              font: "700 168px/1 ui-monospace, 'SF Mono', Menlo, monospace",
+              letterSpacing: "-0.045em",
+              backgroundImage: "linear-gradient(180deg, #ffffff 35%, #d9d9e0 100%)",
+              WebkitBackgroundClip: "text",
+              backgroundClip: "text",
+              color: "transparent",
+              ...rise(name, 30),
             }}
           >
             termx
           </div>
           <div
             style={{
-              marginTop: 28,
-              fontFamily: inter,
-              fontWeight: 500,
-              fontSize: 34,
-              color: "rgb(245 245 247 / 72%)",
-              opacity: line,
-              translate: `0 ${String((1 - line) * 14)}px`,
+              marginTop: 30,
+              fontFamily: text,
+              fontWeight: 400,
+              fontSize: 38,
+              letterSpacing: "-0.01em",
+              color: "rgb(235 235 245 / 66%)",
+              ...rise(line, 20),
             }}
           >
             Open source · github.com/Jibaru/termx
@@ -327,44 +333,58 @@ const SCENES: Record<string, () => React.ReactNode> = {
   end: EndCard,
 };
 
+const HEADLINES = P.headlines as Headline[];
+
 export function Promo() {
+  const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
+  // While a headline is up, the picture behind dims and softens a little.
+  const dim = presence(HEADLINES, frame / fps);
   const inbox = sceneOf("inbox").start;
   const palette = sceneOf("palette").start;
   return (
     <AbsoluteFill style={{ background: "#08090a" }}>
-      {P.scenes.map(({ id }) => {
-        const scene = sceneOf(id);
-        const Scene = SCENES[id]!;
-        return (
-          <Sequence
-            key={id}
-            name={id}
-            from={Math.round(scene.start * fps)}
-            durationInFrames={Math.round((scene.end - scene.start) * fps)}
-          >
-            <FadeIn first={scene.first}>
-              <Scene />
-            </FadeIn>
-          </Sequence>
-        );
-      })}
+      <AbsoluteFill
+        style={{
+          filter:
+            dim > 0.01
+              ? `blur(${(dim * 3.5).toFixed(2)}px) brightness(${(1 - dim * 0.42).toFixed(3)})`
+              : undefined,
+        }}
+      >
+        {P.scenes.map(({ id }) => {
+          const scene = sceneOf(id);
+          const Scene = SCENES[id]!;
+          return (
+            <Sequence
+              key={id}
+              name={id}
+              from={Math.round(scene.start * fps)}
+              durationInFrames={Math.round((scene.end - scene.start) * fps)}
+            >
+              <FadeIn first={scene.first}>
+                <Scene />
+              </FadeIn>
+            </Sequence>
+          );
+        })}
+      </AbsoluteFill>
       <Vignette strength={0.5} />
       <Grain />
-      {P.captions.map((caption) => (
-        <Caption key={caption.text} {...caption} />
+      {HEADLINES.map((headline) => (
+        <HeadlineView key={headline.text} {...headline} />
       ))}
       <KeyCaps
         caps={["⇧", "⌘", "I"]}
         label="Activity"
         from={inbox + P.inbox.keys}
-        to={inbox + P.inbox.keys + 2.8}
+        to={inbox + P.inbox.keys + 1.6}
       />
       <KeyCaps
         caps={["⇧", "⌘", "P"]}
         label="Command palette"
         from={palette + P.palette.keys}
-        to={palette + P.palette.keys + 2.8}
+        to={palette + P.palette.keys + 1.8}
       />
       <Audio src={staticFile("audio/promo.wav")} />
     </AbsoluteFill>

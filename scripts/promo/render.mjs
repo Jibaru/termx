@@ -7,6 +7,7 @@
 //   pnpm render --out /some/dir --webm  elsewhere, with VP9 copies too
 //   pnpm render --scale 2               at 2x (3840×2160 for 16:9)
 //   pnpm render --keep-masters          keeps the ProRes masters in <out>/work
+//   pnpm render --icon new.svg          another icon on the end card, to preview it
 
 import { execFileSync } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, rmSync, statSync } from "node:fs";
@@ -35,6 +36,8 @@ const OUT = resolve(option("out", join(here, "out")));
 const SCALE = Number(option("scale", "1"));
 const WEBM = flag("webm");
 const KEEP = flag("keep-masters") || Boolean(process.env.KEEP_MASTERS);
+// Another icon for the end card, to preview one that is not in the app yet.
+const ICON_SOURCE = resolve(option("icon", ICON));
 const wanted = args;
 
 /**
@@ -88,7 +91,7 @@ function report(file) {
 // The end card reads the icon of the app as it is now, so that a new icon
 // needs only a new render.
 mkdirSync(join(here, "public", "brand"), { recursive: true });
-copyFileSync(ICON, join(here, "public", "brand", "icon.svg"));
+copyFileSync(ICON_SOURCE, join(here, "public", "brand", "icon.svg"));
 
 for (const name of wanted) {
   if (!(name in TARGETS))

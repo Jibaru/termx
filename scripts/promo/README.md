@@ -8,7 +8,7 @@ else drawn by hand:
   permission (the attention island springs in and the focus racks to it),
   is allowed, works and finishes. Its last frame meets its first, so it
   loops. In 16:9 and 16:10, silent and with sound.
-- **The 40 s piece** (42 s): eight scenes with short captions, then the end
+- **The 40 s piece** (42 s): eight scenes with big headlines over the picture, then the end
   card. Many sessions, statuses that change by themselves, the island,
   Allow from its popover, the activity inbox, the command palette, the card
   shown on hover, and the window on its Liquid Glass.
@@ -32,7 +32,8 @@ pnpm render --out ~/Movies/termx      # the videos (default: ./out)
 `pnpm capture loop` or `pnpm render loop promo` make only those. `pnpm
 render` also takes `--webm` (VP9 copies), `--scale 2` (twice the size, which
 the 3x captures only half support), and `--keep-masters` (the ProRes masters,
-in `<out>/work`). `pnpm studio` opens the compositions in Remotion Studio,
+in `<out>/work`) and `--icon <file>` (another icon on the end card, to preview
+one that is not in the app yet). `pnpm studio` opens the compositions in Remotion Studio,
 after a capture.
 
 What comes out, for each piece: an H.264 MP4 (CRF 17, `yuv420p`,
@@ -70,7 +71,11 @@ What comes out, for each piece: an H.264 MP4 (CRF 17, `yuv420p`,
    more and more, masked to the parts further from the line in focus, so the
    band in focus follows the rows of the plane. A vignette and a fine grain
    finish it. The loop dissolves its last second into frames captured before
-   its first. Captions and key caps are drawn by the video, in Inter. The end
+   its first. The headlines of the 40 s piece are drawn by the video in the
+   manner of Apple's product films: big, centred or on a clear part of the
+   picture, revealed word by word (a fade up from a blur, on a spring) and
+   gone quickly, with the picture dimmed and softened behind them, and the
+   moments between them left clean. Key caps show the shortcuts. The end
    card reads the icon of the app (`apps/desktop/src-tauri/icons/source/icon.svg`)
    when it renders, so a new icon needs only a new render.
 
@@ -91,8 +96,10 @@ people and non-profits, which is the case of termx; a larger company making
 these videos would need a Remotion company licence. That is why it is kept
 out of the workspace, and so out of `pnpm licenses:check` and
 THIRD_PARTY_NOTICES.md, which cover what termx ships. The rest is MIT or
-similar (React, Playwright), and Inter is under the SIL Open Font License,
-loaded from Google Fonts when the videos render.
+similar (React, Playwright). The headlines use the system font of macOS
+(SF Pro) when rendered on a Mac, as the window of termx itself does, and
+Inter (SIL Open Font License, loaded from Google Fonts) elsewhere; no font
+file is kept here.
 
 The fixtures are made up; so are the wallpapers (CSS gradients) and the
 sound.
