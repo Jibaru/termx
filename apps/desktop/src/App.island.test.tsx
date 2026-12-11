@@ -215,7 +215,14 @@ describe("a permission in the island", () => {
       "Claude Code will not ask again: “Yes, and don't ask again for pnpm commands”",
     );
 
-    fireEvent.click(within(request).getByTestId("waiting-always-confirm-button"));
+    // The confirmation waits a moment too: a double click never confirms.
+    const confirm = within(request).getByTestId("waiting-always-confirm-button");
+    expect(confirm).toBeDisabled();
+    fireEvent.click(confirm);
+    await flush();
+    expect(permissions.typed).toEqual([]);
+    arm();
+    fireEvent.click(confirm);
     await flush();
     expect(permissions.typed).toEqual([{ session: "s-1", keys: "2" }]);
   });

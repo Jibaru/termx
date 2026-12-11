@@ -228,7 +228,8 @@ pane. It does so only:
 - for a wait reported by the hooks of the plugin, never one a program
   reports about itself (`OSC 7501`);
 - when the whole prompt can be read and bounded: a box with sides (or a rule
-  from the first column) whose every row belongs to it, what is asked, the
+  across the whole width of the screen, with no other rule under it) whose
+  every row belongs to it, what is asked, the
   question, and numbered options among which a Yes and a No. A line inside
   the command, such as `---` in a heredoc, never passes for the top of the
   box; a row the terminal wrapped, or a command too long to show whole, means

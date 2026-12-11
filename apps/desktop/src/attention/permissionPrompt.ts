@@ -98,6 +98,10 @@ const BOX_BOTTOM = /^\s*╰─{3,}╯$/;
 const BOX_ROW = /^\s*│(.*)│$/;
 /** A rule across the screen, from its first column, above a prompt drawn without sides. */
 const RULE = /^[─━]{10,}$/;
+/** A row made only of a rule, wherever it starts. */
+const ANY_RULE = /^\s*[─━]{3,}\s*$/;
+/** A rule from the first column, as under a prompt drawn without sides. */
+const COLUMN_RULE = /^[─━]{3,}/;
 
 /**
  * `text` as plain words to show: no control characters, no characters that
@@ -164,11 +168,16 @@ function dedent(rows: string[]): string[] {
  *
  * Two layouts are read: a box with sides (`╭─╮`, `│ … │`, `╰─╯`), whose
  * every row from its top to its last option must have both sides; and a
- * rule across the screen from its first column, under which every row of
- * the prompt is indented or blank. A line inside the prompt (a heredoc, a
- * `---`) can therefore never pass for the top of the box.
+ * rule across the whole width of the screen (`cols` columns) from its first
+ * column, under which every row of the prompt is indented or blank, and no
+ * other row is a rule. A line inside the prompt (a heredoc, a `---`, a short
+ * rule a carriage return put in the first column) can therefore never pass
+ * for the top of the box: the prompt is then not read at all.
  */
-export function parsePermissionPrompt(screen: readonly string[]): PermissionPrompt | null {
+export function parsePermissionPrompt(
+  screen: readonly string[],
+  cols: number,
+): PermissionPrompt | null {
   const raw = screen.map((row) => stripHidden(row).trimEnd());
   if (raw.some((row) => row.length > MAX_ROW)) return null;
   // Where the question and the options are, read through a box's sides if any.
@@ -199,18 +208,24 @@ export function parsePermissionPrompt(screen: readonly string[]): PermissionProm
     .slice(end)
     .filter((row) => row.trim() !== "" && !BOX_BOTTOM.test(row) && insideBox(row)?.trim() !== "");
   if (trailing.length > MAX_TRAILING_ROWS) return null;
+  // A rule from the first column under the options: a prompt drawn over the
+  // input box of Claude Code, not one of its prompts.
+  if (raw.slice(end).some((row) => COLUMN_RULE.test(row))) return null;
 
   // Up from the question to the top of the box, within MAX_HEADER_ROWS.
   let top = -1;
   for (let i = question - 1; i >= 0 && question - i <= MAX_HEADER_ROWS + 1; i--) {
     const row = raw[i] ?? "";
-    if (BOX_TOP.test(row) || RULE.test(row)) {
+    if (BOX_TOP.test(row) || (RULE.test(row) && row.length >= cols - 1)) {
       top = i;
       break;
     }
   }
   if (top < 0) return null;
   const boxed = BOX_TOP.test(raw[top] ?? "");
+  // Any other rule between the top and the question: the top may not be
+  // the real one.
+  if (raw.slice(top + 1, question).some((row) => ANY_RULE.test(row))) return null;
 
   // Every row of the prompt, from under the top to the last option, must
   // belong to it: the content of a box row, or an indented or blank row
@@ -276,7 +291,7 @@ export const ORDER_SLACK_MS = 2000;
 /** What the window reads and types, by session. Tests replace it. */
 export interface PermissionTarget {
   /** The rows on screen of the session, or `null` without a terminal. */
-  screen: (session: Session) => readonly string[] | null;
+  screen: (session: Session) => { rows: readonly string[]; cols: number } | null;
   /** When the screen of the session last changed (ms since 1970), or `null`. */
   changedAt: (session: Session) => number | null;
   /** Types `keys` into the session; `false` if nothing was sent. */
@@ -320,7 +335,7 @@ export function readPrompt(
   const since = session.agent?.waitingSince ?? null;
   if (!screen || changedAt === null || since === null) return null;
   if (changedAt < since - ORDER_SLACK_MS) return null;
-  const prompt = parsePermissionPrompt(screen);
+  const prompt = parsePermissionPrompt(screen.rows, screen.cols);
   return prompt ? { ...prompt, settled: now - changedAt >= SETTLE_MS } : null;
 }
 

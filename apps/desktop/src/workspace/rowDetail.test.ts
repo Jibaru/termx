@@ -6,6 +6,9 @@ import { bashPrompt } from "../test/fakePermissions";
 import { session } from "../test/workspaceFixtures";
 import { islandWhat, rowDetail } from "./rowDetail";
 
+/** Reads `rows` as the screen of an 80-column terminal. */
+const parse = (rows: readonly string[]) => parsePermissionPrompt(rows, 80);
+
 const agent = (status: string, overrides: Partial<AgentState> = {}): AgentState =>
   ({
     status,
@@ -61,7 +64,7 @@ describe("the second line of a row", () => {
 
   it("names the command of a permission prompt read from the screen, as code", () => {
     const permission = running({ agent: agent("waitingForPermission") });
-    const prompt = parsePermissionPrompt(bashPrompt("pnpm test auth"));
+    const prompt = parse(bashPrompt("pnpm test auth"));
 
     expect(rowDetail(permission, permission.agent, prompt)).toEqual({
       kind: "permission",

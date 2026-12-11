@@ -290,7 +290,8 @@ function OtherWait({
  * the screen is read again), and the buttons that answer it.
  *
  * Allow, Always Allow… and its confirmation stay disabled for
- * `ARMING_DELAY_MS` after the popover opens, after the prompt changes, and
+ * `ARMING_DELAY_MS` after the popover opens, after the prompt changes, after
+ * Always Allow… asks for its confirmation, and
  * until the screen has been still for `SETTLE_MS`, so that a click or a
  * Return meant for something else never answers it.
  */
@@ -309,7 +310,10 @@ function PermissionRequest({
   const [confirmAlways, setConfirmAlways] = useState(false);
   const [sent, setSent] = useState<PermissionOption | null>(null);
   const [busy, setBusy] = useState(false);
-  const armed = useArmed(prompt.settled ? prompt.signature : `unsettled\u0000${prompt.signature}`);
+  // Disarmed again on each step: the confirmation of Always Allow waits too.
+  const armed = useArmed(
+    `${confirmAlways ? "confirm" : "ask"}\u0000${prompt.settled ? "" : "unsettled\u0000"}${prompt.signature}`,
+  );
   const optionOf = (choice: PermissionChoice) =>
     prompt.options.find((option) => option.choice === choice);
   const always = optionOf("always");

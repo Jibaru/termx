@@ -241,7 +241,12 @@ export class Workbench {
     this.links = { resolver, openPath: this.openPath, hover: this.hover };
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     this.permissions = options.permissions ?? {
-      screen: (session) => terminals.get(session.id)?.screenLines() ?? null,
+      screen: (session) => {
+        const controller = terminals.get(session.id);
+        return controller
+          ? { rows: controller.screenLines(), cols: controller.terminal.cols }
+          : null;
+      },
       changedAt: (session) => terminals.get(session.id)?.outputAt() ?? null,
       type: (session, keys) => terminals.get(session.id)?.typeKeys(keys) ?? false,
     };

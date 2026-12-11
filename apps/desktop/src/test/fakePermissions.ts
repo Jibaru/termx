@@ -9,9 +9,13 @@ import type { SessionId } from "../lib/ipc";
  */
 export function fakePermissions() {
   const screens = new Map<SessionId, { rows: string[]; at: number }>();
+  const cols = 80;
   const typed: { session: SessionId; keys: string }[] = [];
   const target: PermissionTarget = {
-    screen: (session) => screens.get(session.id)?.rows ?? null,
+    screen: (session) => {
+      const rows = screens.get(session.id)?.rows;
+      return rows ? { rows, cols } : null;
+    },
     changedAt: (session) => screens.get(session.id)?.at ?? null,
     type: (session, keys) => {
       typed.push({ session: session.id, keys });
