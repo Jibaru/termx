@@ -20,8 +20,9 @@ const JUMP_TO_WAITING =
  * installed from the window, into the Claude Code configuration of the
  * empty home directory of the run; a stand-in for Claude Code (the
  * `fake-claude` helper) runs the hooks of the plugin in a terminal of
- * termx; the sidebar, the "Needs you" list and the jump shortcut follow.
- * The real Claude Code is never run.
+ * termx; the sidebar, the attention island and the jump shortcut follow,
+ * and a permission prompt is answered from the island's popover. The real
+ * Claude Code is never run.
  *
  * Only in CI: it installs a plugin into a configuration of Claude Code,
  * which on a machine of a developer is better left to a deliberate run.
@@ -61,7 +62,7 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
        return {
          agent: row?.querySelector('[data-testid="agent-slot"]')?.dataset.status,
          attention: row?.dataset.attention === "true",
-         queued: document.querySelector('[data-testid="attention-item"][data-session-id="' + id + '"]') !== null,
+         queued: (document.querySelector('[data-testid="attention-island"]')?.dataset.sessions ?? "").split(" ").includes(id),
        };`,
       id,
     );
@@ -83,6 +84,8 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
   }
 
   let hooksJson = "";
+  /** The run of the stand-in for Claude Code, once started. */
+  let fake = "";
 
   it("asks, and installs the plugin once the user agrees", async () => {
     const { app, home } = running();
@@ -109,7 +112,7 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
     hooksJson = join(home, "termx-state", "claude-plugin", "termx", "hooks", "hooks.json");
   });
 
-  it("is listed, marked, reached with the shortcut, and leaves the list once it works", async () => {
+  it("is in the island, marked, reached with the shortcut, and leaves once it works", async () => {
     const { app } = running();
     const { terminal } = app;
     expect(hooksJson, "the plugin was not installed: see the test above").not.toBe("");
@@ -118,6 +121,7 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
     const claude = (await terminal.state()).session;
 
     const { id } = await terminal.startHelper("fake-claude", `"${hooksJson}"`);
+    fake = id;
     await terminal.waitForExactLine(`FAKE-CLAUDE-${id}:SessionStart`);
     const fire = async (event: string) => {
       await terminal.submit(event);
@@ -156,8 +160,52 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
     );
     expect(
       await app.driver.execute<boolean>(
-        `return document.querySelector('[data-testid="attention-queue"]') === null;`,
+        `return document.querySelector('[data-testid="attention-island"]') === null;`,
       ),
     ).toBe(true);
+  });
+  it("answers a permission from the island, only once Allow is pressed", async () => {
+    const { app } = running();
+    const { terminal } = app;
+    expect(hooksJson, "the plugin was not installed: see the test above").not.toBe("");
+    expect(fake, "Claude Code's stand-in did not start: see the test above").not.toBe("");
+    const id = fake;
+    const sidebar = new Sidebar(app.driver);
+    // The session of the stand-in, still in front after the test above.
+    const claude = (await terminal.state()).session;
+
+    await terminal.submit("PermissionDialog");
+    await terminal.waitForExactLine(`FAKE-CLAUDE-${id}:DIALOG`);
+
+    // The island names the command it read from the screen of the session.
+    await waitFor(
+      () =>
+        app.driver.execute<boolean>(
+          `const island = document.querySelector('[data-testid="attention-island"]');
+           return island?.dataset.sessionId === arguments[0] &&
+             (island.textContent ?? "").includes("wants to run pnpm test e2e");`,
+          claude,
+        ),
+      { what: "the island to name the command of the prompt" },
+    );
+    await sidebar.click('[data-testid="attention-island-button"]');
+    await waitFor(() => sidebar.has('[data-testid="waiting-allow"]'), {
+      what: "the popover, with Allow",
+    });
+    expect(
+      await app.driver.execute<string | null>(
+        `return document.querySelector('[data-testid="waiting-request-detail"]')?.textContent ?? null;`,
+      ),
+    ).toBe("pnpm test e2e");
+    // Opening the popover answered nothing.
+    expect(
+      (await terminal.lines(40)).some((line) => line.includes(`FAKE-CLAUDE-${id}:ANSWER`)),
+    ).toBe(false);
+
+    await sidebar.click('[data-testid="waiting-allow"]');
+    // The key Claude Code's prompt takes for "1. Yes".
+    await terminal.waitForExactLine(`FAKE-CLAUDE-${id}:ANSWER:31`);
+    await terminal.submit("PostToolUse");
+    await terminal.waitForExactLine(`FAKE-CLAUDE-${id}:PostToolUse`);
   });
 });

@@ -83,11 +83,15 @@ const commands = {
    * the input Claude Code would give it: `FAKE-CLAUDE-<id>:<event>` once it
    * ran. `die` ends the program at once, without a final hook, as a Claude
    * Code that was killed.
+   *
+   * `PermissionDialog` runs the `PermissionRequest` hooks, then draws the
+   * permission prompt of Claude Code for `pnpm test e2e` (after a line
+   * `FAKE-CLAUDE-<id>:DIALOG`), reads one key as Claude Code's prompt
+   * does, raw, and says which: `FAKE-CLAUDE-<id>:ANSWER:<hex>`.
    */
   async "fake-claude"() {
     const { readFileSync } = await import("node:fs");
     const { spawnSync } = await import("node:child_process");
-    const { createInterface } = await import("node:readline");
     const hooks = JSON.parse(readFileSync(rest[0], "utf8")).hooks;
     const conversation = `e2e-${id}`;
     const fire = (step) => {
@@ -104,12 +108,52 @@ const commands = {
       }
       line(`FAKE-CLAUDE-${id}:${step}`);
     };
+    const dialog = () => {
+      requireTerminal();
+      fire("PermissionRequest");
+      line(`FAKE-CLAUDE-${id}:DIALOG`);
+      const rows = [
+        "Bash command",
+        "",
+        "  pnpm test e2e",
+        "  Run the end-to-end tests",
+        "",
+        "Do you want to proceed?",
+        "\u276f 1. Yes",
+        "  2. Yes, and don't ask again for pnpm test commands",
+        "  3. No, and tell Claude what to do differently (esc)",
+      ];
+      const width = 60;
+      line(`\u256d${"\u2500".repeat(width)}\u256e`);
+      for (const row of rows) line(`\u2502 ${row.padEnd(width - 2)} \u2502`);
+      line(`\u2570${"\u2500".repeat(width)}\u256f`);
+      process.stdin.setRawMode(true);
+    };
     fire("SessionStart");
-    const input = createInterface({ input: process.stdin });
-    for await (const typed of input) {
-      const step = typed.trim();
-      if (step === "die") process.exit(9);
-      if (step !== "") fire(step);
+    process.stdin.setEncoding("utf8");
+    let typed = "";
+    let answering = false;
+    for await (const chunk of process.stdin) {
+      if (answering) {
+        answering = false;
+        process.stdin.setRawMode(false);
+        const hex = Buffer.from(chunk, "utf8").toString("hex");
+        line(`FAKE-CLAUDE-${id}:ANSWER:${hex}`);
+        continue;
+      }
+      typed += chunk;
+      let end;
+      while ((end = typed.search(/\r?\n/)) >= 0) {
+        const step = typed.slice(0, end).trim();
+        typed = typed.slice(end).replace(/^\r?\n/, "");
+        if (step === "die") process.exit(9);
+        if (step === "PermissionDialog") {
+          dialog();
+          answering = true;
+        } else if (step !== "") {
+          fire(step);
+        }
+      }
     }
   },
 
