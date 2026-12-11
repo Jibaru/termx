@@ -1333,6 +1333,95 @@ export function onMenuCommand(handler: (command: string) => void): Promise<() =>
   });
 }
 
+// --- Window appearance -------------------------------------------------------
+//
+// What the window is made of on each platform (see `src-tauri/src/appearance.rs`
+// and docs/window-appearance.md).
+
+/**
+ * The title bar of the window: `native`, the system's own above the page, or
+ * `overlay`, laid over the top of the page (macOS), which then provides the
+ * region that drags the window.
+ */
+export type WindowTitleBar = "native" | "overlay";
+
+/**
+ * What the sidebar is painted with: `vibrant`, translucent over the material
+ * of the system (macOS, Windows 11), or `opaque`, the colours of the theme.
+ */
+export type WindowMaterial = "vibrant" | "opaque";
+
+/** What the window looks like. Mirrors `Appearance` on the Rust side. */
+export interface WindowAppearance {
+  platform: "macos" | "windows" | "linux";
+  titleBar: WindowTitleBar;
+  material: WindowMaterial;
+  /** "Reduce transparency" is on (macOS). */
+  reduceTransparency: boolean;
+  /** "Increase contrast" is on (macOS). */
+  increaseContrast: boolean;
+  /** In the native full screen of macOS: no room is needed for the traffic lights. */
+  fullscreen: boolean;
+}
+
+/** What the window looks like now. */
+export function getWindowAppearance(): Promise<WindowAppearance> {
+  return call("window_appearance");
+}
+
+/**
+ * Calls `handler` when what the window looks like changes, as when the user
+ * turns "Reduce transparency" on. Resolves with how to stop listening.
+ */
+export function onWindowAppearanceChanged(
+  handler: (appearance: WindowAppearance) => void,
+): Promise<() => void> {
+  return listen<WindowAppearance>("window-appearance-changed", (event) => {
+    handler(event.payload);
+  });
+}
+
+/**
+ * The title bar region of the page was double-clicked: the window zooms,
+ * minimises or does nothing, as the settings of the system say.
+ */
+export function titleBarDoubleClick(): Promise<void> {
+  return call("window_title_bar_double_click");
+}
+
+/**
+ * The page has applied its appearance and its theme: the window,
+ * created hidden, is shown. Later calls do nothing.
+ */
+export function windowReady(): Promise<void> {
+  return call("window_ready");
+}
+
+/**
+ * Tells the Rust side whether the page asks for opaque colours
+ * (`forced-colors`, `prefers-contrast: more`, `prefers-reduced-transparency`),
+ * so that the material of the system is turned off too.
+ */
+export function setWindowPageOpaque(opaque: boolean): Promise<void> {
+  return call("window_set_page_opaque", { opaque });
+}
+
+/** A frame in CSS pixels (points) from the top left of the page. */
+export interface GlassFrame {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
+ * Where the floating sidebar is, or `null` when it is hidden: on macOS 26 and
+ * later, Liquid Glass is put behind exactly that frame. Ignored elsewhere.
+ */
+export function setWindowGlassFrame(frame: GlassFrame | null): Promise<void> {
+  return call("window_set_glass_frame", { frame });
+}
+
 // --- Updates ----------------------------------------------------------------
 //
 // termx looks for new releases itself (see `src-tauri/src/updates.rs`); the

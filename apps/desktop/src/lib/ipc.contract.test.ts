@@ -22,6 +22,7 @@ import {
   type SessionSendEnded,
   type SessionSendRequested,
   type NotificationPermission,
+  type WindowAppearance,
   type RestartAnswer,
   UPDATE_STATES,
   type UpdateStatus,
@@ -369,6 +370,15 @@ const NOTIFICATION_PERMISSIONS = [
   "prompt",
   "unbundled",
 ] as const satisfies readonly NotificationPermission[];
+
+const WINDOW_APPEARANCE_KEYS = {
+  platform: true,
+  titleBar: true,
+  material: true,
+  reduceTransparency: true,
+  increaseContrast: true,
+  fullscreen: true,
+} satisfies Record<keyof WindowAppearance, true>;
 
 const PROJECT_KINDS = ["git", "folder"] as const satisfies readonly Project["kind"][];
 const LAUNCH_MODES = ["fresh", "resume"] as const satisfies readonly LaunchMode[];
@@ -720,6 +730,23 @@ describe("the contract with the Rust side", () => {
     expectKeys(contract.sendEnded, SEND_ENDED_KEYS);
     expectKeys(contract.mcpApproved, MCP_APPROVED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
+  });
+
+  it("describes the appearance of the window on every platform", () => {
+    const appearances = contract.windowAppearances as WindowAppearance[];
+    for (const appearance of appearances) expectKeys(appearance, WINDOW_APPEARANCE_KEYS);
+    expect(appearances.map((appearance) => appearance.platform)).toEqual([
+      "macos",
+      "macos",
+      "windows",
+      "linux",
+    ]);
+    expect(new Set(appearances.map((appearance) => appearance.material))).toEqual(
+      new Set(["vibrant", "opaque"]),
+    );
+    expect(new Set(appearances.map((appearance) => appearance.titleBar))).toEqual(
+      new Set(["overlay", "native"]),
+    );
   });
 
   it("describes every status of updates and the answers to a restart", () => {

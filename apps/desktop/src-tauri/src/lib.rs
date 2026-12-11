@@ -63,6 +63,11 @@ macro_rules! command_handlers {
             crate::commands::updates::updates_restart,
             crate::commands::updates::updates_install_on_quit,
             crate::commands::updates::updates_open_page,
+            crate::commands::window::window_appearance,
+            crate::commands::window::window_title_bar_double_click,
+            crate::commands::window::window_ready,
+            crate::commands::window::window_set_page_opaque,
+            crate::commands::window::window_set_glass_frame,
             crate::commands::workspace::workspace_subscribe,
             crate::commands::workspace::workspace_snapshot,
             crate::commands::workspace::workspace_refresh_git,
@@ -104,6 +109,7 @@ macro_rules! command_handlers {
     };
 }
 
+pub mod appearance;
 pub mod claude;
 pub mod commands;
 pub mod config;
@@ -111,6 +117,7 @@ pub mod config;
 mod contract;
 #[cfg(feature = "e2e")]
 mod e2e;
+pub mod glass;
 #[cfg(test)]
 mod ipc_tests;
 pub mod logging;
@@ -176,8 +183,10 @@ pub fn run() {
         // The images of previews, behind their tokens: see `preview`.
         .register_asynchronous_uri_scheme_protocol(preview::PROTOCOL, preview::serve)
         .manage(config_state)
+        .manage(appearance::AppearanceState::start())
         .invoke_handler(command_handlers!())
         .setup(move |app| {
+            create_main_window(app)?;
             preview::attach(app.handle(), &preview_events);
             // Before the window shows anything, so that it does not jump.
             if let (Some(window), Some(state)) = (
@@ -196,6 +205,7 @@ pub fn run() {
             {
                 app.set_menu(quit::build_menu(app.handle())?)?;
                 quit::watch_power_off(app.handle());
+                appearance::watch_accessibility(app.handle());
             }
             Ok(())
         })
@@ -222,6 +232,11 @@ pub fn run() {
             WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == MAIN_WINDOW => {
                 if let Some(state) = window.try_state::<workspace::WorkspaceState>() {
                     workspace::remember_window(window, state.workspace());
+                }
+                // Entering and leaving full screen resize the window.
+                #[cfg(target_os = "macos")]
+                if matches!(event, WindowEvent::Resized(_)) {
+                    appearance::refresh_fullscreen(window);
                 }
             }
             _ => {}
@@ -290,6 +305,45 @@ fn raise_open_file_limit() {
 
 /// Label of the window of the application, as in `tauri.conf.json`.
 pub(crate) const MAIN_WINDOW: &str = "main";
+
+/// Creates the window of the application, hidden, from its entry in
+/// `tauri.conf.json` (`"create": false`), with the title bar and the
+/// material of the platform and the appearance of the configured theme (see
+/// `appearance`): whether it is transparent depends on the build of
+/// Windows, which a configuration file cannot say. The page shows it once
+/// its colours are applied (`window_ready`), or a fallback after 500 ms.
+fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
+    let Some(base) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == MAIN_WINDOW)
+        .cloned()
+    else {
+        tracing::error!("tauri.conf.json has no main window");
+        return Ok(());
+    };
+    let state = app.state::<appearance::AppearanceState>();
+    let plan = state.plan();
+    let material = state.appearance().material;
+    let theme = app
+        .try_state::<config::ConfigState>()
+        .and_then(|config| appearance::window_theme(&config.view().snapshot.effective.themes));
+    tracing::info!(
+        platform = ?plan.platform,
+        transparent = plan.transparent,
+        title_bar = ?plan.title_bar,
+        backdrop = ?plan.backdrop,
+        material = ?material,
+        theme = ?theme,
+        "creating the window"
+    );
+    let config = appearance::window_config(&base, &plan, material, theme);
+    appearance::build_main_window(app, &config)?;
+    appearance::show_main_window_later(app.handle());
+    Ok(())
+}
 
 /// Lets go of the page of the window `label`, which is loading again: its
 /// subscription to the workspace ends, its terminals keep running.

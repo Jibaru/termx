@@ -40,6 +40,7 @@ use termx_core::preview::{
     RepoChanges, Resolution, Resolved, TextEncoding,
 };
 
+use crate::appearance::{self, Accessibility, Appearance, Conditions};
 use crate::claude::{SendEnded, SendRequested};
 use crate::commands::claude::ClaudePreview;
 use crate::commands::config::{ConfigChange, ImportedPrefs};
@@ -608,6 +609,30 @@ fn repo_changes() -> Vec<RepoChanges> {
     ]
 }
 
+/// The window on each platform, and on a Mac set to reduce transparency.
+fn window_appearances() -> Vec<Appearance> {
+    let none = Conditions::default();
+    vec![
+        Appearance::new(&appearance::plan(appearance::Platform::Macos, None), none),
+        Appearance::new(
+            &appearance::plan(appearance::Platform::Macos, None),
+            Conditions {
+                accessibility: Accessibility {
+                    reduce_transparency: true,
+                    increase_contrast: true,
+                },
+                page_opaque: false,
+                fullscreen: true,
+            },
+        ),
+        Appearance::new(
+            &appearance::plan(appearance::Platform::Windows, Some(22_631)),
+            none,
+        ),
+        Appearance::new(&appearance::plan(appearance::Platform::Linux, None), none),
+    ]
+}
+
 /// Everything that crosses the boundary, as the frontend receives or
 /// sends it.
 fn contract() -> Value {
@@ -729,6 +754,7 @@ fn contract() -> Value {
             NotificationPermission::Prompt,
             NotificationPermission::Unbundled,
         ],
+        "windowAppearances": window_appearances(),
         "updateStatuses": [
             UpdateStatus::Idle,
             UpdateStatus::Checking { manual: true },

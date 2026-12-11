@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 
 import type { ConfigView } from "../lib/ipc";
+import { syncWindowTheme, windowReadiness } from "../lib/windowAppearance";
 import { applyPalette } from "../theme/palette";
 import type { Workbench } from "../workspace/workbench";
 import { activeTheme, paletteOf, terminalConfigOf } from "./apply";
@@ -47,6 +48,11 @@ export function useAppliedConfig(workbench: Workbench, view: ConfigView | null):
     applyPalette(paletteOf(theme), root);
     root.dataset.appearance = theme.appearance;
     root.style.colorScheme = theme.appearance;
+    // The window too, for the material of the system behind the sidebar
+    // and the title bar; with `theme = "system"` it follows the system.
+    syncWindowTheme(view.effective.themes.followSystem ? null : theme.appearance);
+    // The window was created hidden: it can be shown once painted.
+    windowReadiness.mark("theme");
     workbench.terminals.setConfig(terminalConfigOf(view.effective.config, theme));
   }, [view, dark, workbench]);
 }

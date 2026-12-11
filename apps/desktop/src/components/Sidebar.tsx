@@ -3,6 +3,8 @@ import { ActivityFilterChip } from "./ActivityFilterChip";
 import { PlusCircleIcon, SidebarIcon } from "../icons/glyphs";
 import { SessionTree } from "./SessionTree";
 import { SidebarFooter } from "./SidebarFooter";
+import { useTitleBarRegion } from "./useTitleBarRegion";
+import { useGlassFrame } from "./useGlassFrame";
 
 interface SidebarProps {
   onHide: () => void;
@@ -22,10 +24,12 @@ export function Sidebar({ onHide }: SidebarProps) {
   const state = useWorkspaceState();
   const newShortcut = useShortcut("newSession");
   const hideShortcut = useShortcut("toggleSidebar");
+  const titleBar = useTitleBarRegion();
+  const glassRef = useGlassFrame();
 
   return (
-    <aside className="sidebar" aria-label="Sessions" data-testid="sidebar">
-      <header className="sidebar-header" data-tauri-drag-region>
+    <aside ref={glassRef} className="sidebar" aria-label="Sessions" data-testid="sidebar">
+      <header className="sidebar-header" {...titleBar}>
         <h2 className="sidebar-title visually-hidden">Sessions</h2>
         <button
           type="button"

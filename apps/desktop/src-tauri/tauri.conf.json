@@ -9,9 +9,11 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "termx",
         "width": 1200,
         "height": 800,
@@ -19,7 +21,6 @@
         "minHeight": 400,
         "transparent": false,
         "backgroundColor": "#0a0a0a",
-        "theme": "Dark",
         "dragDropEnabled": false
       }
     ],

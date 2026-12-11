@@ -18,4 +18,5 @@ pub mod layout;
 pub mod preview;
 pub mod session;
 pub mod updates;
+pub mod window;
 pub mod workspace;

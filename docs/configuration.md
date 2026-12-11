@@ -150,6 +150,10 @@ file of the `themes` folder without `.toml`, or `"system"`, which uses
 termx-dark while the system is dark and termx-light while it is light. Click
 **Reveal themes folder** in the settings to open the folder.
 
+The window takes the `appearance` of the theme, and so does the material of the
+system behind the sidebar on macOS and Windows 11: see
+[Window appearance](window-appearance.md).
+
 A theme names its `appearance` and any colour it changes; every colour it
 leaves out is the one of the built-in theme of the same appearance. Colours are
 opaque, `#rrggbb` or `#rgb`. `themes/dim.toml`:
