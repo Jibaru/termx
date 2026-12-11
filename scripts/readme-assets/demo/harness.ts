@@ -2,7 +2,7 @@
 //
 // termx talks to its Rust side through Tauri's IPC. This page stands in for
 // that side: it answers the commands the frontend sends with the demo
-// fixture, and lets the capture script (`../capture.mjs`) change the
+// fixture, and lets the capture script (`../generate.mjs`) change the
 // workspace through `window.demo`. Nothing starts a process or reads a file.
 
 import contract from "../../../apps/desktop/src/lib/ipc.contract.json";
@@ -24,7 +24,10 @@ type Args = Record<string, unknown>;
 
 // --- The workspace ---------------------------------------------------------
 
-let snapshot: WorkspaceSnapshot = fx.initialSnapshot();
+// `demo.html?layout=split` starts with two panes.
+let snapshot: WorkspaceSnapshot = fx.initialSnapshot(
+  new URLSearchParams(location.search).get("layout") ?? "single",
+);
 let workspaceChannel: ChannelLike | null = null;
 
 function sendDelta(changed: Session[], layout = false): void {
@@ -62,6 +65,7 @@ function mapPanes(
 const screens: Record<string, () => string> = {
   pty: fx.ptyScreen,
   conpty: fx.conptyScreen,
+  ipc: fx.ipcScreen,
   dev: fx.devScreen,
   auth: fx.authScreenWorking,
   pg: fx.pgScreen,
@@ -159,7 +163,8 @@ let config: ConfigView = {
   path: "~/.config/termx/config.toml",
   setKeys: ["version", "font.family", "font.size"],
 };
-config.effective.config.font = { family: "Menlo", size: 13, line_height: 1.15 };
+// The default font of macOS (SF Mono), a little smaller than the default size.
+config.effective.config.font = { family: "", size: 13, line_height: 1.15 };
 // WebGL draws at the wrong scale in headless Chromium with a device scale of 2.
 config.effective.config.terminal.renderer = "dom";
 // `demo.html?theme=termx-light` starts in the light theme.
@@ -399,6 +404,23 @@ function handle(command: string, args: Args): unknown {
       return null;
     case "plugin:window|is_focused":
       return true;
+    // The window of macOS 26, with its title bar over the page and Liquid
+    // Glass behind the sidebar: frame.html draws the glass where the page
+    // says the sidebar is.
+    case "window_appearance":
+      return {
+        platform: "macos",
+        titleBar: "overlay",
+        material: "vibrant",
+        reduceTransparency: false,
+        increaseContrast: false,
+        fullscreen: false,
+      };
+    case "window_set_glass_frame":
+      window.parent.postMessage({ glassFrame: args.frame ?? null }, "*");
+      return null;
+    case "mcp_approval":
+      return contract.mcpApproved;
     case "workspace_subscribe":
       workspaceChannel = args.onEvent as ChannelLike;
       return snapshot;
@@ -460,9 +482,9 @@ function handle(command: string, args: Args): unknown {
     case "notification_permission":
       return "granted";
     case "updates_status":
-      return { state: "upToDate", version: "0.1.0" };
+      return { state: "upToDate", version: "0.3.0" };
     case "core_version":
-      return "0.1.0";
+      return "0.3.0";
     case "preview_resolve_paths":
       return resolvePaths(args);
     case "preview_read":
@@ -485,6 +507,9 @@ function handle(command: string, args: Args): unknown {
     case "menu_set_shortcuts":
     case "log_frontend_event":
     case "notify":
+    case "window_ready":
+    case "window_set_page_opaque":
+    case "plugin:window|set_theme":
       return null;
     default:
       if (!unhandled.has(command)) {

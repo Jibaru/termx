@@ -31,6 +31,10 @@ interface SessionSpec {
   branch: string | null;
   worktree?: string;
   agent?: AgentStatus;
+  /** How far along its work is, 0 to 100, when it says. */
+  progress?: number;
+  /** The user has already looked at this `done`: shown quietly. */
+  seen?: boolean;
   /** How long ago, in seconds, it last printed something. */
   idle: number;
   command?: string;
@@ -59,7 +63,13 @@ function session(spec: SessionSpec, index: number): Session {
     terminalId: index + 1,
     createdAt: now - 3_600_000,
     lastActivityAt,
-    agent: spec.agent ? agentState(spec.agent, lastActivityAt) : null,
+    agent: spec.agent
+      ? {
+          ...agentState(spec.agent, lastActivityAt),
+          progress: spec.progress ?? null,
+          seen: spec.seen ?? false,
+        }
+      : null,
     claudeSessionId: spec.kind === "claude" ? `5f0c${String(index)}a1e-demo` : null,
     previousClaudeSessionId: null,
     warning: null,
@@ -69,7 +79,7 @@ function session(spec: SessionSpec, index: number): Session {
   };
 }
 
-export function agentState(status: AgentStatus, since = Date.now()): Session["agent"] {
+export function agentState(status: AgentStatus, since = Date.now()): NonNullable<Session["agent"]> {
   const waits = status !== "working" && status !== "unknown";
   return {
     status,
@@ -93,6 +103,7 @@ const SPECS: SessionSpec[] = [
     branch: "perf/pty-batching",
     worktree: "termx-pty-batching",
     agent: "working",
+    progress: 64,
     idle: 1,
   },
   {
@@ -103,6 +114,15 @@ const SPECS: SessionSpec[] = [
     branch: "main",
     agent: "done",
     idle: 240,
+  },
+  {
+    id: "ipc",
+    kind: "claude",
+    title: "Generate TypeScript types from the IPC contract",
+    project: PROJECTS.termx,
+    branch: "chore/ipc-types",
+    agent: "error",
+    idle: 380,
   },
   {
     id: "dev",
@@ -155,16 +175,32 @@ const SPECS: SessionSpec[] = [
     project: PROJECTS.site,
     branch: "chore/astro-6",
     agent: "done",
+    seen: true,
     idle: 1500,
   },
 ];
 
-export function initialSnapshot(): WorkspaceSnapshot {
+/** `split`: the session that will ask for permission below the first. */
+export function initialSnapshot(layout = "single"): WorkspaceSnapshot {
   return {
     revision: 1,
     sessions: SPECS.map(session),
     projects: [PROJECTS.termx, PROJECTS.api, PROJECTS.site],
-    layout: { root: { type: "pane", id: 1, session: "pty" }, focused: 1, nextId: 2 },
+    layout:
+      layout === "split"
+        ? {
+            root: {
+              type: "split",
+              id: 3,
+              direction: "column",
+              ratio: 0.42,
+              first: { type: "pane", id: 1, session: "pty" },
+              second: { type: "pane", id: 2, session: "auth" },
+            },
+            focused: 1,
+            nextId: 4,
+          }
+        : { root: { type: "pane", id: 1, session: "pty" }, focused: 1, nextId: 2 },
     recentFolders: [PROJECTS.termx.root, PROJECTS.api.root, PROJECTS.site.root],
     persistence: { mode: "primary" },
   };
@@ -235,8 +271,10 @@ const more = (text: string) => `     ${text}`;
 
 function diffLine(n: number, sign: " " | "+" | "-", code: string): string {
   const num = String(n).padStart(4);
-  if (sign === "+") return `     ${ESC}${addBg()}m${num} + ${code.padEnd(54)}${reset}`;
-  if (sign === "-") return `     ${ESC}${delBg()}m${num} - ${code.padEnd(54)}${reset}`;
+  // The coloured bar ends before the edge of a narrow terminal.
+  const width = Math.max(0, Math.min(54, BOX - 12));
+  if (sign === "+") return `     ${ESC}${addBg()}m${num} + ${code.padEnd(width)}${reset}`;
+  if (sign === "-") return `     ${ESC}${delBg()}m${num} - ${code.padEnd(width)}${reset}`;
   return `     ${gray(num)}   ${code}`;
 }
 
@@ -266,9 +304,8 @@ const IDLE_HINT = gray("? for shortcuts");
 export const PTY_SPINNER_VERB = "Batching";
 
 export function ptyScreen(): string {
+  // A long turn: the welcome box has scrolled away.
   return screen([
-    ...welcome(`${HOME}/termx-pty-batching`),
-    "",
     ...prompt([
       "The PTY reader allocates a buffer per read and sends each one to the",
       "window. Reuse one buffer and batch the output in 16 KiB chunks.",
@@ -296,7 +333,13 @@ export function ptyScreen(): string {
     more(`test pty::reader::tests::batches_small_reads ... ${green("ok")}`),
     more(`test pty::reader::tests::flushes_on_idle ... ${green("ok")}`),
     more(gray("… +6 lines (ctrl+r to expand)")),
-    more(`test result: ${green("ok")}. 9 passed; 0 failed`),
+    more(`test result: ${green("ok")}. 9 passed; 0 failed; finished in 0.42s`),
+    "",
+    `${dot()} Tests pass. Measuring throughput with the flood example, before and after.`,
+    "",
+    tool("Bash", "cargo run --release --example flood -- --mb 256"),
+    result(`before   256 MiB in 3.84s    66.7 MiB/s    41 fps`),
+    more(`after    256 MiB in 0.97s   ${bold("263.9 MiB/s")}    ${green("60 fps")}`),
     "",
     `${claude("✻ Batching…")} ${gray("(41s · ↑ 4.1k tokens · esc to interrupt)")}`,
     "",
@@ -446,6 +489,29 @@ export function astroScreen(): string {
   ]);
 }
 
+export function ipcScreen(): string {
+  return screen([
+    ...welcome(`${HOME}/termx`),
+    "",
+    ...prompt(["Generate the TypeScript types of ipc.ts from ipc.contract.json."]),
+    "",
+    tool("Read", "apps/desktop/src/lib/ipc.contract.json"),
+    result(`Read ${bold("1,412")} lines ${gray("(ctrl+r to expand)")}`),
+    "",
+    tool("Write", "scripts/gen-ipc-types.mjs"),
+    result(`Wrote ${bold("118")} lines to ${bold("scripts/gen-ipc-types.mjs")}`),
+    "",
+    tool("Bash", "pnpm typecheck"),
+    result(`${red("✗")} ${red("src/lib/ipc.ts(1355,18)")}: error TS2300: Duplicate identifier`),
+    more("'WindowAppearance'."),
+    "",
+    `  ${red("⎿  API Error: 529")} ${gray('{"type":"error","error":{"type":"overloaded_error",')}`,
+    `     ${gray('"message":"Overloaded"}}')}`,
+    "",
+    ...inputBox(IDLE_HINT),
+  ]);
+}
+
 export function devScreen(): string {
   return [
     `${gray("$")} pnpm dev`,
@@ -480,13 +546,14 @@ export function hoverScreen(): string {
     "",
     ...prompt(["Write up the batching design, with a diagram, for the review."]),
     "",
-    tool("Write", "docs/pty-batching.pdf"),
-    result(`Wrote ${bold("3")} pages`),
+    tool("Bash", "pandoc docs/pty-batching.md -o docs/pty-batching.pdf"),
+    result(gray("(No content)")),
     "",
-    tool("Write", "docs/architecture.png"),
-    result(`Wrote ${bold("1600×1000")} image`),
+    tool("Bash", "d2 docs/architecture.d2 docs/architecture.png"),
+    result(`${green("success")}: successfully compiled to docs/architecture.png in 412ms`),
     "",
-    `${dot()} The reader now reuses one buffer: see`,
+    `${dot()} The design note is in ${blue("docs/pty-batching.pdf")} (3 pages), with the`,
+    `  diagram in ${blue("docs/architecture.png")}. The reader now reuses one buffer: see`,
     "  crates/termx-core/src/pty/reader.rs:42 for the loop. I also removed",
     "  docs/old-plan.md, which the new design replaces.",
     "",

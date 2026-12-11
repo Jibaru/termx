@@ -16,7 +16,7 @@
 
 <br>
 
-<img src="docs/assets/readme/hero.gif" alt="termx: a session asks for permission, one click goes to it, then the preview shows the diff of what Claude changed" width="100%">
+<img src="docs/assets/readme/hero.gif" alt="termx on macOS: a Claude Code session asks to run a command, the attention island in the toolbar names it, Allow answers it from the popover, then Changes shows the diff of what Claude changed" width="100%">
 
 </div>
 
@@ -40,6 +40,13 @@ open-source terminal built around that problem:
 
 termx runs on macOS, Windows and Linux. It is built with
 [Tauri 2](https://v2.tauri.app), React and [xterm.js](https://xtermjs.org).
+
+On macOS it looks like an application of the system: the sidebar floats in the
+window with the traffic lights in its top row, and is Liquid Glass on macOS 26
+and later (the sidebar material of the system on macOS 15 and earlier). On
+Windows 11 the sidebar shows Mica. The terminals always stay opaque. On macOS,
+**Reduce transparency** or **Increase contrast** turns the material off. See
+[Window appearance](docs/window-appearance.md).
 
 ## Install
 
@@ -178,7 +185,10 @@ to the new release instead. Turn the checks off with `updates.check = false`
 
 ### Every session in one sidebar
 
-<img src="docs/assets/readme/sidebar.png" alt="The sidebar: sessions grouped by project, each with its title, branch and agent state" width="284" align="right">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/sidebar-dark.png">
+  <img src="docs/assets/readme/sidebar-light.png" alt="The sidebar on its glass: sessions grouped by project, each with an icon for what its agent is doing, and a second line for those that wait or failed" width="280" align="right">
+</picture>
 
 The sidebar lists every session (Claude Code, a shell, a background command),
 grouped by project: a Git repository and its worktrees form one group, a plain
@@ -211,7 +221,7 @@ sessions at once.
 
 ### Know which session needs you
 
-<img src="docs/assets/readme/attention.gif" alt="A session asks for permission: the attention island names the command, and Allow answers it" width="100%">
+<img src="docs/assets/readme/island.gif" alt="A session asks to run a command: the attention island appears in the toolbar, its popover shows the whole prompt, Allow becomes clickable after a second, and the session carries on" width="100%">
 
 When a session starts to wait for your permission or your answer, the
 attention island in the middle of the toolbar names it and what it wants
@@ -225,6 +235,8 @@ session, as you would, and only if the prompt on screen is still the one shown
 <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>A</kbd>
 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) goes to the session; pressed
 again, to the next.
+
+<img src="docs/assets/readme/attention.gif" alt="Two sessions wait: Shift+Cmd+A goes to the one that has waited longest, then to the next, where the permission prompt is answered in the terminal" width="100%">
 
 If you are not looking at it, termx sends one desktop notification after a
 couple of seconds, so a permission you grant at once does not notify. Several
@@ -249,6 +261,11 @@ to date and grouped by what each wants; type a few words to find a session by
 its title, project or message, the arrows move, <kbd>Enter</kbd> opens the
 session.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/inbox-dark.png">
+  <img src="docs/assets/readme/inbox-light.png" alt="The activity inbox: the sessions that need you, then those that failed, finished or work, each with its project, its state and its shortcut" width="100%">
+</picture>
+
 ### Files and diffs, next to the terminal
 
 <img src="docs/assets/readme/preview.gif" alt="Cmd+click a path printed by Claude to preview the file, then Shift+Cmd+G lists the changes of the repository and shows a diff" width="100%">
@@ -259,6 +276,11 @@ relative and absolute paths, `src/app.ts:12:5`, Windows paths, Claude Code's
 opens one in the preview pane; add <kbd>Shift</kbd> to open it in your editor
 at its line.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/hover-pdf-dark.png">
+  <img src="docs/assets/readme/hover-pdf-light.png" alt="The pointer rests on the path of a PDF printed by Claude Code, and a card shows its first page, with the number of pages and its size" width="400" align="right">
+</picture>
+
 Rest the pointer on a path for a moment and a card shows a quick look at it
 next to the pointer: an image with its size, the first page of a PDF, the
 first lines of a file (around the line it points at), Markdown rendered, the
@@ -266,6 +288,8 @@ first entries of a folder, or the type and size of anything else. The keyboard
 stays in the terminal, and <kbd>Esc</kbd>, typing or moving away closes it.
 `preview.hover` turns it off, and `preview.hover_delay_ms` sets how long to
 wait.
+
+<br clear="right">
 
 The preview is read-only. It shows code with colours and line numbers,
 Markdown rendered (its HTML is never run), images, PDF documents a page at a
@@ -314,6 +338,11 @@ shortcut, or any session to go to it. <kbd>Cmd</kbd>+<kbd>Enter</kbd>
 press the keys, and if another command has them, choose **Swap** or
 **Cancel**. The change is written to `config.toml` and applies at once.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/palette-dark.png">
+  <img src="docs/assets/readme/palette-light.png" alt="The command palette over the window: a few letters find the commands Split right and Split down, with their shortcuts" width="100%">
+</picture>
+
 <details>
 <summary><b>Keyboard shortcuts</b></summary>
 
@@ -342,6 +371,7 @@ press the keys, and if another command has them, choose **Swap** or
 | Open the activity inbox                | Shift+Cmd+I       | Ctrl+Shift+L             |
 | Show or hide the preview               | Option+Cmd+P      | Ctrl+Shift+Y             |
 | Show the changes of the repository     | Shift+Cmd+G       | Ctrl+Shift+G             |
+| Find in the preview                    | Cmd+F             | Ctrl+F                   |
 | Preview the last file path printed     | Shift+Cmd+O       | Ctrl+Shift+O             |
 | Rename the session (in the sidebar)    | F2                | F2                       |
 | Copy the selection                     | Cmd+C             | Ctrl+Shift+C             |
@@ -359,7 +389,10 @@ characters (á, ñ, @, [ …). The bindings of the window can be changed in
 
 ## Configuration
 
-<img src="docs/assets/readme/settings.png" alt="The settings of termx, on the Theme page" width="720">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/settings-dark.png">
+  <img src="docs/assets/readme/settings-light.png" alt="The settings of termx, in the manner of System Settings: a search field and the sections on the left, the Theme page on the right" width="100%">
+</picture>
 
 Everything works without configuring anything. To change the theme, the font,
 the terminal, the shell, the key bindings or the alerts, open
@@ -449,7 +482,9 @@ per platform, the tests and how the repository is organised.
 Bug reports, ideas and pull requests are welcome. Read
 [CONTRIBUTING.md](CONTRIBUTING.md) first: it explains the checks, the commit
 conventions and the change files. The pictures in this README are generated
-from the real frontend with `pnpm readme:assets`.
+from the real frontend with `pnpm readme:assets`, in a browser that stands in
+for the window of macOS: the glass behind the sidebar is an approximation of
+Liquid Glass.
 
 ## License
 
