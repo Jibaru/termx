@@ -404,7 +404,8 @@ const TARGETS = {
   /**
    * The name of termx with its icon, on a graphite card of its own: one
    * picture that reads the same on a light and a dark page, whatever the theme
-   * of GitHub and of the system.
+   * of GitHub and of the system. The icon is read from ICON, at any size
+   * (it needs a viewBox): change the icon, then `pnpm readme:assets banner`.
    */
   async banner(browser) {
     const icon = readFileSync(ICON, "utf8").replace(/<!--[\s\S]*?-->/g, "");
@@ -415,12 +416,13 @@ const TARGETS = {
     // The gradient is painted on a canvas by hand: Chromium dithers its own
     // gradients, and that noise would make the PNG several times bigger.
     await page.setContent(`<!doctype html><html><body style="margin:0;background:transparent">
+      <style>.icon svg { display: block; width: 100%; height: 100%; }</style>
       <div style="position:relative;height:240px;border-radius:28px;overflow:hidden;
         display:flex;align-items:center;justify-content:center;gap:28px;
         font-family:-apple-system,'SF Pro Display','Segoe UI',Inter,sans-serif">
         <canvas id="bg" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
         <div style="position:absolute;inset:0;border-radius:28px;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.08)"></div>
-        <div style="position:relative;width:160px;height:160px">${icon.replace('width="1024" height="1024"', 'width="160" height="160"')}</div>
+        <div class="icon" style="position:relative;width:160px;height:160px">${icon}</div>
         <div style="position:relative">
           <div style="font:700 88px/1 ui-monospace,Menlo,monospace;letter-spacing:-3px;color:#f5f5f7">termx</div>
           <div style="margin-top:14px;font-size:24px;font-weight:500;line-height:1.25;color:#c7c7cc">The terminal for running many Claude&nbsp;Code sessions</div>
