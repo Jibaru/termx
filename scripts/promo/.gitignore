@@ -1,0 +1,7 @@
+node_modules/
+# Made by `pnpm capture`, `pnpm audio` and `pnpm render` (the icon of the end
+# card): regenerated, never committed.
+public/captures/
+public/audio/
+out/
+public/brand/

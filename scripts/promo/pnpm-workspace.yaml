@@ -1,0 +1,7 @@
+packages:
+  - .
+
+# A project of its own, not a member of the termx workspace: Remotion and
+# its bundler never enter the lockfile of the app. See README.md.
+allowBuilds:
+  esbuild: false

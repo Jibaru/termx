@@ -15,3 +15,6 @@ docs/theme.schema.json
 THIRD_PARTY_NOTICES.md
 # Written by scripts/icons/generate.py.
 apps/desktop/src-tauri/icons/Icon.icon/icon.json
+# Made by scripts/promo: captures, sound and renders, never committed.
+scripts/promo/public/
+scripts/promo/out/
