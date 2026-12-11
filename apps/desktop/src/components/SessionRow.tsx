@@ -101,8 +101,16 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const agentState = shownAgent(session.agent, props.agentsShown !== false);
   const agent = viewAgent(agentState);
   const prompt = usePermissionPrompt(session);
-  const detail = rowDetail(session, agentState, prompt);
   const branch = session.git ? (session.git.branch ?? session.git.commit) : null;
+  const detail = rowDetail(session, agentState, prompt);
+  // The selected row says where the session is and when it last did
+  // something, in sight of the keyboard: a second line of its own.
+  const meta =
+    detail === null && props.active && !props.renaming
+      ? [branch ? `⎇ ${branch}` : null, relativeTime(now, session.lastActivityAt)]
+          .filter((part) => part !== null)
+          .join(" · ")
+      : null;
   // A restored session termx will not resume offers nothing to resume.
   const dormant = session.state.status === "dormant" && !blocksResume(session);
   const attention = agentState !== null && isWaiting(session);
@@ -150,7 +158,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       data-active={props.active || undefined}
       data-visible={props.visible || undefined}
       data-attention={attention || undefined}
-      data-tall={detail !== null || undefined}
+      data-tall={detail !== null || meta !== null || undefined}
       data-detail={detail?.kind}
       data-agent-stale={agent?.stale === true || undefined}
       data-drop={props.dropAt ?? undefined}
@@ -198,6 +206,11 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
             data-mono={session.kind === "background" || undefined}
           >
             {session.title}
+          </span>
+        )}
+        {meta !== null && (
+          <span className="row-detail" data-kind="meta" data-testid="row-meta">
+            {meta}
           </span>
         )}
         {detail && (

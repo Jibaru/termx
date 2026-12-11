@@ -103,9 +103,10 @@ function NotificationsButton() {
 }
 
 /**
- * The application name and version, a few buttons, and where the Claude
- * Code integration stands: two lines, with a line more only for what needs
- * the user (notifications blocked, a problem with the integration, the
+ * Where the Claude Code integration stands and a few buttons, on one
+ * compact line under New Session (the name and version of termx are in the
+ * tooltip of the menu and for screen readers), with a line more only for
+ * what needs the user (notifications blocked, a problem with the integration, the
  * outcome of the diagnostics). The rest is behind the bell and the menu.
  */
 export function SidebarFooter() {
@@ -134,10 +135,13 @@ export function SidebarFooter() {
   return (
     <footer className="sidebar-footer">
       <div className="footer-bar">
-        <h1 className="app-name">termx</h1>
-        <p className="core-version" data-status={coreVersion.status}>
+        {/* The name and version, for screen readers and the tooltip of the
+            menu: the line itself is for the integration and the buttons. */}
+        <h1 className="app-name visually-hidden">termx</h1>
+        <p className="core-version visually-hidden" data-status={coreVersion.status}>
           {describeCoreVersion(coreVersion)}
         </p>
+        <ClaudeStatus />
         <div className="footer-actions">
           <UpdateButton />
           {info && notificationsAvailable(info) && <NotificationsButton />}
@@ -147,7 +151,7 @@ export function SidebarFooter() {
             className="icon-button footer-button"
             data-testid="footer-more"
             aria-label="More actions"
-            title="More actions"
+            title={`More actions · termx ${describeCoreVersion(coreVersion)}`}
             aria-haspopup="menu"
             aria-expanded={menuAt !== null}
             onClick={() => {
@@ -164,7 +168,6 @@ export function SidebarFooter() {
           </button>
         </div>
       </div>
-      <ClaudeStatus />
       {info && notificationsAvailable(info) && <NotificationsDenied />}
       <DiagnosticsMessage status={diagnostics.status} />
       {menuAt && (

@@ -197,6 +197,15 @@ export function isUnseenFinish(session: Session): boolean {
   );
 }
 
+/**
+ * Whether `session` needs the user and may say so: it waits (fresh, and its
+ * process runs), and its state may be shown (`agentShown`). What the island
+ * lists, and what a collapsed project counts.
+ */
+export function needsUser(session: Session, reporting: boolean): boolean {
+  return isWaiting(session) && agentShown(session.agent, reporting);
+}
+
 /** When `session` started to wait, for ordering: the oldest first. */
 function waitingKey(session: Session): number {
   const view = viewAgent(session.agent);
@@ -213,7 +222,7 @@ export function attentionQueue(workspace: WorkspaceSnapshot, reporting = true): 
   const order = buildSidebar(workspace).order;
   const rank = new Map(order.map((id, index) => [id, index]));
   return workspace.sessions
-    .filter((session) => isWaiting(session) && agentShown(session.agent, reporting))
+    .filter((session) => needsUser(session, reporting))
     .sort(
       (a, b) =>
         waitingKey(a) - waitingKey(b) ||

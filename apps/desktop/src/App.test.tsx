@@ -150,7 +150,9 @@ describe("the sidebar", () => {
       "title",
       "A long title that the sidebar wraps on two lines rather than cutting short · ⎇ feature/sidebar · worktree termx-sidebar · active 5 minutes ago",
     );
-    expect(first).not.toHaveAttribute("data-tall");
+    // Selected: a second line with the branch and the time, for the keyboard.
+    expect(first).toHaveAttribute("aria-selected", "true");
+    expect(within(first).getByTestId("row-meta")).toHaveTextContent("⎇ feature/sidebar · 5m");
     expect(first.getAttribute("aria-label")).toContain("branch feature/sidebar");
     expect(first.getAttribute("aria-label")).toContain("worktree termx-sidebar");
     // A running session says so in its glyph, not in a "Running" on every row.
@@ -554,12 +556,12 @@ describe("shortcuts", () => {
 });
 
 describe("panes", () => {
-  it("split the focused pane from its header", async () => {
+  it("split the focused pane from the toolbar", async () => {
     const view = await renderApp(workspace([running("s-1")]));
 
-    fireEvent.click(screen.getByTestId("pane-split-right"));
+    fireEvent.click(screen.getByTestId("toolbar-layout-right"));
     await flush();
-    fireEvent.click(screen.getByTestId("pane-split-down"));
+    fireEvent.click(screen.getByTestId("toolbar-layout-down"));
     await flush();
 
     expect(view.callsOf("splitPane")).toEqual([

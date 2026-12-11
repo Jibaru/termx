@@ -9,7 +9,7 @@ import {
 } from "react";
 
 import { filterSidebar } from "../attention/activity";
-import { agentShown, isWaiting } from "../attention/agent";
+import { needsUser } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
 import { shortcutOf, type CommandId } from "../keybindings/keybindings";
@@ -580,9 +580,8 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
           const key = `g:${section.key}`;
           const isBackground = section.key === BACKGROUND;
           const first = section.sessions[0];
-          const waiting = section.sessions.filter(
-            (each) => isWaiting(each) && agentShown(each.agent, agentsShown),
-          ).length;
+          // The same sessions the island lists.
+          const waiting = section.sessions.filter((each) => needsUser(each, agentsShown)).length;
           const sessionCount = `${String(section.sessions.length)} session${
             section.sessions.length === 1 ? "" : "s"
           }`;

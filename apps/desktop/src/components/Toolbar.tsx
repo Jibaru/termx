@@ -3,6 +3,7 @@ import { type ReactNode, useRef, useState } from "react";
 import { shownAgent, viewAgent } from "../attention/agent";
 import {
   BranchIcon,
+  ChangesIcon,
   ChevronDownIcon,
   InboxIcon,
   PlusIcon,
@@ -22,6 +23,8 @@ import {
   withShortcut,
 } from "../workspace/context";
 import { usePreview } from "../filePreview/usePreview";
+import { describeState, statusOf } from "../workspace/describe";
+import { AgentMessage } from "./AgentMessage";
 import { AttentionIsland } from "./AttentionIsland";
 import { Menu } from "./Menu";
 
@@ -62,6 +65,7 @@ export function Toolbar({ run }: ToolbarProps) {
     splitDown: useShortcut("splitDown"),
     preview: useShortcut("togglePreview"),
     activity: useShortcut("openActivity"),
+    changes: useShortcut("openChanges"),
   };
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
@@ -106,6 +110,23 @@ export function Toolbar({ run }: ToolbarProps) {
               </span>
             </>
           )}
+          {session && statusOf(session) !== "running" && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span
+                className="row-status"
+                data-tone={describeState(session).tone}
+                data-testid="toolbar-status"
+                title={describeState(session).detail ?? describeState(session).label}
+              >
+                {describeState(session).label}
+              </span>
+            </>
+          )}
+          <AgentMessage
+            agent={shownAgent(session?.agent, reported)}
+            testId="toolbar-agent-message"
+          />
         </div>
       </div>
       <div className="toolbar-center" data-tauri-drag-region>
@@ -173,6 +194,20 @@ export function Toolbar({ run }: ToolbarProps) {
           </Segment>
         </div>
         <span className="toolbar-space" data-tauri-drag-region />
+        {session?.git && (
+          <button
+            type="button"
+            className="toolbar-button"
+            data-testid="toolbar-changes"
+            aria-label="Show the changes of this repository"
+            title={withShortcut("Show Changes", shortcut.changes)}
+            onClick={() => {
+              run("openChanges");
+            }}
+          >
+            <ChangesIcon />
+          </button>
+        )}
         <button
           type="button"
           className="toolbar-button"

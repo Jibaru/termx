@@ -1558,6 +1558,10 @@ body {
   min-width: 0;
 }
 
+.footer-bar .claude-status {
+  flex: 1;
+}
+
 .footer-bar .core-version {
   flex: 1;
   min-width: 0;
