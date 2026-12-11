@@ -250,23 +250,39 @@ describe("the attributes of the root element", () => {
 });
 
 describe("showing the window", () => {
-  it("waits for the appearance and the theme, then for a painted frame", () => {
+  it("waits for the appearance and the theme, then for the next task", () => {
     const onReady = vi.fn();
-    const frames: (() => void)[] = [];
+    const tasks: (() => void)[] = [];
     const readiness = createWindowReadiness(onReady, (callback) => {
-      frames.push(callback);
+      tasks.push(callback);
     });
     readiness.mark("theme");
     readiness.mark("theme");
-    expect(frames).toHaveLength(0);
+    expect(tasks).toHaveLength(0);
     readiness.mark("appearance");
-    frames.shift()?.();
     expect(onReady).not.toHaveBeenCalled();
-    frames.shift()?.();
+    tasks.shift()?.();
     expect(onReady).toHaveBeenCalledTimes(1);
     // Once only.
     readiness.mark("appearance");
-    expect(frames).toHaveLength(0);
+    expect(tasks).toHaveLength(0);
+  });
+
+  it("does not wait for an animation frame, which a hidden window never gets", () => {
+    vi.useFakeTimers();
+    const frame = vi.spyOn(globalThis, "requestAnimationFrame").mockImplementation(() => 0);
+    try {
+      const onReady = vi.fn();
+      const readiness = createWindowReadiness(onReady);
+      readiness.mark("appearance");
+      readiness.mark("theme");
+      vi.advanceTimersByTime(0);
+      expect(onReady).toHaveBeenCalledTimes(1);
+      expect(frame).not.toHaveBeenCalled();
+    } finally {
+      frame.mockRestore();
+      vi.useRealTimers();
+    }
   });
 });
 

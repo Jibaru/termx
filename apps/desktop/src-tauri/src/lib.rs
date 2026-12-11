@@ -311,7 +311,7 @@ pub(crate) const MAIN_WINDOW: &str = "main";
 /// material of the platform and the appearance of the configured theme (see
 /// `appearance`): whether it is transparent depends on the build of
 /// Windows, which a configuration file cannot say. The page shows it once
-/// it has painted (`window_ready`), or a fallback after 1.5 s.
+/// its colours are applied (`window_ready`), or a fallback after 500 ms.
 fn create_main_window(app: &tauri::App) -> tauri::Result<()> {
     let Some(base) = app
         .config()

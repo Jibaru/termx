@@ -358,7 +358,7 @@ pub fn window_theme(themes: &termx_core::config::load::Themes) -> Option<tauri::
 /// sizes, drag and drop.
 ///
 /// The window starts hidden, with the appearance of the theme: the page
-/// shows it once it has painted (see [`show_main_window`]), so that no
+/// shows it once its colours are in the DOM (see [`show_main_window`]), so that no
 /// frame of the wrong colours is ever seen.
 #[must_use]
 pub fn window_config(
@@ -403,9 +403,9 @@ pub fn build_main_window<R: Runtime, M: Manager<R>>(
 }
 
 /// How long the window waits for the page before it is shown anyway.
-pub const SHOW_FALLBACK: Duration = Duration::from_millis(1_500);
+pub const SHOW_FALLBACK: Duration = Duration::from_millis(500);
 
-/// Shows the main window, once: when the page has painted with its
+/// Shows the main window, once: when the page has applied its
 /// appearance and its theme, or after [`SHOW_FALLBACK`], whichever comes
 /// first, so that termx can never stay invisible.
 pub fn show_main_window<R: Runtime>(app: &AppHandle<R>, why: &'static str) {
@@ -818,7 +818,7 @@ mod tests {
             );
             assert_eq!(config.drag_drop_enabled, base.drag_drop_enabled);
             assert!(!config.drag_drop_enabled);
-            // Shown by the page once it has painted, or by the fallback.
+            // Shown by the page once its colours are applied, or by the fallback.
             assert!(!config.visible, "{platform:?}");
         }
     }

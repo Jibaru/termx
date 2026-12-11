@@ -23,7 +23,7 @@ pub fn window_title_bar_double_click<R: tauri::Runtime>(window: tauri::Window<R>
     }
 }
 
-/// The page has painted once with its appearance and its theme: shows the
+/// The page has applied its appearance and its theme: shows the
 /// window, which was created hidden so that no frame of the wrong colours
 /// is seen. Does nothing after the first time.
 #[tauri::command]

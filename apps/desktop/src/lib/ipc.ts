@@ -1390,7 +1390,7 @@ export function titleBarDoubleClick(): Promise<void> {
 }
 
 /**
- * The page has painted once with its appearance and its theme: the window,
+ * The page has applied its appearance and its theme: the window,
  * created hidden, is shown. Later calls do nothing.
  */
 export function windowReady(): Promise<void> {

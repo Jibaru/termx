@@ -182,7 +182,7 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
       changed = true;
       receive(next);
     })
-    .catch(() => ignoreFailure);
+    .catch(() => noUnlisten);
 
   return () => {
     stopped = true;
@@ -202,14 +202,16 @@ export interface WindowReadiness {
 }
 
 /**
- * Calls `onReady` once, after every part was marked and the page has painted
- * a frame with them (two animation frames: the one that applies the change,
- * and the one after it is painted). The Rust side shows the window anyway
- * after 1.5 s.
+ * Calls `onReady` once, after every part was marked: both are marked once
+ * their change is in the DOM (the appearance on the root element, the theme
+ * from an effect after React's commit), so the next task is enough. Not an
+ * animation frame: WebKit runs none in a window that was never shown, which
+ * is the case here. Showing the window lays out and paints the page as it is
+ * then. The Rust side shows the window anyway after 500 ms.
  */
 export function createWindowReadiness(
   onReady: () => void,
-  nextFrame: (callback: () => void) => void = defaultNextFrame,
+  afterRender: (callback: () => void) => void = nextTask,
 ): WindowReadiness {
   const missing = new Set<ReadyPart>(["appearance", "theme"]);
   let done = false;
@@ -218,9 +220,7 @@ export function createWindowReadiness(
       missing.delete(part);
       if (done || missing.size > 0) return;
       done = true;
-      nextFrame(() => {
-        nextFrame(onReady);
-      });
+      afterRender(onReady);
     },
   };
 }
@@ -230,9 +230,8 @@ export const windowReadiness = createWindowReadiness(() => {
   windowReady().catch(ignoreFailure);
 });
 
-function defaultNextFrame(callback: () => void): void {
-  if (typeof requestAnimationFrame === "function") requestAnimationFrame(callback);
-  else setTimeout(callback, 0);
+function nextTask(callback: () => void): void {
+  setTimeout(callback, 0);
 }
 
 /**
@@ -330,6 +329,11 @@ function safeMatch(
   } catch {
     return null;
   }
+}
+
+/** What stops listening when listening never started. */
+function noUnlisten(): void {
+  // Nothing to stop.
 }
 
 function ignoreFailure(): void {

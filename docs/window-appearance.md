@@ -115,8 +115,9 @@ so the page drops the room it keeps for them.
 
 The window is created hidden, with the appearance of the configured theme. The
 page shows it (`window_ready`) once it has applied the first appearance and the
-theme, and painted a frame with them. If the page never says so, Rust shows the
-window after 1.5 seconds, so termx never stays invisible.
+theme, on the next task, without waiting for an animation frame: WebKit runs
+none in a window that was never shown. If the page never says so, Rust shows the
+window after 500 milliseconds, so termx never stays invisible.
 
 The rules that follow these attributes are in
 `src/styles/window.css`, which also greys every selection while another window
