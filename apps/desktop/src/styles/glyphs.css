@@ -1,0 +1,107 @@
+/* --- Glyphs (src/icons, components/SessionGlyph.tsx) ----------------------
+   The state glyphs drawn in the manner of SF Symbols, and their motion, on
+   the motion tokens of styles.css (--duration-morph, --ease), which are 0
+   with reduced motion. */
+
+.icon[data-tone="accent"] {
+  color: var(--color-accent);
+}
+
+/* The quiet parts of a glyph: the dots of the working and starting circles,
+   and the track of a progress ring. Opaque palette roles, so that they keep
+   3:1 against every row they are drawn on (glyphContrast.test.ts). */
+.glyph-track {
+  stroke: var(--color-muted);
+}
+
+.glyph-ring-track {
+  stroke: var(--color-indicator);
+}
+
+/* Working: the dotted circle turns, one turn in 1.2 s. */
+.glyph-spin {
+  transform-box: view-box;
+  transform-origin: 50% 50%;
+  animation: glyph-spin 1.2s linear infinite;
+}
+
+@keyframes glyph-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* The progress ring fills smoothly as the program reports. */
+.icon-progress {
+  transition: stroke-dasharray var(--duration-morph) var(--ease);
+}
+
+/* The glyph that leads a session: one 16 px cell, where the old glyph
+   fades out over the new one when the state changes. */
+.session-glyph {
+  display: inline-grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+}
+
+.glyph-layer {
+  display: grid;
+  grid-area: 1 / 1;
+  place-items: center;
+}
+
+.glyph-layer[data-entering] {
+  animation: glyph-in var(--duration-morph) var(--ease) both;
+}
+
+.glyph-layer[data-leaving] {
+  animation: glyph-out var(--duration-morph) var(--ease) both;
+  pointer-events: none;
+}
+
+@keyframes glyph-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+@keyframes glyph-out {
+  to {
+    opacity: 0;
+    transform: scale(0.6);
+  }
+}
+
+/* A report that is no longer fresh: in its shape, but grey and still. Grey
+   is an opaque role, never a faded colour, so it keeps its contrast. */
+.session-glyph[data-stale] .icon {
+  color: var(--color-muted);
+}
+
+.session-glyph[data-stale] .glyph-spin {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .glyph-spin,
+  .glyph-layer[data-entering] {
+    animation: none;
+  }
+
+  .glyph-layer[data-leaving] {
+    display: none;
+  }
+
+  .icon-progress {
+    transition: none;
+  }
+}
+
+/* In a row of the sidebar, the glyph sits on the first line of the title. */
+.session-row .session-glyph {
+  align-self: flex-start;
+  margin-top: 1px;
+}

@@ -29,7 +29,8 @@ import {
 } from "../icons/glyphs";
 import { KindIcon } from "../icons/KindIcon";
 import { StatusIcon } from "../icons/StatusIcon";
-import { AgentMessage, AgentSlot } from "./AgentSlot";
+import { AgentMessage } from "./AgentMessage";
+import { SessionGlyph } from "./SessionGlyph";
 import { TerminalView } from "./TerminalView";
 
 interface PaneViewProps {
@@ -84,7 +85,7 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
       <header className="pane-header">
         {session ? (
           <>
-            <KindIcon kind={session.kind} />
+            <SessionGlyph session={session} agent={agent} testId="pane-agent" />
             <span className="pane-title" dir="auto" title={session.title}>
               {session.title}
             </span>
@@ -94,11 +95,11 @@ export function PaneView({ pane, sessionId, workspace, focused, alone }: PaneVie
                 {session.git.branch}
               </span>
             )}
-            <span className="row-status" data-tone={describeState(session).tone}>
-              <StatusIcon status={statusOf(session)} size={12} decorative />
-              {describeState(session).label}
-            </span>
-            <AgentSlot agent={agent} testId="pane-agent" />
+            {statusOf(session) !== "running" && (
+              <span className="row-status" data-tone={describeState(session).tone}>
+                {describeState(session).label}
+              </span>
+            )}
             <AgentMessage agent={agent} testId="pane-agent-message" />
           </>
         ) : (

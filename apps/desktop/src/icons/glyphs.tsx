@@ -2,8 +2,22 @@ import { Glyph, type GlyphProps } from "./Glyph";
 
 /**
  * The small glyphs of the interface, in the language of `Glyph`: line
- * drawings on the 16-unit grid, decorative unless given a label.
+ * drawings on the 16 point grid in one regular weight, decorative unless
+ * given a label. Toolbar, footer and menus all draw from here, so they share
+ * one stroke, one size and one corner radius:
+ *
+ * - windows and panes are a 12.7 by 10.7 frame at (1.65, 2.65) with 2.4
+ *   unit corners;
+ * - pages are 9.6 units wide with a folded corner;
+ * - arrows and chevrons end in round caps, never in arrowheads of their own.
  */
+
+/** The frame of the window glyphs (sidebar, splits). */
+const WINDOW = <rect x="1.65" y="2.65" width="12.7" height="10.7" rx="2.4" />;
+/** The outline of a page, with its folded corner, for the file glyphs. */
+const PAGE =
+  "M4 1.65h5l3.35 3.35v8.1a1.25 1.25 0 0 1-1.25 1.25H4a1.25 1.25 0 0 1-1.25-1.25V2.9A1.25 1.25 0 0 1 4 1.65Z";
+const PAGE_FOLD = "M8.75 1.8V5.2h3.4";
 
 export function PlusIcon(props: GlyphProps) {
   return (
@@ -16,7 +30,7 @@ export function PlusIcon(props: GlyphProps) {
 export function CloseIcon(props: GlyphProps) {
   return (
     <Glyph shape="close" {...props}>
-      <path d="m4 4 8 8m0-8-8 8" />
+      <path d="m4.25 4.25 7.5 7.5m0-7.5-7.5 7.5" />
     </Glyph>
   );
 }
@@ -24,9 +38,8 @@ export function CloseIcon(props: GlyphProps) {
 export function SplitRightIcon(props: GlyphProps) {
   return (
     <Glyph shape="split-right" {...props}>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-      <path d="M8 2.75v10.5" />
-      <path d="M10.25 8h1.75" />
+      {WINDOW}
+      <path d="M8 2.65v10.7" />
     </Glyph>
   );
 }
@@ -34,9 +47,8 @@ export function SplitRightIcon(props: GlyphProps) {
 export function SplitDownIcon(props: GlyphProps) {
   return (
     <Glyph shape="split-down" {...props}>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-      <path d="M1.75 8h12.5" />
-      <path d="M8 10v1.5" />
+      {WINDOW}
+      <path d="M1.65 8h12.7" />
     </Glyph>
   );
 }
@@ -44,7 +56,10 @@ export function SplitDownIcon(props: GlyphProps) {
 export function ResumeIcon(props: GlyphProps) {
   return (
     <Glyph shape="resume" {...props}>
-      <path d="M4.75 3.25v9.5L12.5 8Z" fill="currentColor" />
+      <path
+        d="M5 3.6v8.8a.6.6 0 0 0 .9.5l7-4.4a.6.6 0 0 0 0-1L5.9 3.1a.6.6 0 0 0-.9.5Z"
+        fill="currentColor"
+      />
     </Glyph>
   );
 }
@@ -52,7 +67,7 @@ export function ResumeIcon(props: GlyphProps) {
 export function FolderIcon(props: GlyphProps) {
   return (
     <Glyph shape="folder" {...props}>
-      <path d="M1.75 4.25a1.5 1.5 0 0 1 1.5-1.5h3l1.5 1.75h5a1.5 1.5 0 0 1 1.5 1.5v5.75a1.5 1.5 0 0 1-1.5 1.5h-9.5a1.5 1.5 0 0 1-1.5-1.5Z" />
+      <path d="M1.65 4.4a1.75 1.75 0 0 1 1.75-1.75h2.7l1.6 1.7h4.9a1.75 1.75 0 0 1 1.75 1.75v5.5a1.75 1.75 0 0 1-1.75 1.75H3.4a1.75 1.75 0 0 1-1.75-1.75Z" />
     </Glyph>
   );
 }
@@ -60,10 +75,10 @@ export function FolderIcon(props: GlyphProps) {
 export function BranchIcon(props: GlyphProps) {
   return (
     <Glyph shape="branch" {...props}>
-      <circle cx="4.5" cy="3.5" r="1.5" />
-      <circle cx="4.5" cy="12.5" r="1.5" />
-      <circle cx="11.5" cy="5" r="1.5" />
-      <path d="M4.5 5v6M11.5 6.5c0 2.75-7 2-7 4.5" />
+      <circle cx="4.6" cy="3.6" r="1.6" />
+      <circle cx="4.6" cy="12.4" r="1.6" />
+      <circle cx="11.4" cy="5.6" r="1.6" />
+      <path d="M4.6 5.2v5.6M11.4 7.2c0 2.6-3.1 2.4-5.6 3.9" />
     </Glyph>
   );
 }
@@ -72,8 +87,8 @@ export function BranchIcon(props: GlyphProps) {
 export function WorktreeIcon(props: GlyphProps) {
   return (
     <Glyph shape="worktree" {...props}>
-      <rect x="1.75" y="1.75" width="7.5" height="7.5" rx="1.5" />
-      <path d="M6.75 11.25v1.5a1.5 1.5 0 0 0 1.5 1.5h4.5a1.5 1.5 0 0 0 1.5-1.5v-4.5a1.5 1.5 0 0 0-1.5-1.5h-1.5" />
+      <rect x="1.65" y="1.65" width="7.7" height="7.7" rx="2" />
+      <path d="M6.65 11.35v1.25a1.75 1.75 0 0 0 1.75 1.75h4.2a1.75 1.75 0 0 0 1.75-1.75V8.4a1.75 1.75 0 0 0-1.75-1.75h-1.25" />
     </Glyph>
   );
 }
@@ -81,9 +96,9 @@ export function WorktreeIcon(props: GlyphProps) {
 export function WarningIcon(props: GlyphProps) {
   return (
     <Glyph shape="warning" {...props}>
-      <path d="M8 1.75 14.5 13.5h-13Z" />
-      <path d="M8 6v3.5" />
-      <path d="M8 11.75h.01" strokeWidth="2" />
+      <path d="M6.73 2.2a1.46 1.46 0 0 1 2.54 0l5.4 9.6A1.46 1.46 0 0 1 13.4 14H2.6a1.46 1.46 0 0 1-1.27-2.2Z" />
+      <path d="M8 5.9v3.3" />
+      <circle cx="8" cy="11.35" r=".75" fill="currentColor" stroke="none" />
     </Glyph>
   );
 }
@@ -91,9 +106,9 @@ export function WarningIcon(props: GlyphProps) {
 export function InfoIcon(props: GlyphProps) {
   return (
     <Glyph shape="info" {...props}>
-      <circle cx="8" cy="8" r="6" />
-      <path d="M8 7.25v4" />
-      <path d="M8 4.75h.01" strokeWidth="2" />
+      <circle cx="8" cy="8" r="6.35" />
+      <path d="M8 7.3v3.9" />
+      <circle cx="8" cy="4.95" r=".8" fill="currentColor" stroke="none" />
     </Glyph>
   );
 }
@@ -101,7 +116,7 @@ export function InfoIcon(props: GlyphProps) {
 export function ChevronIcon(props: GlyphProps) {
   return (
     <Glyph shape="chevron" {...props}>
-      <path d="m6 3.75 4.25 4.25L6 12.25" />
+      <path d="m6 3.5 4.5 4.5L6 12.5" />
     </Glyph>
   );
 }
@@ -109,8 +124,9 @@ export function ChevronIcon(props: GlyphProps) {
 export function SidebarIcon(props: GlyphProps) {
   return (
     <Glyph shape="sidebar" {...props}>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-      <path d="M6 2.75v10.5" />
+      {WINDOW}
+      <path d="M5.9 2.65v10.7" />
+      <path d="M3.4 5h1.1M3.4 6.9h1.1" />
     </Glyph>
   );
 }
@@ -118,7 +134,11 @@ export function SidebarIcon(props: GlyphProps) {
 export function MoreIcon(props: GlyphProps) {
   return (
     <Glyph shape="more" {...props}>
-      <path d="M3.5 8h.01M8 8h.01M12.5 8h.01" strokeWidth="2.25" />
+      <g fill="currentColor" stroke="none">
+        <circle cx="3.5" cy="8" r="1.15" />
+        <circle cx="8" cy="8" r="1.15" />
+        <circle cx="12.5" cy="8" r="1.15" />
+      </g>
     </Glyph>
   );
 }
@@ -127,19 +147,18 @@ export function MoreIcon(props: GlyphProps) {
 export function FileIcon(props: GlyphProps) {
   return (
     <Glyph shape="file" {...props}>
-      <path d="M3.75 1.75h5.5l3 3v9.5h-8.5Z" />
-      <path d="M9.25 1.75v3h3" />
+      <path d={PAGE} />
+      <path d={PAGE_FOLD} />
     </Glyph>
   );
 }
 
-/** The preview pane: a window with a panel on its right. */
+/** The preview pane: a page with lines of text, as the toolbar shows it. */
 export function PreviewPaneIcon(props: GlyphProps) {
   return (
     <Glyph shape="preview-pane" {...props}>
-      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2" />
-      <path d="M10 2.75v10.5" />
-      <path d="M11.75 5.5h.75M11.75 8h.75" />
+      <path d={PAGE} />
+      <path d={`${PAGE_FOLD}M5.4 8.4h5.2M5.4 10.9h3.6`} />
     </Glyph>
   );
 }
@@ -148,8 +167,8 @@ export function PreviewPaneIcon(props: GlyphProps) {
 export function ChangesIcon(props: GlyphProps) {
   return (
     <Glyph shape="changes" {...props}>
-      <path d="M3.75 1.75h8.5v12.5h-8.5Z" />
-      <path d="M8 4.5v3.5M6.25 6.25h3.5M6.25 10.75h3.5" />
+      <rect x="2.75" y="1.65" width="10.5" height="12.7" rx="2.4" />
+      <path d="M8 4.6v3.3M6.35 6.25h3.3M6.35 10.9h3.3" />
     </Glyph>
   );
 }
@@ -158,8 +177,8 @@ export function ChangesIcon(props: GlyphProps) {
 export function DiffIcon(props: GlyphProps) {
   return (
     <Glyph shape="diff" {...props}>
-      <path d="M2.5 5h9M9 2.5 11.5 5 9 7.5" />
-      <path d="M13.5 11h-9M7 8.5 4.5 11 7 13.5" />
+      <path d="M2.5 5h9.5M9.5 2.5 12 5 9.5 7.5" />
+      <path d="M13.5 11H4M6.5 8.5 4 11l2.5 2.5" />
     </Glyph>
   );
 }
@@ -167,7 +186,7 @@ export function DiffIcon(props: GlyphProps) {
 export function BackIcon(props: GlyphProps) {
   return (
     <Glyph shape="back" {...props}>
-      <path d="M13 8H3.5M7.5 4 3.5 8l4 4" />
+      <path d="M13 8H3.25M7.5 3.75 3.25 8l4.25 4.25" />
     </Glyph>
   );
 }
@@ -175,7 +194,7 @@ export function BackIcon(props: GlyphProps) {
 export function ForwardIcon(props: GlyphProps) {
   return (
     <Glyph shape="forward" {...props}>
-      <path d="M3 8h9.5M8.5 4l4 4-4 4" />
+      <path d="M3 8h9.75M8.5 3.75 12.75 8 8.5 12.25" />
     </Glyph>
   );
 }
@@ -184,8 +203,8 @@ export function ForwardIcon(props: GlyphProps) {
 export function ExternalIcon(props: GlyphProps) {
   return (
     <Glyph shape="external" {...props}>
-      <path d="M12.25 9v3.25a1.5 1.5 0 0 1-1.5 1.5h-7a1.5 1.5 0 0 1-1.5-1.5v-7a1.5 1.5 0 0 1 1.5-1.5H7" />
-      <path d="M9.5 2.25h4.25V6.5M13.5 2.5 7.75 8.25" />
+      <path d="M12.35 9v3.1a2.25 2.25 0 0 1-2.25 2.25H3.9a2.25 2.25 0 0 1-2.25-2.25V5.9A2.25 2.25 0 0 1 3.9 3.65H7" />
+      <path d="M9.6 1.65h4.75V6.4M14.1 1.9 7.9 8.1" />
     </Glyph>
   );
 }
@@ -193,8 +212,8 @@ export function ExternalIcon(props: GlyphProps) {
 export function CopyIcon(props: GlyphProps) {
   return (
     <Glyph shape="copy" {...props}>
-      <rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.5" />
-      <path d="M10.75 5.25v-1.5a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5" />
+      <rect x="5.15" y="5.15" width="9.2" height="9.2" rx="2.1" />
+      <path d="M10.85 5.15V3.9a2.25 2.25 0 0 0-2.25-2.25H3.9A2.25 2.25 0 0 0 1.65 3.9v4.7a2.25 2.25 0 0 0 2.25 2.25h1.25" />
     </Glyph>
   );
 }
@@ -203,8 +222,8 @@ export function CopyIcon(props: GlyphProps) {
 export function RefreshIcon(props: GlyphProps) {
   return (
     <Glyph shape="refresh" {...props}>
-      <path d="M13 8a5 5 0 1 1-1.5-3.55" />
-      <path d="M12 1.75v3h-3" />
+      <path d="M13.35 8a5.35 5.35 0 1 1-1.6-3.8" />
+      <path d="M12.1 1.65v3h-3" />
     </Glyph>
   );
 }
@@ -212,8 +231,8 @@ export function RefreshIcon(props: GlyphProps) {
 export function SearchIcon(props: GlyphProps) {
   return (
     <Glyph shape="search" {...props}>
-      <circle cx="7" cy="7" r="4.5" />
-      <path d="m10.5 10.5 3.25 3.25" />
+      <circle cx="7" cy="7" r="4.85" />
+      <path d="m10.5 10.5 3.85 3.85" />
     </Glyph>
   );
 }
@@ -232,7 +251,7 @@ export function WrapIcon(props: GlyphProps) {
 export function ActualSizeIcon(props: GlyphProps) {
   return (
     <Glyph shape="actual-size" {...props}>
-      <path d="M2.25 6V2.25H6M10 2.25h3.75V6M13.75 10v3.75H10M6 13.75H2.25V10" />
+      <path d="M1.9 6V1.9H6M10 1.9h4.1V6M14.1 10v4.1H10M6 14.1H1.9V10" />
     </Glyph>
   );
 }
@@ -241,8 +260,8 @@ export function ActualSizeIcon(props: GlyphProps) {
 export function SymlinkIcon(props: GlyphProps) {
   return (
     <Glyph shape="symlink" {...props}>
-      <path d="M3.75 1.75h5.5l3 3v9.5h-8.5Z" />
-      <path d="M6 12V9.5a2 2 0 0 1 2-2h2.5M9 6l1.5 1.5L9 9" />
+      <path d={PAGE} />
+      <path d={`${PAGE_FOLD}M5.75 12V10a2 2 0 0 1 2-2h2.25M8.75 6.5 10.25 8l-1.5 1.5`} />
     </Glyph>
   );
 }
@@ -251,8 +270,8 @@ export function SymlinkIcon(props: GlyphProps) {
 export function BellIcon(props: GlyphProps) {
   return (
     <Glyph shape="bell" {...props}>
-      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.5H2.75Z" />
-      <path d="M6.5 14.25h3" />
+      <path d="M3.9 11.1V7a4.1 4.1 0 0 1 8.2 0v4.1l1.25 1.5H2.65Z" />
+      <path d="M6.4 14.35h3.2" />
     </Glyph>
   );
 }
@@ -261,8 +280,8 @@ export function BellIcon(props: GlyphProps) {
 export function BellOffIcon(props: GlyphProps) {
   return (
     <Glyph shape="bell-off" {...props}>
-      <path d="M4 11.25V7a4 4 0 0 1 8 0v4.25l1.25 1.5H2.75Z" />
-      <path d="M6.5 14.25h3M2 2l12 12" />
+      <path d="M3.9 11.1V7a4.1 4.1 0 0 1 8.2 0v4.1l1.25 1.5H2.65Z" />
+      <path d="M6.4 14.35h3.2M1.9 1.9l12.2 12.2" />
     </Glyph>
   );
 }
@@ -271,8 +290,8 @@ export function BellOffIcon(props: GlyphProps) {
 export function UpdateIcon(props: GlyphProps) {
   return (
     <Glyph shape="update" {...props}>
-      <path d="M8 2v8M4.75 6.75 8 10l3.25-3.25" />
-      <path d="M2.25 10.5v1.75a1.5 1.5 0 0 0 1.5 1.5h8.5a1.5 1.5 0 0 0 1.5-1.5V10.5" />
+      <path d="M8 1.65v8.1M4.75 6.5 8 9.75l3.25-3.25" />
+      <path d="M1.65 10.35v1.75a2.25 2.25 0 0 0 2.25 2.25h8.2a2.25 2.25 0 0 0 2.25-2.25v-1.75" />
     </Glyph>
   );
 }

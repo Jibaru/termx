@@ -1,10 +1,11 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import styles from "../styles.css?raw";
+import glyphStyles from "../styles/glyphs.css?raw";
 import type { SessionKind } from "../lib/ipc";
 import type { GitChangeStatus } from "../lib/ipc";
 import { ChangeIcon } from "./ChangeIcon";
+import { GLYPH_STROKE } from "./Glyph";
 import { CHANGE_TEXT } from "./changeText";
 import * as glyphs from "./glyphs";
 import { KindIcon } from "./KindIcon";
@@ -48,12 +49,13 @@ describe("the status icons", () => {
       </div>,
     );
     const [small, large] = [...container.querySelectorAll("svg")];
+    // Each icon has a mask of its own, under an id of its own.
+    const drawing = (svg: Element | undefined) =>
+      svg?.innerHTML.replace(/<title>.*<\/title>/, "").replace(/glyph-[\w-]+/g, "glyph-id");
 
     expect(small?.getAttribute("width")).toBe("12");
     expect(large?.getAttribute("width")).toBe("20");
-    expect(small?.innerHTML.replace(/<title>.*<\/title>/, "")).toBe(
-      large?.innerHTML.replace(/<title>.*<\/title>/, ""),
-    );
+    expect(drawing(small)).toBe(drawing(large));
     expect(small?.getAttribute("data-tone")).toBe("danger");
   });
 
@@ -99,9 +101,50 @@ describe("the status icons", () => {
     expect(screen.getAllByRole("img")).toHaveLength(1);
   });
 
-  it("move slowly, and not at all for people who ask for less motion", () => {
-    expect(styles).toMatch(/@media \(prefers-reduced-motion: reduce\)[^}]*\.icon-spin/);
-    expect(styles).toMatch(/\.icon-breathe \{\s*animation: icon-breathe 2\.4s/);
+  it("knock the mark out of a filled glyph, under a mask of its own", () => {
+    const { container } = render(
+      <div>
+        <StatusIcon status="waitingForPermission" />
+        <StatusIcon status="waitingForPermission" />
+        <StatusIcon status="done" />
+        <StatusIcon status="error" />
+        <StatusIcon status="waitingForAuth" />
+      </div>,
+    );
+    const masks = [...container.querySelectorAll("mask")].map((mask) => mask.id);
+    expect(masks).toHaveLength(5);
+    expect(new Set(masks).size).toBe(5);
+    for (const id of masks) {
+      expect(container.querySelector(`[mask="url(#${id})"]`)).not.toBeNull();
+    }
+  });
+
+  it("draw a done the user has seen as a grey check, an error as it was", () => {
+    render(
+      <div>
+        <StatusIcon status="done" seen />
+        <StatusIcon status="error" seen />
+      </div>,
+    );
+    const [done, error] = screen.getAllByRole("img");
+    expect(done && shapeOf(done)).toBe("status-done-seen");
+    expect(done).toHaveAttribute("data-tone", "muted");
+    expect(done).toHaveAccessibleName("Done");
+    expect(error && shapeOf(error)).toBe("status-error");
+    expect(error).toHaveAttribute("data-tone", "danger");
+  });
+
+  it("show work in the accent, and an error in red, as the redesign asks", () => {
+    expect(STATUS_TEXT.working.tone).toBe("accent");
+    expect(STATUS_TEXT.done.tone).toBe("accent");
+    expect(STATUS_TEXT.failed.tone).toBe("danger");
+    expect(STATUS_TEXT.exitedError.tone).toBe("danger");
+  });
+
+  it("turn while working, and not at all for people who ask for less motion", () => {
+    const { container } = render(<StatusIcon status="working" />);
+    expect(container.querySelector(".glyph-spin")).not.toBeNull();
+    expect(glyphStyles).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\.glyph-spin/);
   });
 });
 
@@ -120,6 +163,26 @@ describe("the kind icons", () => {
     for (const name of ["Claude Code", "Shell", "Background command"]) {
       expect(screen.getByRole("img", { name })).toBeInTheDocument();
     }
+  });
+
+  it("are all neutral grey, and none of them is a brand mark", () => {
+    const { container } = render(
+      <div>
+        {KINDS.map((kind) => (
+          <KindIcon key={kind} kind={kind} />
+        ))}
+      </div>,
+    );
+    const svgs = [...container.querySelectorAll("svg")];
+    expect(svgs.map((svg) => svg.getAttribute("data-tone"))).toEqual(["muted", "muted", "muted"]);
+    // The agent glyph is a window with a prompt and a sparkle: no eight-pointed
+    // spark, and not the speech bubble of "waiting for input".
+    expect(container.querySelector(".kind-claude circle")).toBeNull();
+    const claude = container.querySelector(".kind-claude")?.innerHTML ?? "";
+    const { container: input } = render(<StatusIcon status="waitingForInput" />);
+    const bubble = input.querySelector("path")?.getAttribute("d") ?? "";
+    expect(claude).not.toContain(bubble);
+    expect(container.querySelector(".kind-claude rect")).not.toBeNull();
   });
 
   it("draw a kind this version does not know as a shell", () => {
@@ -143,6 +206,12 @@ describe("the glyphs of the interface", () => {
 
     expect(new Set(svgs.map(shapeOf)).size).toBe(icons.length);
     expect(svgs.every((svg) => svg.getAttribute("aria-hidden") === "true")).toBe(true);
+
+    // One regular weight for every glyph of the toolbar, footer and menus.
+    expect(svgs.every((svg) => svg.getAttribute("stroke-width") === String(GLYPH_STROKE))).toBe(
+      true,
+    );
+    expect(svgs.every((svg) => svg.getAttribute("viewBox") === "0 0 16 16")).toBe(true);
 
     render(<glyphs.WarningIcon label="Warning" />);
     expect(screen.getByRole("img", { name: "Warning" })).toBeInTheDocument();

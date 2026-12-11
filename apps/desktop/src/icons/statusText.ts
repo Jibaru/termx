@@ -1,6 +1,7 @@
 /**
  * The states an icon can show, with their names and what their tooltip
- * says. The shapes are in `StatusIcon.tsx`.
+ * says. The shapes are in `StatusIcon.tsx`; which one a session shows is
+ * chosen in `sessionGlyph.ts`.
  */
 
 /** What the process of a session is doing. */
@@ -24,7 +25,7 @@ export interface StatusText {
   label: string;
   description: string;
   /** The colour of the palette it is drawn in. */
-  tone: "info" | "success" | "muted" | "danger" | "warning" | "attention";
+  tone: "accent" | "info" | "success" | "muted" | "danger" | "warning" | "attention";
 }
 
 export const STATUS_TEXT: Record<IconStatus, StatusText> = {
@@ -55,7 +56,7 @@ export const STATUS_TEXT: Record<IconStatus, StatusText> = {
     description: "Running, but something is off.",
     tone: "warning",
   },
-  working: { label: "Working", description: "The agent is working.", tone: "info" },
+  working: { label: "Working", description: "The agent is working.", tone: "accent" },
   waitingForPermission: {
     label: "Needs permission",
     description: "The agent cannot go on until you allow what it asks.",
@@ -71,7 +72,7 @@ export const STATUS_TEXT: Record<IconStatus, StatusText> = {
     description: "The agent waits for your answer.",
     tone: "attention",
   },
-  done: { label: "Done", description: "The agent finished.", tone: "success" },
+  done: { label: "Done", description: "The agent finished.", tone: "accent" },
   error: { label: "Error", description: "The program reported that it failed.", tone: "danger" },
   idle: {
     label: "Idle",

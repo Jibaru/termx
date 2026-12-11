@@ -282,7 +282,7 @@ body {
 
 /* --- Icons (src/icons) --------------------------------------------------
    The shape says what an icon means; its tone, from the palette, says it
-   again. Motion is slow, and stops for people who ask for less of it. */
+   again. The state glyphs and their motion are in styles/glyphs.css. */
 
 .icon[data-tone="info"] {
   color: var(--color-info);
@@ -306,86 +306,6 @@ body {
 
 .icon[data-tone="attention"] {
   color: var(--color-attention);
-}
-
-.icon[data-tone="kind-claude"] {
-  color: var(--color-kind-claude);
-}
-
-.icon[data-tone="kind-shell"] {
-  color: var(--color-kind-shell);
-}
-
-.icon[data-tone="kind-background"] {
-  color: var(--color-kind-background);
-}
-
-.icon-spin,
-.icon-pulse > circle,
-.icon-breathe {
-  transform-box: fill-box;
-  transform-origin: center;
-}
-
-.icon-spin {
-  animation: icon-spin 1.6s linear infinite;
-}
-
-.icon-pulse > circle {
-  animation: icon-pulse 1.5s ease-in-out infinite;
-}
-
-.icon-pulse > circle:nth-child(2) {
-  animation-delay: 0.25s;
-}
-
-.icon-pulse > circle:nth-child(3) {
-  animation-delay: 0.5s;
-}
-
-/* Loud by colour and shape already: a slow swell, never a blink. */
-.icon-breathe {
-  animation: icon-breathe 2.4s ease-in-out infinite;
-}
-
-@keyframes icon-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-@keyframes icon-pulse {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  50% {
-    transform: scale(0.55);
-  }
-}
-
-@keyframes icon-breathe {
-  0%,
-  100% {
-    transform: scale(1);
-  }
-
-  50% {
-    transform: scale(1.1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .icon-spin,
-  .icon-pulse > circle,
-  .icon-breathe {
-    animation: none;
-  }
-
-  .icon-progress {
-    transition: none;
-  }
 }
 
 .icon-button {
@@ -578,18 +498,6 @@ body {
   color: var(--color-text-muted);
 }
 
-.kind-claude {
-  color: var(--color-kind-claude);
-}
-
-.kind-shell {
-  color: var(--color-kind-shell);
-}
-
-.kind-background {
-  color: var(--color-kind-background);
-}
-
 .row-meta {
   padding-left: var(--space-7);
   color: var(--color-text-muted);
@@ -651,8 +559,13 @@ body {
 .row-time {
   flex: none;
   min-width: 26px;
+  margin-left: auto;
   font-variant-numeric: tabular-nums;
   text-align: right;
+}
+
+.row-status ~ .row-time {
+  margin-left: 0;
 }
 
 .row-resume {
@@ -686,57 +599,6 @@ body {
   font-size: var(--text-md);
 }
 
-/* The agent slot: empty until the session reports what its agent does. */
-.agent-slot {
-  flex: none;
-  align-self: flex-start;
-  border-radius: var(--radius-xs);
-  font-size: var(--text-xs);
-  font-weight: var(--weight-semibold);
-  line-height: 16px;
-  white-space: nowrap;
-}
-
-.agent-slot:not(:empty) {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-  padding: 0 var(--space-1);
-  background-color: var(--fill-2);
-  color: var(--color-text-muted);
-}
-
-.agent-slot[data-tone="busy"] {
-  background-color: rgba(var(--color-accent-rgb), 0.14);
-  color: var(--color-accent);
-}
-
-.agent-slot[data-tone="ok"] {
-  color: var(--color-success);
-}
-
-/* Loud through its icon, a filled magenta shape, and its colour. */
-.agent-slot[data-tone="attention"] {
-  background-color: rgba(var(--color-attention-rgb), 0.16);
-  color: var(--color-attention);
-}
-
-/* A program that failed: red, but not loud; it does not block anything. */
-.agent-slot[data-tone="error"] {
-  background-color: rgba(var(--color-danger-rgb), 0.14);
-  color: var(--color-danger);
-}
-
-/* A done or an error the user has seen: still there, quietly. */
-.agent-slot[data-seen] {
-  opacity: 0.6;
-}
-
-/* The progress ring fills smoothly as the program reports. */
-.icon-progress {
-  transition: stroke-dasharray var(--duration-slow) var(--ease);
-}
-
 /* What the program says it does: one line, as plain text. */
 .row-agent {
   padding-left: var(--space-7);
@@ -759,28 +621,6 @@ body {
 .pane-header .agent-message {
   flex: 0 1 auto;
   max-width: 40%;
-}
-
-/* In the title bar the badge sits on the line of the title, not at the top
-   as in a row of the sidebar, whose title can take two lines. */
-.pane-header .agent-slot {
-  align-self: center;
-}
-
-/* A report that is no longer fresh: dimmed, neutral, still. */
-.agent-slot[data-stale] {
-  border: 1px dashed var(--separator-strong);
-  background: none;
-  opacity: 0.6;
-}
-
-.agent-slot[data-stale] .icon {
-  color: var(--color-muted);
-}
-
-.agent-slot[data-stale] .icon-breathe,
-.agent-slot[data-stale] .icon-pulse > circle {
-  animation: none;
 }
 
 /* --- Needs you: the sessions waiting for the user ----------------------- */

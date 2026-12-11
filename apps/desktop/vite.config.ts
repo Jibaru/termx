@@ -25,7 +25,8 @@ export default defineConfig({
     environment: "happy-dom",
     setupFiles: ["./src/test/setup.ts"],
     include: ["src/**/*.test.{ts,tsx}"],
-    // The theme tests read the tokens of the stylesheet and the fonts.
-    css: { include: [/styles\.css/, /fonts\.css/] },
+    // The theme tests read the tokens of the stylesheet and the fonts, and
+    // the glyph tests the motion of theirs.
+    css: { include: [/styles\.css/, /fonts\.css/, /glyphs\.css/] },
   },
 });

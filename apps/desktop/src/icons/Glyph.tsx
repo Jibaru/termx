@@ -1,14 +1,16 @@
 import type { ReactNode } from "react";
 
 /**
- * The frame of every icon of termx: one visual language for all of them.
+ * The frame of every icon of termx: one visual language for all of them,
+ * drawn in the manner of SF Symbols (our own drawings, none copied):
  *
- * - A 16 by 16 grid, drawn at 12, 16 or 20 CSS pixels. Strokes are 1.5
- *   units with round caps and joins, and sit on the grid so that they stay
- *   crisp on standard and high-density screens alike.
+ * - A 16 point grid, drawn at 12, 16 or 20 CSS pixels, with a 1.65 unit
+ *   margin. Strokes are of one "regular" weight, `GLYPH_STROKE` units, with
+ *   round caps and joins; windows and pages have 2.4 unit corners.
+ * - Filled variants knock their mark out of the fill (an SVG mask), so the
+ *   mark shows what is behind the icon rather than a fixed white.
  * - `currentColor` for the line, which the palette sets through the
- *   `data-tone` of the icon (see `styles.css`); a shape may be filled with
- *   the same colour as its accent.
+ *   `data-tone` of the icon (see `styles.css` and `styles/glyphs.css`).
  * - With a `label`, the icon is an image with that name and a tooltip
  *   (`<title>`); without one it is decoration, hidden from screen readers.
  * - `shape` names the drawing, the same for every size and colour: what
@@ -16,6 +18,9 @@ import type { ReactNode } from "react";
  */
 
 export type IconSize = 12 | 16 | 20;
+
+/** The one stroke weight of the glyphs: "regular" on the 16 point grid. */
+export const GLYPH_STROKE = 1.3;
 
 export interface GlyphProps {
   /** What the icon means, for screen readers and its tooltip. */
@@ -48,7 +53,7 @@ export function Glyph({
       height={size}
       fill="none"
       stroke="currentColor"
-      strokeWidth="1.5"
+      strokeWidth={GLYPH_STROKE}
       strokeLinecap="round"
       strokeLinejoin="round"
       focusable="false"
