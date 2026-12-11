@@ -78,7 +78,11 @@ describe("undo close and the command palette", () => {
     await sidebar().waitForRows("the session to be closed", (rows) =>
       rows.every((row) => row.id !== second),
     );
-    expect(await sidebar().has('[data-testid="undo-toast"]')).toBe(true);
+    // The row goes with the workspace update; the toast follows once the
+    // window has recorded the close: wait for it rather than look once.
+    await waitFor(() => sidebar().has('[data-testid="undo-toast"]'), {
+      what: "the undo toast",
+    });
 
     await sidebar().click('[data-testid="undo-close"]');
     const rows = await sidebar().waitForRows("the session to be back", (list) =>
@@ -98,7 +102,9 @@ describe("undo close and the command palette", () => {
 
   it("reopens the session closed last with its shortcut", async () => {
     const { terminal } = fixture;
-    const before = await sidebar().rows();
+    const before = await sidebar().waitForRows("a session in front", (rows) =>
+      rows.some((row) => row.active),
+    );
     const shown = before.find((row) => row.active);
     if (!shown) throw new Error("no session in front");
     await terminal.keys(CLOSE_SESSION);

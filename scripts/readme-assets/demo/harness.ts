@@ -560,6 +560,11 @@ const demo = {
   setAgent(id: string, status: AgentStatus): void {
     updateSession(id, { agent: fx.agentState(status), lastActivityAt: Date.now() });
   },
+  /** How far along a working session says it is, 0 to 100 (its progress ring). */
+  setProgress(id: string, progress: number): void {
+    const session = snapshot.sessions.find((s) => s.id === id);
+    if (session?.agent) updateSession(id, { agent: { ...session.agent, progress } });
+  },
   /** The session that fixes the flaky test asks to run a command. */
   askPermission(): void {
     screens.auth = fx.authScreenPermission;

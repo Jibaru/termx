@@ -1,0 +1,105 @@
+{
+  "fps": 30,
+  "loop": {
+    "seconds": 15.6,
+    "preroll": 1,
+    "works": 1.0,
+    "asks": 3.4,
+    "allowed": 8.6,
+    "done": 12.4
+  },
+  "promo": {
+    "seconds": 42,
+    "overlap": 0.4,
+    "scenes": [
+      {
+        "id": "overview",
+        "start": 0
+      },
+      {
+        "id": "allow",
+        "start": 14.1
+      },
+      {
+        "id": "inbox",
+        "start": 20.1
+      },
+      {
+        "id": "palette",
+        "start": 24.1
+      },
+      {
+        "id": "hover",
+        "start": 28.1
+      },
+      {
+        "id": "hero",
+        "start": 32.6
+      },
+      {
+        "id": "end",
+        "start": 37.1
+      }
+    ],
+    "overview": {
+      "notesDone": 6.0,
+      "progress1": 6.6,
+      "pgDone": 7.4,
+      "ipcRetry": 8.6,
+      "progress2": 9.2,
+      "asks": 10.6
+    },
+    "allow": {
+      "toIsland": 0.5,
+      "openIsland": 1.25,
+      "toAllow": 1.6,
+      "allow": 2.9,
+      "away": 3.5
+    },
+    "inbox": {
+      "keys": 0.6,
+      "open": 0.95,
+      "down1": 2.3,
+      "down2": 2.9
+    },
+    "palette": {
+      "keys": 0.6,
+      "open": 0.95,
+      "type": 1.5,
+      "down": 3.0
+    },
+    "hover": {
+      "move": 0.6,
+      "arrive": 1.35
+    },
+    "sounds": [
+      [6.0, "tick"],
+      [7.4, "tick"],
+      [10.65, "bowl-high"],
+      [17.0, "bowl-low"],
+      [21.05, "tick"],
+      [25.05, "tick"],
+      [33.0, "chime"],
+      [37.6, "swell"]
+    ],
+    "headlines": [
+      {
+        "text": "Many agents. One terminal.",
+        "from": 0.5,
+        "to": 2.6
+      },
+      {
+        "text": "Approve without switching.",
+        "from": 18.5,
+        "to": 20.4,
+        "y": 0.2
+      },
+      {
+        "text": "Native. Local. Yours.",
+        "from": 35.0,
+        "to": 36.9,
+        "y": 0.88
+      }
+    ]
+  }
+}

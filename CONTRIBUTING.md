@@ -187,6 +187,9 @@ diffs are in `scripts/readme-assets/demo/fixture.ts`; what each recording
 does is in `scripts/readme-assets/generate.mjs`. Look at the result before
 committing it: every frame should be something termx really does.
 
+The promo videos are made the same way, from the same harness, by
+[scripts/promo](scripts/promo/README.md).
+
 ### App icon
 
 The icon is drawn by a script, not by hand:
@@ -226,6 +229,8 @@ deny.toml, about.toml      Licence policy of the dependencies, and how the notic
 THIRD_PARTY_NOTICES.md     Licences of the dependencies we ship (generated)
 scripts/                   `pnpm notices` and `pnpm licenses:check`
   readme-assets/           `pnpm readme:assets`: the pictures of the README
+  promo/                   The promo videos (Remotion), a pnpm project of its own;
+                           see its README
 .changeset/                Change files waiting for the next release
 crates/
   termx-core/              Core library. Must not depend on Tauri or any UI code
@@ -370,6 +375,11 @@ pull request, on Linux:
   checks the npm packages.
 - `pnpm notices --check` fails if
   [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) is not up to date.
+
+`scripts/promo`, which makes the promo videos with Remotion, is a pnpm
+project of its own outside the workspace: nothing of it is shipped, and
+Remotion's licence (free for individuals and small teams, not open source)
+is not one we allow in what we ship. See its README.
 
 THIRD_PARTY_NOTICES.md lists every third-party crate and npm package we ship,
 with its licence and its licence and copyright texts, and is shipped with
