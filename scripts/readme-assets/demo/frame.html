@@ -8,6 +8,7 @@
   sidebar to be (`window_set_glass_frame`), behind the transparent sidebar.
 
   frame.html?theme=termx-dark|termx-light&layout=single|split&w=1360&h=830
+            &wallpaper=graphite (optional: a near-black one, for the promo videos)
 -->
 <html lang="en">
   <head>
@@ -51,6 +52,16 @@
           radial-gradient(55% 60% at 70% 105%, #d6c1f2 0%, transparent 70%),
           radial-gradient(40% 45% at 18% 92%, #b5e3d8 0%, transparent 70%),
           linear-gradient(160deg, #efe6f4 0%, #e6eef8 55%, #f3e9ef 100%);
+      }
+      /* A near-black graphite, lit faintly from above, for the close-ups of
+         the promo videos (scripts/promo): charcoal, so that the colours of
+         the glyphs are the only ones. */
+      :root[data-wallpaper="graphite"] body {
+        background:
+          radial-gradient(50% 60% at 18% 8%, #34363d 0%, transparent 72%),
+          radial-gradient(45% 55% at 88% 18%, #23272f 0%, transparent 70%),
+          radial-gradient(60% 50% at 50% 110%, #1d1f25 0%, transparent 70%),
+          linear-gradient(170deg, #17181c 0%, #0e0f12 60%, #0b0c0e 100%);
       }
       .window {
         position: relative;
@@ -168,6 +179,7 @@
       const theme = params.get("theme") ?? "termx-dark";
       const root = document.documentElement;
       root.dataset.appearance = theme === "termx-light" ? "light" : "dark";
+      if (params.get("wallpaper")) root.dataset.wallpaper = params.get("wallpaper");
       root.style.setProperty("--w", `${params.get("w") ?? 1280}px`);
       root.style.setProperty("--h", `${params.get("h") ?? 800}px`);
       const glass = document.querySelector(".glass");
