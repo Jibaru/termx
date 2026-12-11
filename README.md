@@ -1,9 +1,6 @@
 <div align="center">
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/banner-dark.png">
-  <img src="docs/assets/readme/banner-light.png" alt="termx: the terminal for running many Claude Code sessions" width="640">
-</picture>
+<img src="docs/assets/readme/banner.png" alt="termx: the terminal for running many Claude Code sessions" width="640">
 
 **Run many Claude Code sessions at once, and always know which one needs you.**
 
