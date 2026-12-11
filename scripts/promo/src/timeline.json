@@ -85,50 +85,20 @@
     "headlines": [
       {
         "text": "Many agents. One terminal.",
-        "from": 0.6,
-        "to": 3.5
-      },
-      {
-        "text": "Every session. At a glance.",
-        "from": 4.0,
-        "to": 5.9
-      },
-      {
-        "text": "Claude needs you?",
-        "sub": "The island shows who is waiting, and why.",
-        "from": 12.2,
-        "to": 14.1,
-        "y": 0.66
+        "from": 0.5,
+        "to": 2.6
       },
       {
         "text": "Approve without switching.",
-        "sub": "Allow it right from the toolbar.",
-        "from": 18.6,
-        "to": 20.3,
-        "y": 0.62
-      },
-      {
-        "text": "Catch up in seconds.",
-        "from": 22.3,
-        "to": 24.1,
+        "from": 18.5,
+        "to": 20.4,
         "y": 0.2
-      },
-      {
-        "text": "Everything, a keystroke away.",
-        "from": 26.5,
-        "to": 28.2,
-        "y": 0.2
-      },
-      {
-        "text": "Peek before you open.",
-        "from": 30.4,
-        "to": 32.6,
-        "y": 0.22
       },
       {
         "text": "Native. Local. Yours.",
-        "from": 33.5,
-        "to": 36.9
+        "from": 35.0,
+        "to": 36.9,
+        "y": 0.88
       }
     ]
   }

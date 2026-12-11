@@ -8,10 +8,11 @@ else drawn by hand:
   permission (the attention island springs in and the focus racks to it),
   is allowed, works and finishes. Its last frame meets its first, so it
   loops. In 16:9 and 16:10, silent and with sound.
-- **The 40 s piece** (42 s): eight scenes with big headlines over the picture, then the end
-  card. Many sessions, statuses that change by themselves, the island,
-  Allow from its popover, the activity inbox, the command palette, the card
-  shown on hover, and the window on its Liquid Glass.
+- **The 40 s piece** (42 s): eight scenes in which the window does the
+  talking, three short headlines, then the end card. Many sessions, statuses
+  that change by themselves, the island, Allow from its popover, the activity
+  inbox, the command palette, the card shown on hover, and the window on its
+  Liquid Glass.
 
 Rendered videos are not committed. Make them again whenever the window
 changes.
@@ -71,11 +72,10 @@ What comes out, for each piece: an H.264 MP4 (CRF 17, `yuv420p`,
    more and more, masked to the parts further from the line in focus, so the
    band in focus follows the rows of the plane. A vignette and a fine grain
    finish it. The loop dissolves its last second into frames captured before
-   its first. The headlines of the 40 s piece are drawn by the video in the
-   manner of Apple's product films: big, centred or on a clear part of the
-   picture, revealed word by word (a fade up from a blur, on a spring) and
-   gone quickly, with the picture dimmed and softened behind them, and the
-   moments between them left clean. Key caps show the shortcuts. The end
+   its first. The 40 s piece has three short headlines, in the manner of
+   Apple's product films, faded up quietly where the picture rests (never
+   over the moments that show termx at work), with only a soft shade right
+   behind the words. Key caps show the shortcuts. The end
    card reads the icon of the app (`apps/desktop/src-tauri/icons/source/icon.svg`)
    when it renders, so a new icon needs only a new render.
 

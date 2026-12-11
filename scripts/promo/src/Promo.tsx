@@ -16,7 +16,7 @@ import {
 import { Grain, Room, Vignette } from "./lib/effects";
 import { keyed } from "./lib/keys";
 import { ShotImage, useShot, type ShotMeta } from "./lib/shot";
-import { type Headline, HeadlineView, KeyCaps, presence, text } from "./lib/text";
+import { type Headline, HeadlineView, KeyCaps, text } from "./lib/text";
 import { type Camera, type Focus, TiltPlane } from "./lib/TiltPlane";
 import { Wallpaper } from "./lib/wallpaper";
 import timeline from "./timeline.json";
@@ -338,20 +338,11 @@ const HEADLINES = P.headlines as Headline[];
 export function Promo() {
   const frame = useCurrentFrame();
   const { fps } = useVideoConfig();
-  // While a headline is up, the picture behind dims and softens a little.
-  const dim = presence(HEADLINES, frame / fps);
   const inbox = sceneOf("inbox").start;
   const palette = sceneOf("palette").start;
   return (
     <AbsoluteFill style={{ background: "#08090a" }}>
-      <AbsoluteFill
-        style={{
-          filter:
-            dim > 0.01
-              ? `blur(${(dim * 3.5).toFixed(2)}px) brightness(${(1 - dim * 0.42).toFixed(3)})`
-              : undefined,
-        }}
-      >
+      <AbsoluteFill>
         {P.scenes.map(({ id }) => {
           const scene = sceneOf(id);
           const Scene = SCENES[id]!;
@@ -369,6 +360,16 @@ export function Promo() {
           );
         })}
       </AbsoluteFill>
+      {/* The piece opens out of black. */}
+      <AbsoluteFill
+        style={{
+          background: "#000",
+          opacity: interpolate(frame, [0, 0.7 * fps], [1, 0], {
+            extrapolateLeft: "clamp",
+            extrapolateRight: "clamp",
+          }),
+        }}
+      />
       <Vignette strength={0.5} />
       <Grain />
       {HEADLINES.map((headline) => (
