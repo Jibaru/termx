@@ -169,8 +169,8 @@
 .island-chevron:focus-visible,
 .push-button:focus-visible,
 .sidebar-new-session:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
 }
 
 /* A pull-down: a glyph and a small chevron, one hit target. */
@@ -462,8 +462,8 @@
 }
 
 .waiting-request:focus-visible {
-  outline: 2px solid var(--color-focus);
-  outline-offset: 1px;
+  outline: var(--focus-ring-width) solid var(--focus-ring);
+  outline-offset: 0;
 }
 
 .waiting-item-text {

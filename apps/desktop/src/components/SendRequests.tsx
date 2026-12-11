@@ -98,7 +98,7 @@ function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }
         <span className="send-request-time">Denied in {seconds} s</span>
         <button
           type="button"
-          className="button button-small"
+          className="push-button"
           data-testid="send-request-deny"
           onClick={() => {
             answer(false);
@@ -108,7 +108,7 @@ function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }
         </button>
         <button
           type="button"
-          className="button button-primary button-small"
+          className="push-button push-button-default"
           data-testid="send-request-allow"
           disabled={!armed}
           aria-disabled={!armed}

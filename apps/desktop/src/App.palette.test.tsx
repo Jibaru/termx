@@ -150,6 +150,71 @@ describe("the command palette", () => {
   });
 });
 
+describe("the look of the palette", () => {
+  it("is a panel without a heading, with the results in groups", async () => {
+    await renderApp(workspace(SESSIONS));
+    openPalette();
+    const palette = screen.getByTestId("command-palette");
+    expect(within(palette).queryByRole("heading")).toBeNull();
+    const groups = within(palette).getAllByTestId("palette-group");
+    expect(groups.map((group) => group.getAttribute("aria-labelledby"))).toEqual([
+      "palette-group-command",
+      "palette-group-session",
+    ]);
+    expect(groups[1]).toHaveAccessibleName("Sessions");
+    // A session found by its title leads the list, in its group.
+    type("dev serv");
+    expect(within(palette).getAllByTestId("palette-group")[0]).toHaveAccessibleName("Sessions");
+  });
+
+  it("moves across the groups in the order they are shown", async () => {
+    await renderApp(workspace(SESSIONS));
+    openPalette();
+    const shown = within(screen.getByTestId("palette-list"))
+      .getAllByTestId("palette-item")
+      .map((item) => item.dataset.key);
+    const last = shown.at(-1);
+    // Up from the first goes to the last row shown: the last session.
+    press({ key: "ArrowUp", code: "ArrowUp" });
+    expect(selected().dataset.key).toBe(last);
+    expect(last).toBe("session:s-2");
+  });
+
+  it("shows the go-to-session key at the end of a session", async () => {
+    await renderApp(workspace(SESSIONS));
+    openPalette();
+    type("fix the login");
+    expect(selected().dataset.key).toBe("session:s-1");
+    expect(selected().querySelector(".panel-row-shortcut")?.textContent).toMatch(
+      /^Ctrl\+Shift\+\d$/,
+    );
+  });
+
+  it("has a bar of actions with their keys", async () => {
+    const view = await renderApp(workspace(SESSIONS));
+    openPalette();
+    const bar = screen.getByTestId("palette-actions");
+    expect(bar).toHaveTextContent("Enter");
+    expect(bar).toHaveTextContent("Ctrl+Enter");
+    expect(bar).toHaveTextContent("Change Shortcut");
+    expect(bar).toHaveTextContent("Esc");
+    type("split right");
+    expect(screen.getByTestId("palette-run")).toHaveTextContent("Run");
+    expect(screen.getByTestId("palette-change")).toBeEnabled();
+    // A session is opened, and has no shortcut to change.
+    type("dev serv");
+    expect(screen.getByTestId("palette-run")).toHaveTextContent("Open");
+    expect(screen.getByTestId("palette-change")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("palette-run"));
+    await flush();
+    expect(view.callsOf("showSession")).toEqual([[1, "s-2"]]);
+
+    openPalette();
+    fireEvent.click(screen.getByTestId("palette-close"));
+    expect(screen.queryByTestId("command-palette")).toBeNull();
+  });
+});
+
 describe("changing a shortcut from the palette", () => {
   const record = async () => {
     const view = await renderApp(workspace(SESSIONS));

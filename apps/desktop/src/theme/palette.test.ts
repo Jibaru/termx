@@ -172,6 +172,24 @@ describe("the palette", () => {
     },
   );
 
+  it.each(["dark", "light"] as const)(
+    "rings what has the focus with a soft accent halo at 3:1 or more, %s",
+    (name) => {
+      const palette = builtIn(name);
+      const alpha = Number(/--focus-ring-alpha: ([\d.]+);/.exec(styles)?.[1]);
+      expect(alpha).toBeGreaterThan(0);
+      expect(styles).toContain(
+        "--focus-ring: rgba(var(--color-accent-rgb), var(--focus-ring-alpha));",
+      );
+      expect(styles).toContain("--focus-ring-width: 3px;");
+      // Drawn over the surfaces of the window, of a panel and of a dialog.
+      for (const role of ["bg", "surface", "surfaceRaised", "hover"] as const) {
+        const ring = composite(palette.accent, alpha, palette[role]);
+        expect(contrast(ring, palette[role]), role).toBeGreaterThanOrEqual(3);
+      }
+    },
+  );
+
   it("tells added from removed lines without their marks", () => {
     expect(DEFAULT_PALETTE.diffAddBg).not.toBe(DEFAULT_PALETTE.diffDelBg);
   });

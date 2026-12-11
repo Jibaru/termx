@@ -10,11 +10,38 @@ import {
 } from "../keybindings/keybindings";
 import { reportError } from "../lib/errorReporting";
 import type { ConfigChangeOp } from "../lib/ipc";
+import { KindIcon } from "../icons/KindIcon";
+import {
+  BackIcon,
+  ChangesIcon,
+  CloseIcon,
+  FileIcon,
+  ForwardIcon,
+  InboxIcon,
+  PlusIcon,
+  PreviewPaneIcon,
+  RefreshIcon,
+  SearchIcon,
+  SidebarIcon,
+  SplitDownIcon,
+  SplitRightIcon,
+  WarningIcon,
+} from "../icons/glyphs";
+import type { GlyphProps } from "../icons/Glyph";
 import { buildSidebar } from "../workspace/grouping";
-import { type PaletteItem, paletteItems, type RankedItem, searchPalette } from "../palette/search";
+import { sessionKeyEquivalents } from "../workspace/keyEquivalents";
+import {
+  groupResults,
+  type PaletteItem,
+  paletteItems,
+  type RankedItem,
+  searchPalette,
+} from "../palette/search";
 import { planRebind, type RebindPlan } from "../palette/rebind";
 import { describeCommandError } from "../workspace/describe";
 import { useConfigView, useWorkbenchContext, useWorkspace } from "../workspace/context";
+import { ActionBar } from "./ActionBar";
+import { panelKeys } from "./panelKeys";
 import { Modal } from "./Modal";
 
 /** What the palette is doing. */
@@ -24,6 +51,28 @@ type Mode =
   | { kind: "recording"; command: CommandId }
   /** The chord pressed is another command's: swap, or cancel. */
   | { kind: "conflict"; command: CommandId; plan: Extract<RebindPlan, { kind: "conflict" }> };
+
+/** The glyph at the start of the row of a command, for those that have one. */
+const COMMAND_GLYPHS: Partial<Record<CommandId, (props: GlyphProps) => React.JSX.Element>> = {
+  newSession: PlusIcon,
+  newSiblingSession: PlusIcon,
+  closeSession: CloseIcon,
+  closePane: CloseIcon,
+  reopenClosedSession: RefreshIcon,
+  splitRight: SplitRightIcon,
+  splitDown: SplitDownIcon,
+  toggleSidebar: SidebarIcon,
+  focusSidebar: SidebarIcon,
+  focusBack: BackIcon,
+  focusForward: ForwardIcon,
+  jumpToWaitingSession: WarningIcon,
+  nextWaitingSession: WarningIcon,
+  openActivity: InboxIcon,
+  togglePreview: PreviewPaneIcon,
+  openChanges: ChangesIcon,
+  previewLastPath: FileIcon,
+  findInPreview: SearchIcon,
+};
 
 /** The id of the element of an item, for `aria-activedescendant`. */
 function optionId(item: PaletteItem): string {
@@ -64,11 +113,17 @@ export function CommandPalette({ run }: CommandPaletteProps) {
     const order = buildSidebar(workspace).order;
     return order.flatMap((id) => workspace.sessions.filter((session) => session.id === id));
   }, [workspace]);
-  const items = useMemo(
-    () => paletteItems(bindings, platform, sessions),
-    [bindings, platform, sessions],
+  const keyEquivalents = useMemo(
+    () => (workspace ? sessionKeyEquivalents(workspace, bindings, platform) : new Map()),
+    [workspace, bindings, platform],
   );
-  const results = useMemo(() => searchPalette(items, query), [items, query]);
+  const items = useMemo(
+    () => paletteItems(bindings, platform, sessions, keyEquivalents),
+    [bindings, platform, sessions, keyEquivalents],
+  );
+  // In groups, commands and sessions: the selection moves in the order shown.
+  const groups = useMemo(() => groupResults(searchPalette(items, query)), [items, query]);
+  const results = useMemo(() => groups.flatMap((group) => group.results), [groups]);
   const selectedIndex = Math.max(
     0,
     results.findIndex((result) => result.item.key === selectedKey),
@@ -250,45 +305,58 @@ export function CommandPalette({ run }: CommandPaletteProps) {
     }
   };
 
-  const changeKey = platform === "macos" ? "⌘↵" : "Ctrl+Enter";
+  const keys = panelKeys(platform);
+  const selectedCommand = selected?.item.kind === "command" ? selected.item : undefined;
 
   return (
-    <Modal title="Command palette" testId="command-palette" onClose={workbench.closeDialog}>
+    <Modal
+      title="Command palette"
+      testId="command-palette"
+      onClose={workbench.closeDialog}
+      variant="panel"
+    >
       <div className="palette" onKeyDown={mode.kind === "browse" ? onKeyDown : undefined}>
-        <input
-          ref={input}
-          type="text"
-          className="palette-input"
-          data-testid="palette-input"
-          data-autofocus
-          role="combobox"
-          aria-label="Type a command or the name of a session"
-          aria-expanded={results.length > 0}
-          aria-controls="palette-list"
-          aria-autocomplete="list"
-          aria-describedby="palette-help"
-          aria-activedescendant={selected ? optionId(selected.item) : undefined}
-          placeholder="Type a command or a session…"
-          spellCheck={false}
-          autoComplete="off"
-          value={query}
-          readOnly={mode.kind !== "browse"}
-          aria-busy={mode.kind === "recording" || undefined}
-          onChange={(event) => {
-            if (mode.kind !== "browse") return;
-            setQuery(event.target.value);
-            setSelectedKey(null);
-            setMessage(null);
-          }}
-        />
+        <div className="panel-search">
+          <SearchIcon size={20} className="panel-search-icon" />
+          <input
+            ref={input}
+            type="text"
+            className="panel-search-input"
+            data-testid="palette-input"
+            data-autofocus
+            role="combobox"
+            aria-label="Type a command or the name of a session"
+            aria-expanded={results.length > 0}
+            aria-controls="palette-list"
+            aria-autocomplete="list"
+            aria-describedby="palette-help"
+            aria-activedescendant={selected ? optionId(selected.item) : undefined}
+            placeholder="Search for commands and sessions…"
+            spellCheck={false}
+            autoComplete="off"
+            value={query}
+            readOnly={mode.kind !== "browse"}
+            aria-busy={mode.kind === "recording" || undefined}
+            onChange={(event) => {
+              if (mode.kind !== "browse") return;
+              setQuery(event.target.value);
+              setSelectedKey(null);
+              setMessage(null);
+            }}
+          />
+        </div>
         {mode.kind === "recording" && (
-          <p className="palette-recording" role="status" data-testid="palette-recording">
+          <p
+            className="panel-status palette-recording"
+            role="status"
+            data-testid="palette-recording"
+          >
             Press the new shortcut for “{COMMAND_LABELS[mode.command]}”… (Esc cancels)
           </p>
         )}
         {mode.kind === "conflict" && (
           <div
-            className="palette-conflict"
+            className="panel-status palette-conflict"
             role="alertdialog"
             aria-label="Shortcut already in use"
             data-testid="palette-conflict"
@@ -301,16 +369,25 @@ export function CommandPalette({ run }: CommandPaletteProps) {
             }}
           >
             <p>
-              <kbd>{mode.plan.shown}</kbd> is the shortcut of “{mode.plan.otherLabel}”.{" "}
+              <kbd className="keycap">{mode.plan.shown}</kbd> is the shortcut of “
+              {mode.plan.otherLabel}”.{" "}
               {mode.plan.previous === null
                 ? `Swap: “${mode.plan.otherLabel}” is left without a shortcut.`
                 : `Swap: “${mode.plan.otherLabel}” gets ${mode.plan.previous}.`}
             </p>
             <div className="palette-conflict-actions">
               <button
+                type="button"
+                className="push-button"
+                data-testid="palette-cancel"
+                onClick={cancelConflict}
+              >
+                Cancel
+              </button>
+              <button
                 ref={swapButton}
                 type="button"
-                className="button button-primary button-small"
+                className="push-button push-button-default"
                 data-testid="palette-swap"
                 onClick={() => {
                   const { command, plan } = mode;
@@ -320,70 +397,97 @@ export function CommandPalette({ run }: CommandPaletteProps) {
               >
                 Swap
               </button>
-              <button
-                type="button"
-                className="button button-small"
-                data-testid="palette-cancel"
-                onClick={cancelConflict}
-              >
-                Cancel
-              </button>
             </div>
           </div>
         )}
         {message && (
           <p
-            className={message.error ? "form-error palette-message" : "palette-message"}
+            className="panel-status palette-message"
+            data-error={message.error || undefined}
             role={message.error ? "alert" : "status"}
             data-testid="palette-message"
           >
             {message.text}
           </p>
         )}
-        <ul
+        <div
           id="palette-list"
           role="listbox"
           aria-label="Commands and sessions"
-          className="palette-list"
+          className="panel-list"
           data-testid="palette-list"
         >
           {results.length === 0 && (
-            <li role="presentation" className="palette-empty" data-testid="palette-empty">
+            <div role="presentation" className="panel-empty" data-testid="palette-empty">
               No command or session matches.
-            </li>
+            </div>
           )}
-          {results.map((result) => (
-            <PaletteRow
-              key={result.item.key}
-              result={result}
-              selected={result.item.key === selected?.item.key}
-              recording={recording !== null && result.item.key === `command:${recording}`}
-              onChoose={() => {
-                if (mode.kind === "browse") choose(result.item);
-              }}
-            />
+          {groups.map((group) => (
+            <div
+              key={group.kind}
+              role="group"
+              aria-labelledby={`palette-group-${group.kind}`}
+              className="panel-group"
+              data-testid="palette-group"
+            >
+              <div
+                id={`palette-group-${group.kind}`}
+                role="presentation"
+                className="panel-group-title"
+              >
+                {group.title}
+              </div>
+              {group.results.map((result) => (
+                <PaletteRow
+                  key={result.item.key}
+                  result={result}
+                  selected={result.item.key === selected?.item.key}
+                  recording={recording !== null && result.item.key === `command:${recording}`}
+                  onChoose={() => {
+                    if (mode.kind === "browse") choose(result.item);
+                  }}
+                />
+              ))}
+            </div>
           ))}
-        </ul>
-        <div className="palette-actions">
-          <button
-            type="button"
-            className="button button-small"
-            data-testid="palette-change"
-            disabled={mode.kind !== "browse" || selected?.item.kind !== "command"}
-            onMouseDown={(event) => {
-              // The field keeps the keyboard.
-              event.preventDefault();
-            }}
-            onClick={() => {
-              startRecording(selected?.item);
-            }}
-          >
-            Change shortcut{selected?.item.kind === "command" ? ` of “${selected.item.label}”` : ""}{" "}
-            <kbd className="palette-item-shortcut">{changeKey}</kbd>
-          </button>
         </div>
-        <p className="modal-text palette-help" id="palette-help">
-          ↑ ↓ to move, Enter to run, {changeKey} to change the shortcut, Esc to close.
+        <ActionBar
+          label="Actions"
+          testId="palette-actions"
+          actions={[
+            {
+              keys: keys.enter,
+              label: selected?.item.kind === "session" ? "Open" : "Run",
+              ariaLabel: selected?.item.kind === "session" ? "Open the session" : "Run the command",
+              testId: "palette-run",
+              disabled: mode.kind !== "browse" || selected === undefined,
+              onSelect: () => {
+                choose(selected?.item);
+              },
+            },
+            {
+              keys: keys.primaryEnter,
+              label: "Change Shortcut",
+              ariaLabel: selectedCommand
+                ? `Change shortcut of “${selectedCommand.label}”`
+                : "Change shortcut",
+              testId: "palette-change",
+              disabled: mode.kind !== "browse" || selectedCommand === undefined,
+              onSelect: () => {
+                startRecording(selected?.item);
+              },
+            },
+            {
+              keys: keys.escape,
+              label: "Close",
+              testId: "palette-close",
+              onSelect: workbench.closeDialog,
+            },
+          ]}
+        />
+        <p className="visually-hidden" id="palette-help">
+          Up and Down to move, {keys.enter} to run, {keys.primaryEnter} to change the shortcut,{" "}
+          {keys.escape} to close.
         </p>
       </div>
     </Modal>
@@ -415,11 +519,11 @@ function PaletteRow({
 }) {
   const { item, positions } = result;
   return (
-    <li
+    <div
       id={optionId(item)}
       role="option"
       aria-selected={selected}
-      className="palette-item"
+      className="panel-row"
       data-testid="palette-item"
       data-kind={item.kind}
       data-key={item.key}
@@ -430,18 +534,26 @@ function PaletteRow({
       }}
       onClick={onChoose}
     >
-      {item.kind === "session" && <span className="palette-item-kind">Go to session</span>}
-      <span className="palette-item-label" dir="auto">
+      {item.kind === "session" ? (
+        <KindIcon kind={item.sessionKind} />
+      ) : (
+        <CommandGlyph command={item.command} />
+      )}
+      {item.kind === "session" && <span className="visually-hidden">Go to session </span>}
+      <span className="panel-row-label" dir="auto">
         <Highlighted text={item.label} positions={positions} />
       </span>
       {item.kind === "session" && (
-        <span className="palette-item-detail" dir="auto">
+        <span className="panel-row-detail" dir="auto">
           {item.detail}
         </span>
       )}
-      {item.kind === "command" && item.shortcut && (
-        <kbd className="palette-item-shortcut">{item.shortcut}</kbd>
-      )}
-    </li>
+      {item.shortcut && <kbd className="panel-row-shortcut">{item.shortcut}</kbd>}
+    </div>
   );
+}
+
+function CommandGlyph({ command }: { command: CommandId }) {
+  const Icon = COMMAND_GLYPHS[command];
+  return Icon ? <Icon tone="muted" /> : <span className="panel-row-icon" aria-hidden="true" />;
 }

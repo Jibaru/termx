@@ -198,7 +198,11 @@ describe("the settings", () => {
     fireEvent.click(within(screen.getByTestId("theme-termx-light")).getByRole("radio"));
     await flush();
     fireEvent.click(screen.getByTestId("settings-section-terminal"));
-    fireEvent.change(screen.getByLabelText("Renderer"), { target: { value: "dom" } });
+    // Three short choices: a segmented control.
+    const renderer = screen.getByRole("radiogroup", { name: "Renderer" });
+    fireEvent.click(within(renderer).getByRole("radio", { name: "dom" }));
+    // A switch.
+    expect(screen.getByRole("switch", { name: "Copy on select" })).not.toBeChecked();
     fireEvent.click(screen.getByLabelText("Copy on select"));
     await flush();
     expect(view.config.callsOf("setConfig")).toEqual([
@@ -262,5 +266,73 @@ describe("the settings", () => {
     key(window, { key: "Escape", code: "Escape" });
     expect(screen.getByTestId("settings")).toBeInTheDocument();
     expect(screen.getByTestId("binding-split_right-change")).toHaveTextContent("Change");
+  });
+
+  it("draw each kind of option with its control: a pop-up button, a stepper", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    // Six choices: a pop-up button.
+    fireEvent.click(screen.getByTestId("settings-section-log"));
+    const level = screen.getByLabelText("Log level");
+    expect(level.tagName).toBe("SELECT");
+    fireEvent.change(level, { target: { value: "debug" } });
+    await flush();
+
+    // A number: a field and a stepper, a step at a time, within the range.
+    fireEvent.click(screen.getByTestId("settings-section-font"));
+    const before = view.store.getConfig().fontSize;
+    fireEvent.click(screen.getByRole("button", { name: "Increase Font size" }));
+    await flush();
+    expect(view.config.callsOf("setConfig")).toEqual([
+      [[{ op: "set", key: "log.level", value: "debug" }]],
+      [[{ op: "set", key: "font.size", value: before + 1 }]],
+    ]);
+  });
+
+  it("move the choice of a segmented control with the arrows", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    fireEvent.click(screen.getByTestId("settings-section-terminal"));
+    const style = screen.getByRole("radiogroup", { name: "Cursor style" });
+    const checked = within(style).getByRole("radio", { checked: true });
+    // One tab stop: the choice made.
+    expect(
+      within(style)
+        .getAllByRole("radio")
+        .filter((radio) => radio.tabIndex === 0),
+    ).toEqual([checked]);
+    fireEvent.keyDown(checked, { key: "ArrowRight" });
+    await flush();
+    const sent = view.config.callsOf("setConfig");
+    expect(sent).toEqual([
+      [[expect.objectContaining({ op: "set", key: "terminal.cursor_style" })]],
+    ]);
+  });
+
+  it("find options by a search, and go to their section", async () => {
+    const view = await renderApp(shown());
+    act(() => {
+      view.workbench.openSettings();
+    });
+    const search = screen.getByTestId("settings-search");
+    fireEvent.change(search, { target: { value: "scrollback" } });
+    // Only the section with it, showing only it.
+    expect(
+      screen
+        .getAllByRole("button", { name: /./ })
+        .some((b) => b.dataset.testid === "settings-section-font"),
+    ).toBe(false);
+    expect(screen.getByTestId("settings-section-terminal")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("setting-terminal-scrollback")).toBeInTheDocument();
+    expect(screen.queryByTestId("setting-terminal-renderer")).toBeNull();
+
+    fireEvent.change(search, { target: { value: "zzzzqq" } });
+    expect(screen.getByTestId("settings-search-empty")).toHaveTextContent("No Results");
+    fireEvent.change(search, { target: { value: "" } });
+    expect(screen.getByTestId("settings-section-font")).toBeInTheDocument();
   });
 });

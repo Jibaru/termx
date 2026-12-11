@@ -7,8 +7,8 @@ import { useShortcut, useUi, useWorkbench, withShortcut } from "../workspace/con
 export const UNDO_TOAST_MS = 10_000;
 
 /**
- * "Session closed — Undo", at the bottom of the main area for a few
- * seconds after the user closed a session. It takes no focus and blocks
+ * "Session closed — Undo", a capsule at the bottom centre of the main area
+ * for a few seconds after the user closed a session. It takes no focus and blocks
  * nothing: the keys still go to the terminal, and the shortcut of
  * `reopenClosedSession` does the same for a minute.
  */
@@ -30,13 +30,16 @@ export function UndoToast() {
   if (!closed) return null;
   const undo = withShortcut("Undo", shortcut);
   return (
-    <div className="undo-toast" role="status" data-testid="undo-toast">
-      <span className="undo-toast-text">
-        Session closed — <span dir="auto">{closed.title}</span>
+    <div className="toast undo-toast" role="status" data-testid="undo-toast">
+      <span className="toast-text">
+        Session closed —{" "}
+        <span className="toast-subject" dir="auto">
+          {closed.title}
+        </span>
       </span>
       <button
         type="button"
-        className="button button-small"
+        className="toast-action"
         data-testid="undo-close"
         title={undo}
         aria-label={`Undo: reopen ${closed.title}${shortcut ? ` (${shortcut})` : ""}`}
@@ -49,11 +52,11 @@ export function UndoToast() {
         }}
       >
         Undo
-        {shortcut && <kbd className="undo-toast-key">{shortcut}</kbd>}
+        {shortcut && <kbd className="toast-key">{shortcut}</kbd>}
       </button>
       <button
         type="button"
-        className="icon-button"
+        className="toast-dismiss"
         aria-label="Dismiss"
         onMouseDown={(event) => {
           event.preventDefault();
@@ -62,7 +65,7 @@ export function UndoToast() {
           workbench.dismissClosed(closed.id);
         }}
       >
-        <CloseIcon />
+        <CloseIcon size={12} />
       </button>
     </div>
   );
