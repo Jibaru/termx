@@ -12,7 +12,6 @@ import { filterSidebar } from "../attention/activity";
 import { needsUser } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
-import { shortcutOf, type CommandId } from "../keybindings/keybindings";
 import {
   useAgentsReported,
   useShortcut,
@@ -22,6 +21,7 @@ import {
 } from "../workspace/context";
 import { blocksResume, isLive, resumeAlternative } from "../workspace/describe";
 import { buildSidebar, dropIndex } from "../workspace/grouping";
+import { sessionKeyEquivalents } from "../workspace/keyEquivalents";
 import { sessionOfPane, visibleSessions } from "../workspace/layoutTree";
 import { ChevronIcon, PlusIcon } from "../icons/glyphs";
 import { Menu, type MenuItem } from "./Menu";
@@ -103,23 +103,10 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
 
   const active = sessionOfPane(workspace.layout, workspace.layout.focused);
 
-  // The key of each of the first nine sessions, in the order the "go to
-  // session n" bindings count them (the whole sidebar, whatever is
-  // collapsed or filtered out).
-  const keyEquivalents = useMemo(() => {
-    const keys = new Map<SessionId, string>();
-    buildSidebar(workspace)
-      .order.slice(0, 9)
-      .forEach((id, index) => {
-        const key = shortcutOf(
-          bindings,
-          `jumpToSession${String(index + 1)}` as CommandId,
-          platform,
-        );
-        if (key !== null) keys.set(id, key);
-      });
-    return keys;
-  }, [workspace, bindings, platform]);
+  const keyEquivalents = useMemo(
+    () => sessionKeyEquivalents(workspace, bindings, platform),
+    [workspace, bindings, platform],
+  );
   const visible = visibleSessions(workspace.layout);
 
   const sections = useMemo(() => {
@@ -352,6 +339,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
       },
       {
         label: "Rename",
+        separator: true,
         shortcut: shortcuts.rename,
         onSelect: () => {
           workbench.startRenaming(id);
@@ -368,6 +356,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
     if (session.git) {
       items.push({
         label: "Show changes",
+        separator: true,
         shortcut: shortcuts.changes,
         onSelect: () => {
           workbench.openChanges(id);
@@ -375,6 +364,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         testId: "menu-show-changes",
       });
     }
+    const lifecycle = items.length;
     const alternative = isLive(session) ? null : resumeAlternative(session);
     if (alternative === "fresh") {
       items.push({
@@ -426,9 +416,12 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         testId: "menu-stop",
       });
     }
+    const first = items[lifecycle];
+    if (first) items[lifecycle] = { ...first, separator: true };
     items.push(
       {
         label: "Move up",
+        separator: true,
         shortcut: "Alt+↑",
         onSelect: () => void workbench.moveSession(id, -1),
         testId: "menu-move-up",
