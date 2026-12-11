@@ -197,6 +197,41 @@ in `[alerts]` of `config.toml` or **Settings › Alerts**:
 `alerts.done_notify` with `alerts.error_notify`, with a warning, and the next
 change made from termx moves them in the file. They are deprecated.
 
+### The attention island
+
+While a session waits for you, the toolbar shows the **attention island**:
+the session that has waited longest, what it wants, and how many others wait
+(`+2`). Click it for **Waiting for You**, the list of all of them:
+
+- a **permission**: what Claude Code asks, as its prompt shows it (`Bash
+pnpm test auth`), with **Deny**, **Always Allow…** and **Allow**. Allow is
+  the default button: it has the focus when the list opens, so
+  <kbd>Return</kbd> presses it. **Always Allow…** is there only when Claude
+  Code offers "Yes, and don't ask again…"; it shows those exact words and asks
+  you to confirm.
+- a **question**: **Open Session** and **Reply…**, which puts the keyboard in
+  the session.
+- a **sign-in**: **Open Session**.
+
+How Allow and Deny work: the hooks of the plugin say that Claude Code waits for
+a permission, never what it asks (they send no tool input, which can hold
+secrets). termx reads what it asks from the screen of the session, where you
+would read it, and answers by typing the number of the option you chose
+(`1` for Yes, the number of "don't ask again" or of No), as you would in the
+pane. It does so only:
+
+- for a wait reported by the hooks of the plugin, never one a program
+  reports about itself (`OSC 7501`);
+- when the prompt reads as one: a box with what is asked, the question, and
+  numbered options among which a Yes and a No;
+- after reading the screen again when you click, and finding the same prompt
+  you were shown. If it changed, or is gone, nothing is typed: termx brings
+  the session to the front and says so.
+
+A prompt termx cannot read (another layout of a future Claude Code, a window
+too narrow for the box) offers **Open Session** instead. Nothing is ever
+answered without your click or <kbd>Return</kbd>.
+
 ### Activity
 
 **Activity** (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd>,
