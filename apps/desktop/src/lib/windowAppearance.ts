@@ -12,7 +12,6 @@ import {
   windowReady,
 } from "./ipc";
 import { detectPlatform, type Platform } from "./platform";
-import { type FocusSource, windowFocusSource } from "./windowFocus";
 
 /**
  * How the window looks to the system, as attributes of the root element that
@@ -24,7 +23,6 @@ import { type FocusSource, windowFocusSource } from "./windowFocus";
  * - `data-material`: `vibrant` when the sidebar lets the material of the
  *   system show through, `opaque` otherwise. The terminals are opaque either
  *   way.
- * - `data-window-active`: `false` while another window has the focus.
  * - `data-fullscreen`: `true` in the native full screen of macOS, where the
  *   traffic lights and the toolbar need no room.
  *
@@ -34,7 +32,6 @@ export interface WindowAttributes {
   platform: Platform;
   titleBar: WindowTitleBar;
   material: WindowMaterial;
-  active: boolean;
   fullscreen: boolean;
 }
 
@@ -87,7 +84,6 @@ export function applyWindowAttributes(root: HTMLElement, attributes: WindowAttri
   root.dataset.platform = attributes.platform;
   root.dataset.titlebar = attributes.titleBar;
   root.dataset.material = attributes.material;
-  root.dataset.windowActive = String(attributes.active);
   root.dataset.fullscreen = String(attributes.fullscreen);
 }
 
@@ -114,7 +110,6 @@ export interface InstallOptions {
   root?: HTMLElement;
   platform?: Platform;
   backend?: AppearanceBackend;
-  focus?: FocusSource;
   matchMedia?: ((query: string) => MediaQueryList) | null;
   /** Told once the first appearance is applied (or cannot be had). */
   ready?: WindowReadiness;
@@ -122,14 +117,14 @@ export interface InstallOptions {
 
 /**
  * Keeps the attributes of the root element current: from the Rust side, the
- * media queries of the webview and the focus of the window. Returns how to
+ * media queries of the webview. (Whether the window has the focus is
+ * `data-window-focused` on `.app-shell`, set by App.) Returns how to
  * stop.
  */
 export function installWindowAppearance(options: InstallOptions = {}): () => void {
   const root = options.root ?? document.documentElement;
   const platform = options.platform ?? detectPlatform();
   const backend = options.backend ?? tauriBackend;
-  const focus = options.focus ?? windowFocusSource();
   const matchMedia = options.matchMedia === undefined ? defaultMatchMedia() : options.matchMedia;
   const ready = options.ready ?? windowReadiness;
 
@@ -156,7 +151,6 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
       platform,
       titleBar: appearance?.titleBar ?? defaultTitleBar(platform),
       material: decideMaterial(appearance, preferences),
-      active: focus.focused(),
       fullscreen: appearance?.fullscreen ?? false,
     });
     const opaque = pageAsksForOpaque(preferences);
@@ -172,7 +166,6 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
   }
 
   update();
-  const stopFocus = focus.subscribe(update);
   for (const { list } of queries) list?.addEventListener("change", update);
   backend.get().then(
     (initial) => {
@@ -193,7 +186,6 @@ export function installWindowAppearance(options: InstallOptions = {}): () => voi
 
   return () => {
     stopped = true;
-    stopFocus();
     for (const { list } of queries) list?.removeEventListener("change", update);
     void stopListening.then((unlisten) => {
       unlisten();
@@ -278,7 +270,7 @@ export function titleBarDoubleClickHandlers(run: () => void = runDoubleClick): {
       down = null;
       if (event.button !== 0 || event.detail !== 2 || !start) return;
       if (start.x !== event.clientX || start.y !== event.clientY) return;
-      if (isOnControl(event.target, event.currentTarget)) return;
+      if (!isDragTarget(event.target) || isOnControl(event.target, event.currentTarget)) return;
       // Tauri's own handler, on the document, would zoom whatever the
       // system settings say.
       event.stopPropagation();
@@ -300,6 +292,18 @@ export interface TitleBarMouseEvent {
 
 const CONTROLS =
   'a, button, input, select, textarea, label, summary, [contenteditable]:not([contenteditable="false"]), [tabindex]:not([tabindex="-1"]), [role="button"], [role="link"], [role="menuitem"], [role="tab"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [data-tauri-drag-region="false"]';
+
+/**
+ * Whether a click on `target` drags the window, as Tauri's drag script reads
+ * `data-tauri-drag-region`: the element itself has it (not `false`), or one
+ * of its ancestors has it as `deep`.
+ */
+function isDragTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  const own = target.getAttribute("data-tauri-drag-region");
+  if (own !== null) return own !== "false";
+  return target.closest('[data-tauri-drag-region="deep"]') !== null;
+}
 
 /** Whether `target` is in a control inside `region`: a click there is the control's. */
 function isOnControl(target: EventTarget | null, region: EventTarget | null): boolean {

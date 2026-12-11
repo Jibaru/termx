@@ -27,6 +27,7 @@ import { describeState, statusOf } from "../workspace/describe";
 import { AgentMessage } from "./AgentMessage";
 import { AttentionIsland } from "./AttentionIsland";
 import { Menu } from "./Menu";
+import { useTitleBarDoubleClick } from "./useTitleBarRegion";
 
 interface ToolbarProps {
   /** Runs a command of the window, as its key or menu item would. */
@@ -67,6 +68,7 @@ export function Toolbar({ run }: ToolbarProps) {
     activity: useShortcut("openActivity"),
     changes: useShortcut("openChanges"),
   };
+  const doubleClick = useTitleBarDoubleClick();
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const plus = useRef<HTMLButtonElement>(null);
 
@@ -88,7 +90,7 @@ export function Toolbar({ run }: ToolbarProps) {
   };
 
   return (
-    <header className="app-toolbar" data-testid="toolbar" data-tauri-drag-region>
+    <header className="app-toolbar" data-testid="toolbar" data-tauri-drag-region {...doubleClick}>
       <div className="toolbar-title" data-tauri-drag-region>
         <div className="toolbar-title-main" dir="auto" data-tauri-drag-region>
           {session?.title ?? "termx"}

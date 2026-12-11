@@ -5,7 +5,6 @@ import windowCss from "../styles/window.css?raw";
 import { GLASS_TINT_ALPHA, MATERIAL_ALPHA } from "../theme/palette";
 
 import type { WindowAppearance } from "./ipc";
-import { manualFocusSource } from "./windowFocus";
 import {
   type AppearanceBackend,
   applyWindowAttributes,
@@ -140,29 +139,25 @@ describe("the attributes of the root element", () => {
       platform: "windows",
       titleBar: "native",
       material: "vibrant",
-      active: false,
       fullscreen: false,
     });
     expect(root.dataset).toMatchObject({
       platform: "windows",
       titlebar: "native",
       material: "vibrant",
-      windowActive: "false",
       fullscreen: "false",
     });
   });
 
-  it("follow the Rust side, the media queries and the focus of the window", async () => {
+  it("follow the Rust side and the media queries", async () => {
     const root = document.createElement("html");
     const { backend, change, unlisten, setPageOpaque } = fakeBackend(MAC_VIBRANT);
-    const focus = manualFocusSource(true);
     const media = fakeMedia();
     const ready = { mark: vi.fn() };
     const stop = installWindowAppearance({
       root,
       platform: "macos",
       backend,
-      focus,
       matchMedia: media.matchMedia,
       ready,
     });
@@ -172,7 +167,6 @@ describe("the attributes of the root element", () => {
       platform: "macos",
       titlebar: "overlay",
       material: "opaque",
-      windowActive: "true",
     });
     await vi.waitFor(() => {
       expect(root.dataset.material).toBe("vibrant");
@@ -198,17 +192,12 @@ describe("the attributes of the root element", () => {
     expect(root.dataset.material).toBe("vibrant");
     expect(setPageOpaque).toHaveBeenLastCalledWith(false);
 
-    focus.set(false);
-    expect(root.dataset.windowActive).toBe("false");
-    focus.set(true);
-    expect(root.dataset.windowActive).toBe("true");
-
     stop();
     await vi.waitFor(() => {
       expect(unlisten).toHaveBeenCalled();
     });
-    focus.set(false);
-    expect(root.dataset.windowActive).toBe("true");
+    change({ ...MAC_VIBRANT, fullscreen: true });
+    expect(root.dataset.fullscreen).toBe("false");
   });
 
   it("keep a change that arrives before the first answer", async () => {
@@ -219,7 +208,6 @@ describe("the attributes of the root element", () => {
       root,
       platform: "macos",
       backend,
-      focus: manualFocusSource(true),
       matchMedia: null,
       ready,
     });
@@ -245,7 +233,6 @@ describe("the attributes of the root element", () => {
         onChanged: () => Promise.reject(new Error("no IPC")),
         setPageOpaque: () => Promise.reject(new Error("no IPC")),
       },
-      focus: manualFocusSource(true),
       matchMedia: null,
       ready,
     });
@@ -284,10 +271,28 @@ describe("showing the window", () => {
 });
 
 describe("a double click on a title bar region", () => {
+  it("only counts where Tauri would drag the window", () => {
+    const run = vi.fn();
+    const handlers = titleBarDoubleClickHandlers(run);
+    // A bare region drags on itself only, not on its children.
+    const region = document.createElement("header");
+    region.setAttribute("data-tauri-drag-region", "");
+    const label = document.createElement("span");
+    region.append(label);
+    handlers.onMouseDown(mouse({ target: label, currentTarget: region }));
+    handlers.onMouseUp(mouse({ target: label, currentTarget: region }));
+    expect(run).not.toHaveBeenCalled();
+    label.setAttribute("data-tauri-drag-region", "");
+    handlers.onMouseDown(mouse({ target: label, currentTarget: region }));
+    handlers.onMouseUp(mouse({ target: label, currentTarget: region }));
+    expect(run).toHaveBeenCalledTimes(1);
+  });
+
   it("does what the system settings say, instead of Tauri's zoom", () => {
     const run = vi.fn();
     const handlers = titleBarDoubleClickHandlers(run);
     const region = document.createElement("div");
+    region.setAttribute("data-tauri-drag-region", "");
     handlers.onMouseDown(mouse({ target: region, currentTarget: region }));
     const up = mouse({ target: region, currentTarget: region });
     handlers.onMouseUp(up);
@@ -299,6 +304,7 @@ describe("a double click on a title bar region", () => {
     const run = vi.fn();
     const handlers = titleBarDoubleClickHandlers(run);
     const region = document.createElement("header");
+    region.setAttribute("data-tauri-drag-region", "deep");
     const button = document.createElement("button");
     const icon = document.createElement("span");
     button.append(icon);
@@ -337,7 +343,11 @@ describe("the stylesheet of the window", () => {
 
   it("greys the selection of an inactive window with a token of its own", () => {
     expect(windowCss).toContain("--color-selected: var(--color-selected-inactive);");
-    expect(windowCss).toContain("--color-selected-inactive: rgba(var(--color-text-rgb), 0.2);");
+    // One token, defined once, in styles.css; one attribute, set by App.
+    expect(windowCss).not.toContain("--color-selected-inactive:");
+    expect(styles).toContain("--color-selected-inactive:");
+    expect(windowCss).toContain('[data-window-focused="false"]');
+    expect(windowCss).not.toContain("data-window-active");
   });
 
   it("floats the sidebar on macOS, inset with rounded corners, as the glass behind it", () => {

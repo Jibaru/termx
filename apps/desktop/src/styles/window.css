@@ -10,7 +10,8 @@
 /* --- Title bar over the page and floating sidebar (macOS) --- */
 
 :root {
-  /* The unified toolbar of macOS, which replaces the title bar. */
+  /* The unified toolbar of macOS, which replaces the title bar: 52 points
+     (`--toolbar-height` under the overlay title bar, styles/toolbar.css). */
   --titlebar-height: 52px;
   /* The floating sidebar: inset from the edges of the window, with rounded
      corners (`appearance::SIDEBAR_INSET` and `SIDEBAR_RADIUS` in Rust, the
@@ -21,17 +22,6 @@
      (`appearance::TRAFFIC_LIGHTS` in Rust): 72 px into the sidebar, plus a
      gap. */
   --traffic-lights-inset: 84px;
-}
-
-.window-toolbar {
-  display: none;
-}
-
-:root[data-titlebar="overlay"] .window-toolbar {
-  display: block;
-  flex: none;
-  height: var(--titlebar-height);
-  background-color: var(--color-bg);
 }
 
 /* The sidebar floats over the window, as in the design. Around it, the page
@@ -67,20 +57,19 @@
 }
 
 /* With the sidebar hidden, the rail is part of the window, and the traffic
-   lights are over the toolbar. */
+   lights are over the toolbar, which leaves room for them
+   (styles/toolbar.css). */
 :root[data-titlebar="overlay"] .sidebar-rail {
   padding-top: var(--titlebar-height);
   background-color: var(--color-bg);
 }
 
-:root[data-titlebar="overlay"] .app-shell[data-sidebar="hidden"] .window-toolbar {
-  padding-left: calc(var(--traffic-lights-inset) + var(--sidebar-inset) - 32px);
-}
-
 /* In the native full screen of macOS the traffic lights hide with the menu
-   bar: no room for them, and no empty toolbar. */
-:root[data-titlebar="overlay"][data-fullscreen="true"] .window-toolbar {
-  display: none;
+   bar: no room for them. */
+:root[data-titlebar="overlay"][data-fullscreen="true"]
+  .app-shell[data-sidebar="hidden"]
+  .app-toolbar {
+  padding-left: 22px;
 }
 
 :root[data-titlebar="overlay"][data-fullscreen="true"] .sidebar-header {
@@ -127,26 +116,21 @@
 /* The opaque plane: the terminals, the preview and the toolbar above them. */
 :root[data-material="vibrant"] .main-area,
 :root[data-material="vibrant"] .preview-pane,
-:root[data-material="vibrant"] .window-toolbar {
+:root[data-material="vibrant"] .app-toolbar {
   background-color: var(--color-bg);
 }
 
 /* --- Inactive window --- */
 
-/* The selection turns grey while another window has the focus, as in the
-   applications of the system: the text at 20%, which stays clearly apart
-   from `--color-hover` in both appearances (#4e4e51 against #313135 on the
-   dark surface, #c3c3c6 against #e1e1e6 on the light one). The terminals do
+/* While another window has the focus (`data-window-focused`, set by App),
+   every selection turns grey, as in the applications of the system, with
+   the one token of styles.css, `--color-selected-inactive`. The terminals do
    the same through `selectionInactiveBackground`, since xterm.js loses the
    focus too. */
-:root {
-  --color-selected-inactive: rgba(var(--color-text-rgb), 0.2);
-}
-
-:root[data-window-active="false"] .app-shell {
+.app-shell[data-window-focused="false"] {
   --color-selected: var(--color-selected-inactive);
 }
 
-:root[data-window-active="false"] ::selection {
+.app-shell[data-window-focused="false"] ::selection {
   background-color: var(--color-selected-inactive);
 }

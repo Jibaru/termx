@@ -100,19 +100,18 @@ transparent depends on the build of Windows. The page reads the result with
 the `window_appearance` command and the `window-appearance-changed` event, and
 `src/lib/windowAppearance.ts` writes it on the root element:
 
-| Attribute            | Values                      | Meaning                                                                |
-| -------------------- | --------------------------- | ---------------------------------------------------------------------- |
-| `data-platform`      | `macos`, `windows`, `linux` | The platform.                                                          |
-| `data-titlebar`      | `overlay`, `native`         | `overlay`: the page goes under the traffic lights (macOS).             |
-| `data-material`      | `vibrant`, `opaque`         | `vibrant`: the sidebar is translucent over the material of the system. |
-| `data-window-active` | `true`, `false`             | `false` while another window has the focus.                            |
+| Attribute       | Values                      | Meaning                                                                |
+| --------------- | --------------------------- | ---------------------------------------------------------------------- |
+| `data-platform` | `macos`, `windows`, `linux` | The platform.                                                          |
+| `data-titlebar` | `overlay`, `native`         | `overlay`: the page goes under the traffic lights (macOS).             |
+| `data-material` | `vibrant`, `opaque`         | `vibrant`: the sidebar is translucent over the material of the system. |
 
 `data-material` is `opaque` until Rust answers, and whenever
 `prefers-reduced-transparency`, `prefers-contrast: more` or `forced-colors`
 match in the webview. The page then tells Rust (`window_set_page_opaque`),
 which turns the native material off as well. `data-fullscreen` is `true` in the
 native full screen of macOS. The traffic lights hide with the menu bar there,
-so the page drops their inset and the empty toolbar.
+so the page drops the room it keeps for them.
 
 The window is created hidden, with the appearance of the configured theme. The
 page shows it (`window_ready`) once it has applied the first appearance and the
@@ -120,7 +119,9 @@ theme, and painted a frame with them. If the page never says so, Rust shows the
 window after 1.5 seconds, so termx never stays invisible.
 
 The rules that follow these attributes are in
-`src/styles/window.css`. When vibrant, it sets `--surface-sidebar` to
+`src/styles/window.css`, which also greys every selection while another window
+has the focus, from `data-window-focused` on `.app-shell` (set by `App`) and
+the `--color-selected-inactive` token of `styles.css`. When vibrant, it sets `--surface-sidebar` to
 `--material-sidebar`, which is `--color-surface` at `--material-alpha`
 (`MATERIAL_ALPHA` in `theme/palette.ts`, whose contrast is tested). The page
 background goes transparent so that the native material shows behind it. Keep
