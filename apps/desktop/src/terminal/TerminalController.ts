@@ -592,6 +592,32 @@ export class TerminalController implements WebglHolder {
   }
 
   /**
+   * The rows on screen now, top to bottom, as text without trailing
+   * spaces: what the user would read in the pane. Never the scrollback.
+   */
+  screenLines(): string[] {
+    const buffer = this.terminal.buffer.active;
+    const lines: string[] = [];
+    for (let row = 0; row < this.terminal.rows; row++) {
+      lines.push(buffer.getLine(buffer.baseY + row)?.translateToString(true) ?? "");
+    }
+    return lines;
+  }
+
+  /**
+   * Types `keys` into the running program, as if the user pressed them,
+   * behind whatever they typed before. Nothing is sent, and `false` is
+   * returned, unless a process runs: unlike a key pressed in the pane,
+   * this never starts or resumes a session.
+   */
+  typeKeys(keys: string): boolean {
+    if (this.disposed || this.status.kind !== "running" || this.terminalId === null) return false;
+    this.pendingInput.push({ data: keys, binary: false });
+    this.flushInput();
+    return true;
+  }
+
+  /**
    * Releases the terminal. It cannot be used again.
    *
    * The session is not closed: it belongs to the workspace. Whoever wants

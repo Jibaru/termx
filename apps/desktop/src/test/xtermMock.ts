@@ -59,8 +59,20 @@ export class FakeTerminal {
   readonly resizes: { cols: number; rows: number }[] = [];
   selection = "";
   focusCount = 0;
+  /** The rows on screen, top to bottom: set by a test that reads them. */
+  screen: string[] = [];
   /** Where the cursor is: set by a test that needs it. */
-  readonly buffer = { active: { baseY: 0, cursorX: 0, cursorY: 0 } };
+  readonly buffer = {
+    active: {
+      baseY: 0,
+      cursorX: 0,
+      cursorY: 0,
+      getLine: (y: number) => {
+        const text = this.screen[y - this.buffer.active.baseY];
+        return text === undefined ? undefined : { translateToString: () => text };
+      },
+    },
+  };
   disposed = false;
   keyHandler: ((event: KeyboardEvent) => boolean) | undefined;
   readonly oscHandlers = new Map<number, (payload: string) => boolean | Promise<boolean>>();
