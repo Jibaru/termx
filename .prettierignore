@@ -13,3 +13,5 @@ docs/config.schema.json
 docs/theme.schema.json
 # Written by `pnpm notices`: see scripts/notices.mjs.
 THIRD_PARTY_NOTICES.md
+# Written by scripts/icons/generate.py.
+apps/desktop/src-tauri/icons/Icon.icon/icon.json
