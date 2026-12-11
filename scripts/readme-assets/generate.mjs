@@ -401,32 +401,75 @@ const TARGETS = {
     }
   },
 
-  /** The name of termx with its icon, for a dark and a light page. */
+  /**
+   * The name of termx with its icon, on a graphite card of its own: one
+   * picture that reads the same on a light and a dark page, whatever the theme
+   * of GitHub and of the system. The icon is read from ICON, at any size
+   * (it needs a viewBox): change the icon, then `pnpm readme:assets banner`.
+   */
   async banner(browser) {
     const icon = readFileSync(ICON, "utf8").replace(/<!--[\s\S]*?-->/g, "");
-    for (const [name, text, muted] of [
-      ["banner-dark", "#f5f5f5", "#a3a3a3"],
-      ["banner-light", "#171717", "#525252"],
-    ]) {
-      const page = await browser.newPage({
-        viewport: { width: 880, height: 220 },
-        deviceScaleFactor: SCALE,
-      });
-      await page.setContent(`<!doctype html><html><body style="margin:0;background:transparent">
-        <div style="display:flex;align-items:center;justify-content:center;gap:28px;height:220px;
-          font-family:-apple-system,'SF Pro Display','Segoe UI',Inter,sans-serif">
-          <div style="width:168px;height:168px">${icon.replace('width="1024" height="1024"', 'width="168" height="168"')}</div>
-          <div>
-            <div style="font:700 92px/1 ui-monospace,Menlo,monospace;letter-spacing:-3px;color:${text}">termx</div>
-            <div style="margin-top:14px;font-size:25px;font-weight:500;line-height:1.25;color:${muted}">The terminal for running many Claude&nbsp;Code sessions</div>
-          </div>
-        </div></body></html>`);
-      await page.waitForTimeout(200);
-      const file = join(OUT, `${name}.png`);
-      await page.screenshot({ path: file, omitBackground: true });
-      report(file);
-      await page.close();
-    }
+    const page = await browser.newPage({
+      viewport: { width: 880, height: 240 },
+      deviceScaleFactor: SCALE,
+    });
+    // The gradient is painted on a canvas by hand: Chromium dithers its own
+    // gradients, and that noise would make the PNG several times bigger.
+    await page.setContent(`<!doctype html><html><body style="margin:0;background:transparent">
+      <style>.icon svg { display: block; width: 100%; height: 100%; }</style>
+      <div style="position:relative;height:240px;border-radius:28px;overflow:hidden;
+        display:flex;align-items:center;justify-content:center;gap:28px;
+        font-family:-apple-system,'SF Pro Display','Segoe UI',Inter,sans-serif">
+        <canvas id="bg" style="position:absolute;inset:0;width:100%;height:100%"></canvas>
+        <div style="position:absolute;inset:0;border-radius:28px;box-shadow:inset 0 0 0 1px rgba(255,255,255,0.08)"></div>
+        <div class="icon" style="position:relative;width:160px;height:160px">${icon}</div>
+        <div style="position:relative">
+          <div style="font:700 88px/1 ui-monospace,Menlo,monospace;letter-spacing:-3px;color:#f5f5f7">termx</div>
+          <div style="margin-top:14px;font-size:24px;font-weight:500;line-height:1.25;color:#c7c7cc">The terminal for running many Claude&nbsp;Code sessions</div>
+        </div>
+      </div>
+      <script>
+        const canvas = document.getElementById("bg");
+        const w = 880, h = 240, s = devicePixelRatio;
+        canvas.width = w * s;
+        canvas.height = h * s;
+        const ctx = canvas.getContext("2d");
+        // Pixel by pixel, rounded and never dithered.
+        const mix = (from, to, t) => from.map((c, i) => c + (to[i] - c) * t);
+        const stops = [[0, [35, 35, 39]], [0.55, [25, 25, 28]], [1, [29, 27, 33]]];
+        // Soft glows: [centre x, centre y, radius x, radius y, colour, strength].
+        const glows = [
+          [0, 0, 0.42, 0.84, [106, 75, 196], 0.3],
+          [1, 0, 0.35, 0.77, [29, 127, 150], 0.22],
+          [0.85, 1.2, 0.49, 0.63, [138, 58, 94], 0.2],
+        ];
+        const image = ctx.createImageData(canvas.width, canvas.height);
+        for (let py = 0; py < canvas.height; py++) {
+          for (let px = 0; px < canvas.width; px++) {
+            const x = px / canvas.width, y = py / canvas.height;
+            const t = Math.min(1, Math.max(0, x * 0.12 + y * 0.88));
+            const k = t < stops[1][0] ? 0 : 1;
+            let rgb = mix(stops[k][1], stops[k + 1][1], (t - stops[k][0]) / (stops[k + 1][0] - stops[k][0]));
+            for (const [cx, cy, rx, ry, color, alpha] of glows) {
+              const d = Math.hypot((x - cx) / rx, (y - cy) / ry);
+              const fall = Math.max(0, 1 - d);
+              rgb = mix(rgb, color, alpha * fall * fall * (3 - 2 * fall));
+            }
+            const i = (py * canvas.width + px) * 4;
+            image.data[i] = Math.round(rgb[0]);
+            image.data[i + 1] = Math.round(rgb[1]);
+            image.data[i + 2] = Math.round(rgb[2]);
+            image.data[i + 3] = 255;
+          }
+        }
+        ctx.putImageData(image, 0, 0);
+      </script></body></html>`);
+    await page.waitForTimeout(200);
+    const file = join(OUT, "banner.png");
+    // Only the rounded corners stay transparent.
+    await page.screenshot({ path: file, omitBackground: true });
+    report(file);
+    await page.close();
   },
 };
 
