@@ -1,14 +1,16 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import {
   centredTop,
   displayWidth,
   FALLBACK_VIEWPORT,
+  findMatches,
   lineAt,
   lineOffsets,
   OVERSCAN,
   ROW_HEIGHT,
+  splitLines,
   visibleRange,
 } from "./codeText";
 import { CodeView } from "./CodeView";
@@ -34,6 +36,14 @@ function rendered(): number[] {
 }
 
 const MAX_ROWS = Math.ceil(FALLBACK_VIEWPORT / ROW_HEIGHT) + 2 * OVERSCAN + 2;
+
+function median(values: readonly number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1
+    ? (sorted[middle] ?? 0)
+    : ((sorted[middle - 1] ?? 0) + (sorted[middle] ?? 0)) / 2;
+}
 
 describe("a large file in the code view", () => {
   const text = bigFile();
@@ -90,12 +100,16 @@ describe("a large file in the code view", () => {
       timings.push(performance.now() - started);
     }
     expect(screen.getByTestId("find-count")).toHaveTextContent("1 of 50");
-    const worst = Math.max(...timings.slice(1));
     console.info(
       `code view, 2 MiB: find per key ${timings.map((each) => each.toFixed(1)).join(", ")} ms`,
     );
-    // The target is 50 ms; the budget is loose for slow CI machines.
-    expect(worst).toBeLessThan(150);
+    // The target is 50 ms. The time of a single key also counts whatever
+    // else the machine did meanwhile (other test files, a garbage
+    // collection), which on a busy CI machine took one key past 150 ms
+    // while the others were far below: the typical key is held to the
+    // budget, not the worst one. What each key costs is checked apart,
+    // without a clock: see the tests below.
+    expect(median(timings.slice(1))).toBeLessThan(150);
 
     // The first match is off screen: the view goes to it.
     const region = screen.getByTestId("code-view");
@@ -120,6 +134,47 @@ describe("a large file in the code view", () => {
     expect(screen.getByTestId("find-count")).toHaveTextContent("50 of 50");
     expect(region.querySelector('[data-line="50000"] mark[data-active]')).not.toBeNull();
     expect(rendered().length).toBeLessThanOrEqual(MAX_ROWS);
+  });
+
+  it("does not go over every line again for a key typed in the search", () => {
+    const { rerender } = view({ text });
+    rerender(<CodeView text={text} revision={0} wrap={false} findRequest={1} label="Contents" />);
+    const input = screen.getByTestId("find-input");
+    act(() => {
+      fireEvent.change(input, { target: { value: "NEED" } });
+    });
+
+    // Counted, not timed: the same on any machine. Lowering the 50,000
+    // lines again would be one call per line; rendering the screenful
+    // (the DOM lowers names too) is a few thousand.
+    const lowered = vi.spyOn(String.prototype, "toLowerCase");
+    try {
+      act(() => {
+        fireEvent.change(input, { target: { value: "NEEDL" } });
+      });
+      expect(lowered.mock.calls.length).toBeLessThan(50_000 / 5);
+    } finally {
+      lowered.mockRestore();
+    }
+    expect(screen.getByTestId("find-count")).toHaveTextContent("1 of 50");
+    expect(rendered().length).toBeLessThanOrEqual(MAX_ROWS);
+  });
+
+  it("finds a word in 2 MiB in a few milliseconds", () => {
+    const lines = splitLines(text);
+    const lowered = lines.map((line) => line.toLowerCase());
+
+    // The fastest of a few runs: one that nothing else interrupted.
+    let fastest = Number.POSITIVE_INFINITY;
+    for (let run = 0; run < 7; run++) {
+      const started = performance.now();
+      const matches = findMatches(lines, "NEEDLE", lowered);
+      fastest = Math.min(fastest, performance.now() - started);
+      expect(matches).toHaveLength(50);
+    }
+    console.info(`code view, 2 MiB: findMatches ${fastest.toFixed(2)} ms`);
+    // About 1 ms on a laptop: a scan of the lowered lines, nothing more.
+    expect(fastest).toBeLessThan(25);
   });
 });
 

@@ -329,14 +329,20 @@ impl Store {
     /// waited for: this one starts as a secondary at once.
     #[must_use]
     pub fn open_waiting(dir: &Path, wait: Duration) -> (Self, PersistedState) {
-        Self::open_with(dir, MIGRATIONS, CURRENT_VERSION, wait)
+        Self::open_with(dir, MIGRATIONS, CURRENT_VERSION, wait, &mut || {})
     }
 
+    /// [`open_waiting`](Self::open_waiting) with the migrations to apply,
+    /// the version they lead to, and `waiting`, called each time the lock
+    /// is found taken by an instance that is quitting, before waiting for
+    /// it: what lets a test let go of the lock only once this side waits,
+    /// instead of guessing how long that takes.
     fn open_with(
         dir: &Path,
         migrations: &[Migration],
         current: u32,
         wait: Duration,
+        waiting: &mut dyn FnMut(),
     ) -> (Self, PersistedState) {
         let disabled = |reason: String| Self {
             dir: Some(dir.to_owned()),
@@ -354,7 +360,7 @@ impl Store {
             );
         }
 
-        let lock = match acquire_lock_waiting(dir, wait) {
+        let lock = match acquire_lock_waiting(dir, wait, waiting) {
             LockOutcome::Acquired(file) => {
                 // Left by the instance that held the lock before: it is gone.
                 remove_quitting_file(dir);
@@ -535,8 +541,9 @@ enum LockOutcome {
 const LOCK_RETRY: Duration = Duration::from_millis(50);
 
 /// [`acquire_lock`] on the lock of `dir`, trying again for up to `wait`
-/// while it is taken by an instance that is quitting.
-fn acquire_lock_waiting(dir: &Path, wait: Duration) -> LockOutcome {
+/// while it is taken by an instance that is quitting. `waiting` is called
+/// before each wait.
+fn acquire_lock_waiting(dir: &Path, wait: Duration, waiting: &mut dyn FnMut()) -> LockOutcome {
     let path = dir.join(LOCK_FILE);
     let deadline = Instant::now().checked_add(wait);
     loop {
@@ -544,6 +551,7 @@ fn acquire_lock_waiting(dir: &Path, wait: Duration) -> LockOutcome {
             LockOutcome::Taken
                 if deadline.is_some_and(|at| Instant::now() < at) && is_quitting(dir, now_ms()) =>
             {
+                waiting();
                 std::thread::sleep(LOCK_RETRY);
             }
             outcome => return outcome,
@@ -1805,7 +1813,8 @@ mod tests {
         });
         fs::write(dir.path().join(STATE_FILE), old.to_string()).unwrap();
 
-        let (store, state) = Store::open_with(dir.path(), migrations, 3, Duration::ZERO);
+        let (store, state) =
+            Store::open_with(dir.path(), migrations, 3, Duration::ZERO, &mut || {});
 
         assert_eq!(*store.mode(), PersistenceMode::Primary);
         assert_eq!(state.recent_folders, [absolute("old")]);
@@ -1828,7 +1837,8 @@ mod tests {
         fs::write(dir.path().join(STATE_FILE), old).unwrap();
 
         for migrations in [&[broken as Migration][..], &[]] {
-            let (store, state) = Store::open_with(dir.path(), migrations, 2, Duration::ZERO);
+            let (store, state) =
+                Store::open_with(dir.path(), migrations, 2, Duration::ZERO, &mut || {});
 
             assert_eq!(state, PersistedState::default());
             assert_eq!(*store.mode(), PersistenceMode::Primary);
@@ -2059,20 +2069,34 @@ mod tests {
         assert!(first.save(&sample()).unwrap());
         first.announce_quit().unwrap();
         assert!(is_quitting(dir.path(), now_ms()));
+        // The old instance lets go once the new one is seen waiting for it,
+        // not after a guess at how long that takes: on a busy machine a
+        // guess can run past the wait, and the new one starts as a
+        // secondary.
+        let (seen_waiting, waits) = std::sync::mpsc::channel::<()>();
         let quitting = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(300));
+            waits.recv().unwrap();
             first.release();
             first
         });
 
+        // Far longer than a quitting instance is ever waited for: only a
+        // start that kept waiting after the lock was let go would use it.
+        let wait = Duration::from_secs(60);
+        let mut waited = 0_u32;
         let started = Instant::now();
-        let (second, state) = Store::open_waiting(dir.path(), Duration::from_secs(3));
+        let (second, state) =
+            Store::open_with(dir.path(), MIGRATIONS, CURRENT_VERSION, wait, &mut || {
+                waited += 1;
+                // Only the first is read; the others may find it gone.
+                let _ = seen_waiting.send(());
+            });
 
         assert_eq!(*second.mode(), PersistenceMode::Primary);
         assert_eq!(state, sample());
+        assert!(waited >= 1, "the start did not wait");
         let took = started.elapsed();
-        assert!(took >= Duration::from_millis(250), "{took:?}");
-        assert!(took < Duration::from_secs(2), "{took:?}");
+        assert!(took < wait / 2, "{took:?}");
         // Removed by the new primary, and never written again by the old.
         assert!(!dir.path().join(QUITTING_FILE).exists());
         let first = quitting.join().unwrap();

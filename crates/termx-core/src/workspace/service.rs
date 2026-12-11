@@ -809,6 +809,13 @@ struct Shared {
     state: Mutex<State>,
     hub: ChangeHub,
     store: Store,
+    /// Held for the whole of a [`save`](Self::save), from the copy of the
+    /// state to the record of how the write went: two saves (the thread of
+    /// the workspace and a [`flush`](Workspace::flush)) never overlap, so
+    /// an older one never reports after a newer one. Without it, a save of
+    /// a copy taken before a change could, when it ended last, mark the
+    /// workspace as saved while the change had failed to be written.
+    saving: Mutex<()>,
     config: WorkspaceConfig,
     signals: Arc<Signals>,
     /// The folders whose project is being detected, so that a folder on a
@@ -1146,6 +1153,7 @@ impl Shared {
     /// [`PersistenceMode::Failing`]. A save that fails is tried again after
     /// [`SAVE_RETRY`].
     fn save(&self) -> io::Result<bool> {
+        let _saving = lock(&self.saving);
         let persisted = lock(&self.state).persisted();
         let result = self.store.save(&persisted);
         let failing = result.as_ref().err().map(ToString::to_string);
@@ -1403,6 +1411,7 @@ impl Workspace {
             state: Mutex::new(state),
             hub: ChangeHub::default(),
             store,
+            saving: Mutex::new(()),
             launcher: Mutex::new(config.launcher.clone()),
             config,
             signals,
