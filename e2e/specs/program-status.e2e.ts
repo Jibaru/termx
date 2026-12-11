@@ -24,14 +24,14 @@ describe("what a program reports about itself", () => {
     header?: string;
   }
 
-  /** What the only row of the sidebar, and the header of its pane, show. */
+  /** What the only row of the sidebar, its pane and the toolbar show. */
   async function slot(): Promise<Slot> {
     return fixture.app.driver.execute<Slot>(
       `const row = document.querySelector('[data-testid="session-row"]');
        const slot = row?.querySelector('[data-testid="agent-slot"]');
-       // What the program says is in the header of its pane: the row of
-       // the sidebar only ever shows termx's own words.
-       const message = document.querySelector('[data-testid="pane-agent-message"]');
+       // What the program says is in the subtitle of the toolbar: the row
+       // of the sidebar only ever shows termx's own words.
+       const message = document.querySelector('[data-testid="toolbar-agent-message"]');
        return {
          status: slot?.dataset.status,
          progress: slot?.dataset.progress,

@@ -183,7 +183,7 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
         app.driver.execute<boolean>(
           `const island = document.querySelector('[data-testid="attention-island"]');
            return island?.dataset.sessionId === arguments[0] &&
-             (island.textContent ?? "").includes("wants to run pnpm test e2e");`,
+             (island.textContent ?? "").includes("wants to run pnpm test e2e …");`,
           claude,
         ),
       { what: "the island to name the command of the prompt" },
@@ -192,16 +192,21 @@ describe.runIf(process.env.CI !== undefined)("a session that needs the user", ()
     await waitFor(() => sidebar.has('[data-testid="waiting-allow"]'), {
       what: "the popover, with Allow",
     });
+    // The whole prompt, as the session shows it.
     expect(
       await app.driver.execute<string | null>(
-        `return document.querySelector('[data-testid="waiting-request-detail"]')?.textContent ?? null;`,
+        `return document.querySelector('[data-testid="waiting-request"]')?.textContent ?? null;`,
       ),
-    ).toBe("pnpm test e2e");
+    ).toContain("pnpm test e2e");
     // Opening the popover answered nothing.
     expect(
       (await terminal.lines(40)).some((line) => line.includes(`FAKE-CLAUDE-${id}:ANSWER`)),
     ).toBe(false);
 
+    // Allow arms itself a moment after the popover opens.
+    await waitFor(() => sidebar.has('[data-testid="waiting-allow"]:not([disabled])'), {
+      what: "Allow to arm itself",
+    });
     await sidebar.click('[data-testid="waiting-allow"]');
     // The key Claude Code's prompt takes for "1. Yes".
     await terminal.waitForExactLine(`FAKE-CLAUDE-${id}:ANSWER:31`);

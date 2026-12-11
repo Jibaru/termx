@@ -268,7 +268,7 @@ describe("links and the preview", () => {
     await waitFor(
       () =>
         app.driver.execute<boolean>(
-          `const button = document.querySelector('[data-testid="pane-changes"]');
+          `const button = document.querySelector('[data-testid="toolbar-changes"]');
            if (!button) return false;
            button.click();
            return true;`,

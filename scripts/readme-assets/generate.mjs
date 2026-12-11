@@ -229,6 +229,7 @@ const TARGETS = {
       await page.waitForTimeout(1500);
       await click(page, page.locator("[data-testid='attention-island-button']"));
       await page.waitForTimeout(1600);
+      await page.locator("[data-testid='waiting-allow']:not([disabled])").waitFor();
       await click(page, page.locator("[data-testid='waiting-allow']"));
       await page.waitForTimeout(1600);
       await press(page, "Shift+Meta+KeyG", ["⇧", "⌘", "G"], "Changes");
@@ -251,6 +252,7 @@ const TARGETS = {
       await page.waitForTimeout(1400);
       await click(page, page.locator("[data-testid='attention-island-button']"));
       await page.waitForTimeout(1400);
+      await page.locator("[data-testid='waiting-allow']:not([disabled])").waitFor();
       await click(page, page.locator("[data-testid='waiting-allow']"));
       await page.waitForTimeout(1400);
       await press(page, "Shift+Meta+KeyA", ["⇧", "⌘", "A"], "Go to the session waiting longest");
