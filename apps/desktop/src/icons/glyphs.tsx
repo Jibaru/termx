@@ -295,3 +295,41 @@ export function UpdateIcon(props: GlyphProps) {
     </Glyph>
   );
 }
+
+/** One pane: the window frame alone, for the layout control. */
+export function SinglePaneIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="single-pane" {...props}>
+      {WINDOW}
+    </Glyph>
+  );
+}
+
+/** The activity inbox: a tray. */
+export function InboxIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="inbox" {...props}>
+      <path d="M1.65 9h3.4l.9 1.7h4.1l.9-1.7h3.4" />
+      <path d="M3.6 3.15h8.8l1.95 5.85v3.1a1.25 1.25 0 0 1-1.25 1.25H2.9a1.25 1.25 0 0 1-1.25-1.25V9Z" />
+    </Glyph>
+  );
+}
+
+/** A plus in a circle: something new, at the bottom of a list. */
+export function PlusCircleIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="plus-circle" {...props}>
+      <circle cx="8" cy="8" r="6.35" />
+      <path d="M8 5.2v5.6M5.2 8h5.6" />
+    </Glyph>
+  );
+}
+
+/** A small chevron pointing down: what a pull-down button opens. */
+export function ChevronDownIcon(props: GlyphProps) {
+  return (
+    <Glyph shape="chevron-down" {...props}>
+      <path d="m3.5 6 4.5 4.5L12.5 6" />
+    </Glyph>
+  );
+}

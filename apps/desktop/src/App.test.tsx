@@ -109,8 +109,8 @@ describe("the sidebar", () => {
     expect(rowTitles()).toEqual(["API shell", "Fix the login", "Review", "npm run dev"]);
     const background = screen.getByTestId("background-group");
     expect(within(background).getByText("npm run dev")).toBeInTheDocument();
-    // In the background section a row names its project.
-    expect(within(background).getByText("app")).toBeInTheDocument();
+    // In the background section a row names its project, in its tooltip.
+    expect(within(background).getByTestId("session-row").title).toMatch(/^npm run dev · app · /);
   });
 
   it("shows what each row needs to be told apart", async () => {
@@ -144,15 +144,18 @@ describe("the sidebar", () => {
     );
 
     const first = row("s-1");
-    expect(within(first).getByText(/A long title/)).toHaveAttribute(
+    // One line: the branch, the worktree and the time are in the tooltip
+    // (and the time at the end of the row, on hover).
+    expect(first).toHaveAttribute(
       "title",
-      "A long title that the sidebar wraps on two lines rather than cutting short",
+      "A long title that the sidebar wraps on two lines rather than cutting short · ⎇ feature/sidebar · worktree termx-sidebar · active 5 minutes ago",
     );
-    expect(within(first).getByText("feature/sidebar")).toBeInTheDocument();
-    expect(within(first).getByTestId("worktree-marker")).toHaveTextContent("termx-sidebar");
+    expect(first).not.toHaveAttribute("data-tall");
+    expect(first.getAttribute("aria-label")).toContain("branch feature/sidebar");
+    expect(first.getAttribute("aria-label")).toContain("worktree termx-sidebar");
     // A running session says so in its glyph, not in a "Running" on every row.
     expect(within(first).queryByTestId("session-status")).toBeNull();
-    expect(within(first).getByText("5m")).toBeInTheDocument();
+    expect(within(first).getByText("5m")).toHaveClass("row-time");
     // An idle Claude Code session leads with nothing: no brand mark on every row.
     expect(within(first).getByTestId("agent-slot")).toBeEmptyDOMElement();
     expect(first.querySelector(".kind-claude")).toBeNull();
@@ -166,8 +169,10 @@ describe("the sidebar", () => {
       "Your shell profile did not run the command",
     );
     expect(within(row("s-5")).getByTestId("session-status")).toHaveTextContent(
-      "Exited with code 3",
+      /^Exited with code 3 · /,
     );
+    // A session that failed grows a second line; the others keep one.
+    for (const id of ["s-2", "s-3", "s-4", "s-5"]) expect(row(id)).toHaveAttribute("data-tall");
   });
 
   it("shows each state as an icon of its own shape, not a coloured dot", async () => {
