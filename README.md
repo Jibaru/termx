@@ -391,7 +391,7 @@ characters (á, ñ, @, [ …). The bindings of the window can be changed in
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/assets/readme/settings-dark.png">
-  <img src="docs/assets/readme/settings-light.png" alt="The settings of termx, in the manner of System Settings: a search field and the sections on the left, the Theme page on the right" width="720">
+  <img src="docs/assets/readme/settings-light.png" alt="The settings of termx, in the manner of System Settings: a search field and the sections on the left, the Theme page on the right" width="100%">
 </picture>
 
 Everything works without configuring anything. To change the theme, the font,

@@ -457,17 +457,10 @@ async function windowStills(browser, url, theme, suffix) {
   await page.keyboard.press("Escape");
   await page.waitForTimeout(400);
 
-  // The settings, with a little of the window around them.
+  // The settings, over the window.
   await page.keyboard.press("Meta+Comma");
   await page.waitForTimeout(800);
-  const settings = await app.locator(".modal").boundingBox();
-  if (!settings) throw new Error("the settings did not open");
-  await still(page, `settings-${suffix}`, {
-    x: settings.x - ORIGIN.x - 32,
-    y: settings.y - ORIGIN.y - 32,
-    width: settings.width + 64,
-    height: settings.height + 64,
-  });
+  await still(page, `settings-${suffix}`, WINDOW_SHOT);
   await page.close();
 }
 
