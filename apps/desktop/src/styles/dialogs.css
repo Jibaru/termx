@@ -19,11 +19,9 @@
      it draws (docs/window-appearance.md). */
 
 :root {
-  /* The panel material: the raised surface, nearly opaque. The secondary
-     label keeps its contrast: 96% of the surface is within a few
-     hundredths of the surface itself, over the terminal or the material
-     of the sidebar. */
-  --panel-bg: var(--popover-bg);
+  /* The panel material: the raised surface, opaque, so that no text of a
+     terminal shows through a dialog, a panel or a menu. */
+  --panel-bg: var(--color-surface-raised);
   --panel-highlight: inset 0 0.5px 0 rgb(255 255 255 / 9%);
   --panel-shadow: var(--panel-highlight), var(--shadow-overlay);
   --keycap-bg: rgba(var(--color-text-rgb), 0.1);
@@ -32,7 +30,13 @@
   --group-edge: rgba(var(--color-text-rgb), 0.07);
   --backdrop-alert: rgb(0 0 0 / 38%);
   --backdrop-panel: rgb(0 0 0 / 18%);
-  --switch-off: rgba(var(--color-text-rgb), 0.16);
+  /* The switch: opaque palette roles, 3:1 or more for the track against
+     its group and for the knob against the track, on and off, in both
+     built-in themes (palette.test.ts). On, a step of the accent towards
+     its strong variant: light enough against the group, dark enough under
+     the white knob. */
+  --switch-off: var(--color-indicator);
+  --switch-on: color-mix(in srgb, var(--color-accent) 85%, var(--color-accent-strong));
   --switch-knob: #ffffff;
   --selection-pill: var(--color-accent-strong);
 }
@@ -45,7 +49,6 @@
   --keycap-edge: rgb(0 0 0 / 10%);
   --backdrop-alert: rgb(0 0 0 / 18%);
   --backdrop-panel: rgb(0 0 0 / 6%);
-  --switch-off: rgb(0 0 0 / 12%);
 }
 
 /* --- The backdrop and the frame of a dialog ---------------------------- */
@@ -598,6 +601,13 @@
   cursor: default;
 }
 
+/* The chosen section is an accent pill: the ring of a filled control,
+   inside it, rather than the halo, which the pill would swallow. */
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--focus-ring-on-fill);
+  outline-offset: -4px;
+}
+
 .settings-nav-item:hover {
   background-color: var(--fill-1);
 }
@@ -859,16 +869,18 @@
 }
 
 .switch:checked {
-  background-color: var(--color-accent-strong);
+  background-color: var(--switch-on);
 }
 
 .switch:checked::before {
   translate: 14px 0;
 }
 
+/* Outside the track, with a gap: the halo is the accent, as the track is
+   when on. */
 .switch:focus-visible {
   outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: 0;
+  outline-offset: 2px;
 }
 
 /* A pop-up button: a bezel with the value and the up-and-down chevrons. */
@@ -1033,9 +1045,10 @@
   box-shadow: 0 0 0 2.5px var(--color-accent);
 }
 
-.theme-option:focus-within .theme-tile {
+/* Outside the accent edge of the chosen tile, with a gap. */
+.theme-option input:focus-visible + .theme-tile {
   outline: var(--focus-ring-width) solid var(--focus-ring);
-  outline-offset: 2px;
+  outline-offset: 4px;
 }
 
 .theme-option input:disabled ~ .theme-name {
@@ -1145,7 +1158,8 @@
 }
 
 .binding-chord[data-none] {
-  color: var(--label-3);
+  color: var(--label-2);
+  font-style: italic;
 }
 
 .binding-actions {
@@ -1488,4 +1502,56 @@
 .send-request-actions {
   gap: var(--space-3);
   margin-top: var(--space-4);
+}
+
+/* --- Windows High Contrast ------------------------------------------------
+   The system colours replace the palette: the switch, the segmented control,
+   the selections and the focus ring keep a shape of their own. */
+@media (forced-colors: active) {
+  .switch {
+    border: 1px solid CanvasText;
+    background-color: Canvas;
+    forced-color-adjust: none;
+  }
+
+  .switch::before {
+    top: 1px;
+    left: 1px;
+    background-color: CanvasText;
+    box-shadow: none;
+  }
+
+  .switch:checked {
+    background-color: Highlight;
+  }
+
+  .switch:checked::before {
+    background-color: HighlightText;
+  }
+
+  .segmented {
+    border: 1px solid CanvasText;
+  }
+
+  .form-segment[data-checked],
+  .panel-row[aria-selected="true"],
+  .menu-item:focus,
+  .settings-nav-item[aria-current="page"] {
+    background-color: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+
+  .modal,
+  .menu,
+  .popover,
+  .toast,
+  .hover-card {
+    border: 1px solid CanvasText;
+  }
+
+  :focus-visible,
+  .theme-option input:focus-visible + .theme-tile {
+    outline-color: Highlight;
+  }
 }

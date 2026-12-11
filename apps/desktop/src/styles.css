@@ -93,7 +93,7 @@
   /* The focus ring of everything else: a soft halo of the accent, as in
      macOS, opaque enough to keep 3:1 against the surfaces it is drawn on
      (palette.test.ts). */
-  --focus-ring-alpha: 0.75;
+  --focus-ring-alpha: 0.8;
   --focus-ring: rgba(var(--color-accent-rgb), var(--focus-ring-alpha));
   --focus-ring-width: 3px;
 
