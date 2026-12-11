@@ -4,6 +4,182 @@ All notable changes to termx are documented in this file. It is generated
 from the change files in `.changeset/` when a release is cut, so do not edit
 it by hand. See [CONTRIBUTING.md](CONTRIBUTING.md#changelog-and-commits).
 
+## 0.3.0 (2026-12-11)
+
+### Features
+
+#### Floating panels, a System Settings window, and macOS menus and alerts
+
+Everything that opens over the window takes the Graphite design:
+
+- **Command palette and activity.** Floating panels, as Spotlight: a large
+  search field, the results in groups under small headers (commands and
+  sessions; what needs you, what failed, what is done, what works), the
+  selection a blue pill, the key of each command, and of each of the first
+  nine sessions, at the end of its row, and a bar at the bottom with the
+  keys of the actions ("↵ Run · ⌘↵ Change Shortcut · esc Close"). The
+  activity can now be searched: type a few words of the title, the project or
+  the message of a session.
+- **Settings.** A window in the manner of System Settings: the sections in a
+  list with a glyph each, a search above them that finds any option, and on
+  the right the options in rounded groups, each with its control: a switch, a
+  pop-up button, a segmented control for two or three choices, a field with a
+  stepper for numbers.
+- **Alerts.** A concise title and text, the buttons at the bottom right, the
+  default one blue and a destructive one red.
+- **Menus.** Rows highlighted in blue under the pointer, the shortcuts on the
+  right, separators between groups and before Close.
+- **Toasts and the hover card.** The undo toast is a capsule at the bottom,
+  and the card shown over a path shares the material of the menus.
+- **Focus.** The focus ring is a soft blue halo, as in macOS, visible at 3:1
+  or more on every surface.
+
+#### A source-list sidebar, a unified toolbar and the attention island
+
+The window takes the Graphite design:
+
+- **Sidebar.** One line per session, with its glyph and its title. A session
+  that needs you, or that failed, grows a second line that says why in
+  termx's words ("Wants to run `pnpm test auth` · now", "Exited with code 1 ·
+  25m"). The branch, the worktree and the last activity are in the tooltip and
+  the header of the pane. Project headers are small and collapsible, and a
+  collapsed project counts the sessions that need you. The selection is a
+  rounded pill that turns grey while another window has the focus. **New
+  Session** is at the bottom. Hold <kbd>Cmd</kbd> (<kbd>Ctrl</kbd> elsewhere)
+  to see the key of each of the first nine sessions.
+- **Toolbar.** Above the terminals: the title of the focused session with its
+  project and branch, a "+" pull-down to start sessions, the layout as a
+  segmented control (one pane, split right, split down), the preview pane and
+  the activity.
+- **Attention island.** The "Needs you" box is gone: the toolbar names the
+  session that has waited longest and what it wants, with a count of the
+  others. Click it for the list of all of them, where a permission prompt of
+  Claude Code can be answered with **Allow**, **Always Allow…** or **Deny**.
+  termx reads the prompt from the screen of the session and types the key of
+  the option you chose, only if the prompt is still the one shown; see
+  `docs/claude-code.md`.
+
+#### One glyph per session says what it is doing
+
+Each session in the sidebar and in the header of its pane now leads with one
+glyph that carries its whole state, in place of the coloured chips
+("Working", "Needs permission · 3m") and the "Running" on every row:
+
+- **Working**: a dotted circle with a sweep that turns. When the program
+  reports a progress (`OSC 9;4`, or the `progress` of `OSC 7501`), a progress
+  ring that fills instead.
+- **Done**: a filled check, in the accent colour, until you look at the
+  session; then a grey check.
+- **Needs permission**: a filled triangle with an exclamation mark.
+- **Waiting for input**: a speech bubble with a question mark.
+- **Needs sign-in**: a padlock.
+- **Error, failed, or exited with an error**: a red octagon with a cross.
+- **Idle**: nothing for Claude Code; a shell shows a terminal and a
+  background command its arrows, both grey.
+
+Each state has a shape of its own, so it reads without its colour, and its
+name and how long it has been so are in the tooltip and read by screen
+readers. A change of state cross-fades in a fifth of a second; with reduced
+motion the glyphs keep still. A session whose process does not run still
+says so in words ("Exited with code 1", "Not running").
+
+The Claude Code spark is gone from the rows: a Claude Code session is drawn as
+a window with a prompt and a sparkle where a kind is shown. The icons of the toolbar,
+the footer and the menus are redrawn with one stroke weight and one corner
+radius, in the manner of SF Symbols.
+
+#### A calmer look: graphite colours, the system font and fewer lines
+
+The window is now neutral graphite with a single accent, blue. Amber means a
+session needs you and red that something failed; nothing else in the window
+is coloured, and the colours of the terminal are left to what programs print.
+Running, working and done now share the accent blue (the `success` and `info`
+roles), while diffs stay green and red.
+The built-in termx-dark and termx-light themes have the new colours; your own
+themes keep working, and every colour they leave out comes from the new
+built-in theme of the same appearance.
+
+The window uses the font of the system on macOS (SF Pro) and Inter, which
+termx now bundles, on Windows and Linux. Monospace is kept for paths,
+branches, commands and code; times and counts use tabular figures. The
+terminal uses SF Mono on macOS and the bundled JetBrains Mono on Windows and
+Linux when `font.family` is empty, which is now its default. A font you set
+in `font.family` still comes first. The default used to be MesloLGS NF: if
+your prompt is drawn for it (Powerlevel10k and the like), set
+`font.family = "MesloLGS NF"` to keep the old look.
+
+Areas are told apart by their surfaces rather than by borders, and spacing,
+corners, text sizes and the speed of transitions follow one scale. With
+"reduce motion" turned on in the system, nothing moves.
+
+#### A window that looks like the system's: the sidebar material on macOS, Mica on Windows 11
+
+On macOS the window has no title bar strip any more: the traffic lights sit in
+the top of the sidebar, and the sidebar shows the sidebar material of macOS
+behind it, as in Finder and Mail. It turns grey while another window is active,
+and so does the selected session. The strip above the terminals and the top of
+the sidebar move the window; a double click there zooms, minimises or does
+nothing, as **Desktop & Dock** says. **Reduce transparency** and **Increase
+contrast** turn the material off, at once.
+
+On Windows 11 the window has Mica behind it, and keeps the title bar of
+Windows with its caption buttons and snap layouts. Windows 10 and Linux stay
+opaque, as before. The terminals are always painted on an opaque plane, on
+every platform.
+
+The window now takes the appearance of the theme, light or dark, and follows
+the system with `theme = "system"`.
+
+The window appears only once it is painted, in the colours of its theme,
+with no flash of another colour at launch. In full screen on macOS, the room
+for the traffic lights goes away.
+
+See
+[Window appearance](https://github.com/Jibaru/termx/blob/main/docs/window-appearance.md).
+
+#### Undo closing a session, go back and forward between sessions, and a command palette
+
+Closing a session shows a toast, **Session closed — Undo**. For a minute,
+**Undo** or Option+Cmd+T (Ctrl+Shift+Z on Windows and Linux) reopens the
+sessions closed last, up to ten, one at a time: each comes back to its place in
+the sidebar with its name, folder and kind. The process still ends when you
+close a session. Claude Code and a shell start again at once, under the rules
+of a restored session: Claude Code carries on with its conversation and
+replays only its safe launch flags, a shell starts in the same folder. A
+background command comes back waiting for Enter, as after a restart.
+
+Cmd+[ and Cmd+] (Alt+Shift+Left and Alt+Shift+Right on Windows and Linux) go
+back and forward through the sessions you focused, like a browser, skipping
+those closed since. Alt+Left, Alt+Right and Ctrl+- are left to the terminal:
+shells and Claude Code use them.
+
+Shift+Cmd+P (Ctrl+Shift+P) opens a command palette: type a few letters to find any
+command, shown with its shortcut, or any session to go to it. On a command,
+Cmd+Enter (Ctrl+Enter) records a new shortcut for it; if another command has
+that shortcut, choose **Swap** or **Cancel**. The change is written to
+`config.toml` like the settings write it and applies at once.
+
+Cmd+K (Ctrl+Shift+K on Windows and Linux) clears the screen and the
+scrollback of the terminal, as in Terminal.app, iTerm2 and Konsole.
+
+**Show or hide the preview moves** to Option+Cmd+P (Ctrl+Shift+Y on Windows and
+Linux): its old chord opens the palette. A `config.toml` that already gives one
+of the new default chords to another action stays valid: its chord wins, and
+the new action is left without a key, with a warning.
+
+The new shortcuts can be changed in `[keybindings]` (`reopen_closed_session`,
+`focus_back`, `focus_forward`, `open_command_palette`, `clear_scrollback`), in
+the settings and from the palette itself.
+
+### Fixes
+
+#### A change that could not be saved is no longer shown as saved
+
+When saving the workspace failed (a full disk, a folder that cannot be
+written), a save that had started just before could finish last and mark the
+workspace as saved again, although the latest change was not on disk. Saves
+now run one at a time, so the state shown is always that of the latest save.
+
 ## 0.2.0 (2026-12-04)
 
 ### Features
