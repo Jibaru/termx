@@ -1,0 +1,190 @@
+<!doctype html>
+<!--
+  A macOS desktop for the README pictures: a wallpaper, and on it the window
+  of termx with its rounded corners, its shadow and its traffic lights, with
+  the real frontend (demo.html) inside. Headless Chromium cannot draw the
+  Liquid Glass of macOS (NSGlassEffectView), so this page puts a blurred,
+  lightly frosted copy of the wallpaper where the frontend reports the
+  sidebar to be (`window_set_glass_frame`), behind the transparent sidebar.
+
+  frame.html?theme=termx-dark|termx-light&layout=single|split&w=1360&h=830
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>termx</title>
+    <style>
+      :root {
+        --w: 1280px;
+        --h: 800px;
+        --radius: 20px;
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+        overflow: hidden;
+      }
+      /* A wallpaper in the manner of the macOS 26 ones: soft light over a deep
+         field, so that the glass of the sidebar has something to show. */
+      body {
+        display: grid;
+        place-items: center;
+        background:
+          radial-gradient(42% 55% at 8% 12%, #6a4bc4 0%, transparent 70%),
+          radial-gradient(38% 50% at 95% 6%, #1d7f96 0%, transparent 70%),
+          radial-gradient(55% 60% at 70% 105%, #8a3a5e 0%, transparent 70%),
+          radial-gradient(40% 45% at 18% 92%, #23407e 0%, transparent 70%),
+          linear-gradient(160deg, #1b1533 0%, #0c1020 55%, #160f1f 100%);
+      }
+      :root[data-appearance="light"] {
+        color-scheme: light;
+      }
+      :root[data-appearance="light"] body {
+        background:
+          radial-gradient(42% 55% at 8% 12%, #f6c7ae 0%, transparent 70%),
+          radial-gradient(38% 50% at 95% 6%, #a9d2f5 0%, transparent 70%),
+          radial-gradient(55% 60% at 70% 105%, #d6c1f2 0%, transparent 70%),
+          radial-gradient(40% 45% at 18% 92%, #b5e3d8 0%, transparent 70%),
+          linear-gradient(160deg, #efe6f4 0%, #e6eef8 55%, #f3e9ef 100%);
+      }
+      .window {
+        position: relative;
+        width: var(--w);
+        height: var(--h);
+        border-radius: var(--radius);
+        overflow: hidden;
+        box-shadow:
+          0 0 0 0.5px rgb(0 0 0 / 85%),
+          0 28px 70px rgb(0 0 0 / 55%),
+          0 8px 22px rgb(0 0 0 / 35%);
+      }
+      :root[data-appearance="light"] .window {
+        box-shadow:
+          0 0 0 0.5px rgb(0 0 0 / 22%),
+          0 28px 70px rgb(40 30 70 / 28%),
+          0 8px 22px rgb(40 30 70 / 16%);
+      }
+      /* The light edge macOS draws inside a dark window. */
+      .window::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        z-index: 5;
+        border-radius: inherit;
+        box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 16%);
+        pointer-events: none;
+      }
+      :root[data-appearance="light"] .window::after {
+        box-shadow: inset 0 0 0 0.5px rgb(255 255 255 / 50%);
+      }
+      /* The glass behind the sidebar: the wallpaper behind the window,
+         blurred, brightened and frosted, with the light rim of Liquid Glass. */
+      .glass {
+        position: absolute;
+        z-index: 0;
+        left: 8px;
+        top: 8px;
+        width: 272px;
+        height: calc(var(--h) - 16px);
+        border-radius: 12px;
+        backdrop-filter: blur(36px) saturate(135%);
+        background: linear-gradient(
+          165deg,
+          rgb(44 44 52 / 46%) 0%,
+          rgb(30 30 38 / 56%) 45%,
+          rgb(34 34 42 / 50%) 100%
+        );
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 18%),
+          inset 0 0 0 0.5px rgb(255 255 255 / 12%),
+          0 10px 30px rgb(0 0 0 / 35%);
+      }
+      :root[data-appearance="light"] .glass {
+        backdrop-filter: blur(36px) saturate(140%) brightness(1.03);
+        background: linear-gradient(
+          165deg,
+          rgb(255 255 255 / 52%) 0%,
+          rgb(255 255 255 / 38%) 45%,
+          rgb(255 255 255 / 46%) 100%
+        );
+        box-shadow:
+          inset 0 1px 0 rgb(255 255 255 / 80%),
+          inset 0 0 0 0.5px rgb(255 255 255 / 60%),
+          0 10px 30px rgb(40 30 70 / 14%);
+      }
+      iframe {
+        position: absolute;
+        inset: 0;
+        z-index: 1;
+        width: 100%;
+        height: 100%;
+        border: 0;
+        background: transparent;
+        color-scheme: dark;
+      }
+      :root[data-appearance="light"] iframe {
+        color-scheme: light;
+      }
+      .traffic {
+        position: absolute;
+        z-index: 4;
+        left: 20px;
+        top: 24px;
+        display: flex;
+        gap: 8px;
+        pointer-events: none;
+      }
+      .traffic i {
+        display: block;
+        width: 12px;
+        height: 12px;
+        border-radius: 50%;
+        box-shadow: inset 0 0 0 0.5px rgb(0 0 0 / 22%);
+      }
+      .traffic i:nth-child(1) {
+        background: #ff5f57;
+      }
+      .traffic i:nth-child(2) {
+        background: #febc2e;
+      }
+      .traffic i:nth-child(3) {
+        background: #28c840;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="window">
+      <div class="glass" hidden></div>
+      <iframe title="termx" allowtransparency="true"></iframe>
+      <div class="traffic"><i></i><i></i><i></i></div>
+    </div>
+    <script>
+      const params = new URLSearchParams(location.search);
+      const theme = params.get("theme") ?? "termx-dark";
+      const root = document.documentElement;
+      root.dataset.appearance = theme === "termx-light" ? "light" : "dark";
+      root.style.setProperty("--w", `${params.get("w") ?? 1280}px`);
+      root.style.setProperty("--h", `${params.get("h") ?? 800}px`);
+      const glass = document.querySelector(".glass");
+      window.addEventListener("message", (event) => {
+        const frame = event.data?.glassFrame;
+        if (frame === undefined) return;
+        glass.hidden = frame === null;
+        if (!frame) return;
+        Object.assign(glass.style, {
+          left: `${frame.x}px`,
+          top: `${frame.y}px`,
+          width: `${frame.width}px`,
+          height: `${frame.height}px`,
+        });
+      });
+      const inner = new URLSearchParams({ theme, layout: params.get("layout") ?? "single" });
+      document.querySelector("iframe").src = `demo.html?${inner.toString()}`;
+    </script>
+  </body>
+</html>

@@ -169,9 +169,18 @@ nothing of yours is read. Regenerate them after a change to the window:
 
 ```sh
 pnpm --filter @termx/readme-assets exec playwright install chromium   # once
-pnpm readme:assets              # everything
-pnpm readme:assets hero         # one: hero, attention, preview, stills, banner
+pnpm readme:assets              # everything but the banner
+pnpm readme:assets hero         # one: hero, island, attention, preview, stills, banner
 ```
+
+The window is shown as on macOS 26 (`scripts/readme-assets/demo/frame.html`):
+a wallpaper, the window frame with its traffic lights, and the attributes of
+the macOS window (`data-platform="macos"`, `data-titlebar="overlay"`,
+`data-material="vibrant"`). Chromium cannot draw Liquid Glass, so the page
+puts a blurred copy of the wallpaper behind the transparent sidebar instead.
+Run it on a Mac, which has the fonts of the window (SF Pro and SF Mono). The
+stills are made in the dark and the light theme, for the `<picture>` elements
+of the README.
 
 It needs `ffmpeg` on the `PATH`. The sessions, the terminal output and the
 diffs are in `scripts/readme-assets/demo/fixture.ts`; what each recording
