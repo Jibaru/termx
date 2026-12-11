@@ -13,6 +13,7 @@ import { Workbench } from "../workspace/workbench";
 import { type WorkspaceBackend, WorkspaceStore } from "../workspace/workspaceStore";
 import { fakeClaude } from "./fakeClaude";
 import { defaultView, fakeConfig } from "./fakeConfig";
+import { fakePermissions } from "./fakePermissions";
 import { fakePreview } from "./fakePreview";
 import { recordIPC } from "./ipcRecorder";
 import { settle } from "./terminalHarness";
@@ -184,6 +185,8 @@ export async function renderApp(
     preview?: ReturnType<typeof fakePreview>;
     /** The commands about updates; none when omitted. */
     updates?: UpdatesBackend;
+    /** The screens permission prompts are read from; empty when omitted. */
+    permissions?: ReturnType<typeof fakePermissions>;
   } = {},
 ) {
   const ipc = recordIPC((command) => (command === "core_version" ? "0.0.0" : undefined));
@@ -192,6 +195,7 @@ export async function renderApp(
   const claude = options.claude ?? fakeClaude();
   const config = options.config ?? fakeConfig(defaultView(options.platform ?? "linux"));
   const preview = options.preview ?? fakePreview();
+  const permissions = options.permissions ?? fakePermissions();
   const workbench = new Workbench(new WorkspaceStore(fake.backend), terminals.store, {
     claude: claude.backend,
     focus: options.focus ?? manualFocusSource(),
@@ -199,6 +203,7 @@ export async function renderApp(
     preview: preview.backend,
     platform: options.platform ?? "linux",
     updates: options.updates,
+    permissions: permissions.target,
   });
   const view = render(
     <App
@@ -238,6 +243,7 @@ export async function renderApp(
     config,
     editConfig,
     preview,
+    permissions,
   };
 }
 

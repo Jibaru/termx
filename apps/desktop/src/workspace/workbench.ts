@@ -1,6 +1,14 @@
 import { type ActivityFilter, nextFilter } from "../attention/activity";
 import { attentionQueue } from "../attention/agent";
 import { AttentionMonitor } from "../attention/monitor";
+import {
+  answerPrompt,
+  type AnswerResult,
+  type PermissionChoice,
+  type PermissionPrompt,
+  type PermissionTarget,
+  readPrompt,
+} from "../attention/permissionPrompt";
 import { NotificationPermissionStore } from "../attention/notificationPermission";
 import { AlertPrefs } from "../attention/alertPrefs";
 import { type ClaudeBackend, NO_CLAUDE } from "../claude/backend";
@@ -148,6 +156,11 @@ export interface WorkbenchOptions {
   platform?: Platform;
   /** The commands about updates of termx; none when omitted. */
   updates?: UpdatesBackend;
+  /**
+   * Where permission prompts are read and answered; the screens and the
+   * keyboards of the terminals when omitted.
+   */
+  permissions?: PermissionTarget;
 }
 
 export class Workbench {
@@ -185,6 +198,8 @@ export class Workbench {
   private navigating: { id: SessionId; at: number } | null = null;
   /** The sessions closed here lately, the last one last: see `reopenClosed`. */
   private recentlyClosed: { id: SessionId; background: boolean }[] = [];
+  /** Where permission prompts are read and answered. */
+  private readonly permissions: PermissionTarget;
 
   constructor(
     readonly workspace: WorkspaceStore,
@@ -224,6 +239,10 @@ export class Workbench {
     followHover();
     this.links = { resolver, openPath: this.openPath, hover: this.hover };
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
+    this.permissions = options.permissions ?? {
+      screen: (session) => terminals.get(session.id)?.screenLines() ?? null,
+      type: (session, keys) => terminals.get(session.id)?.typeKeys(keys) ?? false,
+    };
     terminals.setLinkHost(this.links);
     // Every session that gets the focus, whatever moved it there.
     workspace.subscribe(() => {
@@ -833,6 +852,44 @@ export class Workbench {
         return;
       }
     }
+  };
+
+  /**
+   * The permission prompt `id` shows, when the window may answer it (see
+   * `attention/permissionPrompt.ts`), or `null`.
+   */
+  permissionPrompt = (id: SessionId): PermissionPrompt | null => {
+    const session = this.session(id);
+    return session ? readPrompt(session, this.permissions) : null;
+  };
+
+  /**
+   * Answers the permission prompt of `id` with `choice`: only if the
+   * prompt on screen is still `expected`, the one the user was shown.
+   * Otherwise nothing is typed, the session is brought to the front and
+   * the user is told why. Called from a click or Enter, never on its own.
+   */
+  answerPermission = async (
+    id: SessionId,
+    expected: PermissionPrompt,
+    choice: PermissionChoice,
+  ): Promise<AnswerResult> => {
+    const session = this.session(id);
+    const result: AnswerResult = session
+      ? answerPrompt(session, expected, choice, this.permissions)
+      : "unavailable";
+    if (result === "sent") {
+      const option = expected.options.find((each) => each.choice === choice);
+      this.announce(`Answered “${option?.label ?? choice}” in ${session?.title ?? "the session"}.`);
+      return result;
+    }
+    this.hint(
+      result === "changed"
+        ? "The prompt changed. Nothing was sent: answer it in the session."
+        : "That session no longer waits for this permission. Nothing was sent.",
+    );
+    if (session) await this.activate(id);
+    return result;
   };
 
   /**
