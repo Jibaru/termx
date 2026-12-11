@@ -218,9 +218,10 @@ attention island in the middle of the toolbar names it and what it wants
 ("wants to run `pnpm test auth`"), and its row in the sidebar grows a second
 line that says so. The island shows the session that has waited longest, with
 a count of the others; click it for the list of all of them. For a permission
-prompt of Claude Code, the list shows the command and offers **Deny**,
+prompt of Claude Code, the list shows the whole prompt and offers **Deny**,
 **Always Allow…** and **Allow**: termx types the key of that option into the
-session, as you would, and only if the prompt on screen is still the one shown.
+session, as you would, and only if the prompt on screen is still the one shown
+(see [the attention island](docs/claude-code.md#the-attention-island)).
 <kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>A</kbd>
 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>A</kbd>) goes to the session; pressed
 again, to the next.
