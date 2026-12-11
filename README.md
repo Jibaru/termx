@@ -245,7 +245,9 @@ many, and a click on it shows everything. **Activity**
 (<kbd>Shift</kbd>+<kbd>Cmd</kbd>+<kbd>I</kbd> or
 <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) lists in one place what needs
 you, what failed, what finished unseen and what reports its progress, kept up
-to date; the arrows move, <kbd>Enter</kbd> opens the session.
+to date and grouped by what each wants; type a few words to find a session by
+its title, project or message, the arrows move, <kbd>Enter</kbd> opens the
+session.
 
 ### Files and diffs, next to the terminal
 
@@ -361,8 +363,9 @@ characters (á, ñ, @, [ …). The bindings of the window can be changed in
 
 Everything works without configuring anything. To change the theme, the font,
 the terminal, the shell, the key bindings or the alerts, open
-**Settings…** (<kbd>Cmd</kbd>+<kbd>,</kbd> or <kbd>Ctrl</kbd>+<kbd>,</kbd>) or
-edit `config.toml` in any editor. Both change the same file, and a change
+**Settings…** (<kbd>Cmd</kbd>+<kbd>,</kbd> or <kbd>Ctrl</kbd>+<kbd>,</kbd>),
+where the search above the sections finds any option, or edit `config.toml` in
+any editor. Both change the same file, and a change
 applies as soon as it is saved, without a restart.
 
 | Platform     | File                                                  |
