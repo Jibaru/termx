@@ -1115,6 +1115,11 @@ body {
   font-size: var(--text-sm);
 }
 
+/* The changes an install or removal of the plugin makes, as the setup dialog lists them. */
+.skill-request .claude-changes {
+  margin: 0 0 var(--space-2);
+}
+
 .notice {
   display: flex;
   align-items: flex-start;

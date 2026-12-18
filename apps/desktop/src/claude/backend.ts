@@ -23,6 +23,9 @@ export interface ClaudeBackend {
   onSessionSendRequested: typeof ipc.onSessionSendRequested;
   onSessionSendEnded: typeof ipc.onSessionSendEnded;
   answerSessionSend: typeof ipc.answerSessionSend;
+  onSkillSetupRequested: typeof ipc.onSkillSetupRequested;
+  onSkillSetupEnded: typeof ipc.onSkillSetupEnded;
+  answerSkillSetup: typeof ipc.answerSkillSetup;
   mcpApproval: typeof ipc.mcpApproval;
   mcpConfirm: typeof ipc.mcpConfirm;
 }
@@ -48,6 +51,9 @@ export const NO_CLAUDE: ClaudeBackend = {
   onSessionSendRequested: () => Promise.resolve(() => undefined),
   onSessionSendEnded: () => Promise.resolve(() => undefined),
   answerSessionSend: () => Promise.resolve(false),
+  onSkillSetupRequested: () => Promise.resolve(() => undefined),
+  onSkillSetupEnded: () => Promise.resolve(() => undefined),
+  answerSkillSetup: () => Promise.resolve(false),
   mcpApproval: () => Promise.resolve({ allowSend: false, readAll: false }),
   mcpConfirm: () => Promise.resolve(false),
 };
@@ -82,6 +88,9 @@ export const TAURI_CLAUDE: ClaudeBackend = {
   onSessionSendRequested: ipc.onSessionSendRequested,
   onSessionSendEnded: ipc.onSessionSendEnded,
   answerSessionSend: ipc.answerSessionSend,
+  onSkillSetupRequested: ipc.onSkillSetupRequested,
+  onSkillSetupEnded: ipc.onSkillSetupEnded,
+  answerSkillSetup: ipc.answerSkillSetup,
   mcpApproval: ipc.mcpApproval,
   mcpConfirm: ipc.mcpConfirm,
 };

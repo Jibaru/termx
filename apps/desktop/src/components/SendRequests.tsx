@@ -1,8 +1,9 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
 
-import type { PendingSend } from "../claude/sendRequests";
+import type { PendingSend, PendingSkillSetup } from "../claude/sendRequests";
 import { ARMING_DELAY_MS, useArmed } from "../lib/useArmed";
 import { useWorkbench } from "../workspace/context";
+import { ClaudeChanges } from "./ClaudeIntegration";
 
 /** How keys read in the prompt. */
 const KEY_LABELS: Record<string, string> = {
@@ -49,13 +50,8 @@ const KIND_LABELS: Record<string, string> = {
 function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }) {
   const workbench = useWorkbench();
   const { request } = pending;
-  const seconds = useSecondsLeft(pending.expiresAt);
-  const verified = request.callerId !== null;
   const characters = Array.from(request.text).length;
   const lines = request.text === "" ? 0 : request.text.split("\n").length;
-  const answer = (allow: boolean) => {
-    void workbench.sends.answer(request.id, allow);
-  };
   return (
     <section
       className="send-request"
@@ -64,13 +60,11 @@ function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }
       data-testid="send-request"
     >
       <p className="send-request-title">
-        {verified ? (
-          <strong data-testid="send-request-from">{request.callerTitle ?? request.callerId}</strong>
-        ) : (
-          <strong className="send-request-unverified" data-testid="send-request-from">
-            Unverified program
-          </strong>
-        )}{" "}
+        <Caller
+          callerId={request.callerId}
+          callerTitle={request.callerTitle}
+          testId="send-request-from"
+        />{" "}
         wants to type into <strong>{request.sessionTitle}</strong>
       </p>
       <p className="send-request-target" data-testid="send-request-target">
@@ -94,54 +88,152 @@ function SendPrompt({ pending, armed }: { pending: PendingSend; armed: boolean }
           {request.keys.map(keyLabel).join(", then ")}
         </p>
       )}
-      <div className="send-request-actions">
-        <span className="send-request-time">Denied in {seconds} s</span>
-        <button
-          type="button"
-          className="push-button"
-          data-testid="send-request-deny"
-          onClick={() => {
-            answer(false);
-          }}
-        >
-          Deny
-        </button>
-        <button
-          type="button"
-          className="push-button push-button-default"
-          data-testid="send-request-allow"
-          disabled={!armed}
-          aria-disabled={!armed}
-          onClick={() => {
-            if (armed) answer(true);
-          }}
-        >
-          Allow
-        </button>
-      </div>
+      <Answers
+        expiresAt={pending.expiresAt}
+        armed={armed}
+        testId="send-request"
+        onAnswer={(allow) => {
+          void workbench.sends.answer(request.id, allow);
+        }}
+      />
+    </section>
+  );
+}
+
+/** Who asks, as termx found it, or "Unverified program". */
+function Caller({
+  callerId,
+  callerTitle,
+  testId,
+}: {
+  callerId: string | null;
+  callerTitle: string | null;
+  testId: string;
+}) {
+  return callerId !== null ? (
+    <strong data-testid={testId}>{callerTitle ?? callerId}</strong>
+  ) : (
+    <strong className="send-request-unverified" data-testid={testId}>
+      Unverified program
+    </strong>
+  );
+}
+
+/** Deny and Allow, with the time left. */
+function Answers({
+  expiresAt,
+  armed,
+  testId,
+  onAnswer,
+}: {
+  expiresAt: number;
+  armed: boolean;
+  testId: string;
+  onAnswer: (allow: boolean) => void;
+}) {
+  const seconds = useSecondsLeft(expiresAt);
+  return (
+    <div className="send-request-actions">
+      <span className="send-request-time">Denied in {seconds} s</span>
+      <button
+        type="button"
+        className="push-button"
+        data-testid={`${testId}-deny`}
+        onClick={() => {
+          onAnswer(false);
+        }}
+      >
+        Deny
+      </button>
+      <button
+        type="button"
+        className="push-button push-button-default"
+        data-testid={`${testId}-allow`}
+        disabled={!armed}
+        aria-disabled={!armed}
+        onClick={() => {
+          if (armed) onAnswer(true);
+        }}
+      >
+        Allow
+      </button>
+    </div>
+  );
+}
+
+/** A program asks to install or remove the plugin of termx in Claude Code. */
+function SkillPrompt({ pending, armed }: { pending: PendingSkillSetup; armed: boolean }) {
+  const workbench = useWorkbench();
+  const { request } = pending;
+  const installs = request.action === "setup";
+  const what = installs
+    ? "install the termx plugin for Claude Code"
+    : "remove the termx plugin from Claude Code";
+  return (
+    <section
+      className="send-request skill-request"
+      role="alertdialog"
+      aria-label={installs ? "Install the termx plugin?" : "Remove the termx plugin?"}
+      data-testid="skill-request"
+    >
+      <p className="send-request-title" data-testid="skill-request-title">
+        <Caller
+          callerId={request.callerId}
+          callerTitle={request.callerTitle}
+          testId="skill-request-from"
+        />{" "}
+        wants to {what}
+      </p>
+      {request.changes.length > 0 ? (
+        <ClaudeChanges changes={request.changes} testId="skill-request-changes" />
+      ) : (
+        <p className="send-request-target">Nothing would change.</p>
+      )}
+      <p className="send-request-target skill-request-note" data-testid="skill-request-note">
+        {installs
+          ? "Nothing is written, ~/.claude/settings.json included, unless you choose Allow."
+          : "Nothing is removed unless you choose Allow."}
+      </p>
+      <Answers
+        expiresAt={pending.expiresAt}
+        armed={armed}
+        testId="skill-request"
+        onAnswer={(allow) => {
+          void workbench.skills.answer(request.id, allow);
+        }}
+      />
     </section>
   );
 }
 
 /**
- * What programs ask to type into sessions (`send_to_session`), in a corner
- * of the window: who asks (as termx found it, or "Unverified program"), the
- * session with its identifier, kind and project, the whole text with its
- * length, and the keys, then Allow and Deny. It blocks nothing and takes no
- * focus, so a key typed in a terminal never answers it, and Allow does
- * nothing for a moment after the prompts appear or move; no answer in time
- * is a no.
+ * What programs ask for and the user answers, in a corner of the window:
+ * installs and removals of the plugin (the change list, file by file), and
+ * text to type into sessions (`send_to_session`: the session with its
+ * identifier, kind and project, the whole text with its length, and the
+ * keys). Each says who asks (as termx found it, or "Unverified program"),
+ * then Deny and Allow. It blocks nothing and takes no focus, so a key typed
+ * in a terminal never answers it, and Allow does nothing for a moment after
+ * the prompts appear or move; no answer in time is a no.
  */
 export function SendRequests() {
   const workbench = useWorkbench();
-  const store = workbench.sends;
-  const pending = useSyncExternalStore(store.subscribe, store.getView);
-  const armed = useArmed(pending.map((item) => item.request.id).join(","));
-  if (pending.length === 0) return null;
+  const sends = useSyncExternalStore(workbench.sends.subscribe, workbench.sends.getView);
+  const skills = useSyncExternalStore(workbench.skills.subscribe, workbench.skills.getView);
+  const armed = useArmed(
+    [
+      ...skills.map((item) => `skill-${String(item.request.id)}`),
+      ...sends.map((item) => `send-${String(item.request.id)}`),
+    ].join(","),
+  );
+  if (sends.length === 0 && skills.length === 0) return null;
   return (
     <div className="send-requests" data-testid="send-requests">
-      {pending.map((item) => (
-        <SendPrompt key={item.request.id} pending={item} armed={armed} />
+      {skills.map((item) => (
+        <SkillPrompt key={`skill-${String(item.request.id)}`} pending={item} armed={armed} />
+      ))}
+      {sends.map((item) => (
+        <SendPrompt key={`send-${String(item.request.id)}`} pending={item} armed={armed} />
       ))}
     </div>
   );

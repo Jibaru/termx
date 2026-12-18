@@ -1259,6 +1259,58 @@ export function onSessionSendEnded(handler: (id: number) => void): Promise<() =>
   });
 }
 
+/**
+ * The payload of `skill-setup-requested`: a program (the `termx` command
+ * line) asks to install the plugin of termx into Claude Code (`setup`) or
+ * to remove it (`remove`). The window asks the user, without blocking
+ * anything, and answers with `answerSkillSetup`; no answer within
+ * `timeoutMs` is a no, and nothing changes.
+ */
+export interface SkillSetupRequested {
+  id: number;
+  /** The agent the plugin is for. */
+  agent: "claude";
+  action: "setup" | "remove";
+  /**
+   * The session the program that asks runs in, as termx found it from its
+   * process; `null` for a program termx could not place: show it as unverified.
+   */
+  callerId: SessionId | null;
+  callerTitle: string | null;
+  /** Every change it makes, as the setup dialog lists them. */
+  changes: ClaudeChange[];
+  timeoutMs: number;
+}
+
+/** The payload of `skill-setup-ended`: a setup no longer waits for an answer. */
+export interface SkillSetupEnded {
+  id: number;
+}
+
+/**
+ * Answers the setup `id`: `allow` makes the changes, else nothing changes.
+ * Resolves with whether it was still waiting.
+ */
+export function answerSkillSetup(id: number, allow: boolean): Promise<boolean> {
+  return call("skill_setup_answer", { id, allow });
+}
+
+/** Calls `handler` for every `skill-setup-requested`. Resolves with how to stop listening. */
+export function onSkillSetupRequested(
+  handler: (request: SkillSetupRequested) => void,
+): Promise<() => void> {
+  return listen<SkillSetupRequested>("skill-setup-requested", (event) => {
+    handler(event.payload);
+  });
+}
+
+/** Calls `handler` for every `skill-setup-ended`. Resolves with how to stop listening. */
+export function onSkillSetupEnded(handler: (id: number) => void): Promise<() => void> {
+  return listen<SkillSetupEnded>("skill-setup-ended", (event) => {
+    handler(event.payload.id);
+  });
+}
+
 /** Whether Claude Code and the plugin are installed, and what the user answered. */
 export function getClaudeIntegration(): Promise<ClaudeIntegration> {
   return call("get_claude_integration");
