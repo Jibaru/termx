@@ -26,11 +26,13 @@ and these assets:
 Two `.dmg` rather than one universal app: each is half the size, they build
 in parallel, and the updater has an entry per architecture anyway.
 
-None is signed with a paid certificate. The macOS app is signed ad hoc
-(`signingIdentity: "-"`), which Apple silicon requires to run it at all;
-Gatekeeper still warns, and the README tells users how to open it. Windows
-SmartScreen warns about the installers. Homebrew and winget come after the
-first stable release.
+None is signed with a paid certificate. The macOS app is signed with one
+self-signed code-signing certificate, the same for every release (see
+[Signing the macOS app](#signing-the-macos-app)); Apple silicon requires a
+signature to run it at all. Gatekeeper still warns, since no Apple account
+vouches for that certificate, and the README tells users how to open it.
+Windows SmartScreen warns about the installers. Homebrew and winget come
+after the first stable release.
 
 The macOS app is built with the hardened runtime. Its
 [`Info.plist`](../apps/desktop/src-tauri/Info.plist), which the bundler
@@ -46,15 +48,132 @@ plutil -p termx.app/Contents/Info.plist | grep NSMicrophoneUsageDescription
 codesign -d --entitlements - termx.app
 ```
 
-An ad hoc signature has no certificate, so the designated requirement of
-the app is its code hash, which changes with every build. macOS stores the
-microphone permission against that requirement: after an update, the
-permission the user gave no longer matches, and macOS asks again or
-refuses. Signing every release with one self-signed code-signing
-certificate, kept as a secret of the `release` environment, would make the
-requirement name the certificate instead, and permissions would survive
-updates (Gatekeeper would still warn, as it does now). That is not done
-yet.
+## Signing the macOS app
+
+macOS keeps the permissions a user gives an app (the microphone of the
+programs run in termx, for one) against the app's _designated
+requirement_. With an ad hoc signature (`signingIdentity: "-"`) there is no
+certificate, so that requirement is the code hash of one build, which
+changes with every update: the permission no longer matches, and macOS asks
+again or refuses. So every release is signed with **one stable
+self-signed certificate**, kept as a secret of the `release` environment;
+the requirement then names the certificate, not the build:
+
+```text
+designated => identifier "io.github.jibaru.termx" and certificate leaf = H"<SHA-1 of the certificate>"
+```
+
+and permissions survive updates. No paid Apple Developer account is used:
+Gatekeeper warns on first launch, as before, and the app is not notarised.
+
+How the workflow does it, in the macOS installers jobs
+([`.github/scripts/macos-signing.sh`](../.github/scripts/macos-signing.sh)):
+
+1. **Set up the macOS signing identity**, the only step that sees the
+   secrets `MACOS_CERTIFICATE_P12` and `MACOS_CERTIFICATE_PASSWORD`,
+   creates a keychain of the run in `$RUNNER_TEMP`, imports the certificate,
+   lets `codesign` use its key without a dialog, and gives the bundler the
+   certificate's SHA-1 as `bundle.macOS.signingIdentity` (a `--config`
+   override of `tauri.release.conf.json`, whose `"-"` stays the default).
+   The SHA-1 is public: it is in every signed app.
+2. **Build the installers**: the Tauri bundler signs `termx-cli`, then the
+   app, with that identity, the hardened runtime and
+   [`Entitlements.plist`](../apps/desktop/src-tauri/Entitlements.plist).
+   The `.dmg` and the updater archive (`.app.tar.gz`, then signed with
+   minisign as before) hold that signed app.
+3. **Delete the signing keychain**, right after the build, whether it
+   succeeded or not.
+4. **Check the installers** verifies the app in the `.dmg` and in the
+   updater archive: `codesign --verify --deep --strict`; the hardened
+   runtime; `com.apple.security.device.audio-input` in
+   `codesign -d --entitlements -`; and, for the app and every executable
+   in `Contents/MacOS` (termx-cli included), that `codesign -d -r-` names
+   `certificate leaf = H"<that SHA-1>"` and no `cdhash`.
+
+**Without the secrets** the release still goes out: the app is signed ad
+hoc, as before, the run shows a warning, and users lose their permissions
+on that update. A dry-run never sees the secrets (below).
+
+### Making the certificate
+
+Once, on the owner's Mac. It is valid for ten years; until it is replaced,
+every release keeps the same designated requirement. In a new folder
+outside any repository:
+
+```sh
+mkdir -m 700 ~/termx-signing && cd ~/termx-signing
+umask 077
+
+# The certificate and its private key: self-signed, for code signing only,
+# valid for ten years.
+openssl req -x509 -newkey rsa:2048 -sha256 -days 3650 -nodes \
+  -keyout termx-signing.key -out termx-signing.crt \
+  -subj "/CN=termx Release Signing" \
+  -addext "basicConstraints=critical,CA:false" \
+  -addext "keyUsage=critical,digitalSignature" \
+  -addext "extendedKeyUsage=critical,codeSigning"
+
+# A random password, and both in one .p12 protected by it. 3DES and a SHA-1
+# MAC: what `security import` reads on every macOS.
+openssl rand -base64 32 | tr -d '\n' > termx-signing.password
+openssl pkcs12 -export -inkey termx-signing.key -in termx-signing.crt \
+  -name "termx Release Signing" \
+  -keypbe PBE-SHA1-3DES -certpbe PBE-SHA1-3DES -macalg sha1 \
+  -passout file:termx-signing.password -out termx-signing.p12
+
+# The .p12 as one line of base64, the form of the secret.
+base64 -i termx-signing.p12 | tr -d '\n' > termx-signing.p12.base64
+
+# Check it: the name, the end date, and the SHA-1 the releases will name.
+openssl x509 -in termx-signing.crt -noout -subject -enddate -fingerprint -sha1
+```
+
+Both the `openssl` that comes with macOS (LibreSSL) and Homebrew's work.
+Nothing is added to a keychain.
+
+**Or with Keychain Access**: Keychain Access › Certificate Assistant ›
+Create a Certificate…; Name `termx Release Signing`, Identity Type _Self
+Signed Root_, Certificate Type _Code Signing_, tick _Let me override
+defaults_ and set the Validity Period to `3650` days, then Continue through
+the defaults. In _My Certificates_, right-click the new certificate ›
+Export…, as `termx-signing.p12` (Personal Information Exchange) with a long
+password, which you save in `termx-signing.password` (no line break). Then
+the base64 line as above. This way, the certificate also stays in your
+login keychain; delete it there once it is backed up.
+
+### Adding the secrets
+
+To the `release` environment, never as repository secrets, from the folder
+above (with a `gh` signed in as an admin of the repository):
+
+```sh
+gh secret set MACOS_CERTIFICATE_P12 --env release --repo Jibaru/termx < termx-signing.p12.base64
+gh secret set MACOS_CERTIFICATE_PASSWORD --env release --repo Jibaru/termx < termx-signing.password
+```
+
+Or in the repository settings › Environments › `release` › Environment
+secrets, pasting each file's content. The next release is signed with the
+certificate; its _Check the installers_ step prints the designated
+requirement.
+
+### Backing it up
+
+Keep `termx-signing.p12` and its password in a password manager (or on two
+offline disks), as with the updater key, then delete the folder: its
+`termx-signing.key` is the private key without a password.
+
+```sh
+rm -rf ~/termx-signing
+```
+
+GitHub never shows a secret again, so the backup is the only copy. **If the
+certificate is lost** (or replaced when it expires, or rotated after a
+leak), releases are signed with a new one: the designated requirement
+changes once, and users give termx its permissions (the microphone) once
+more, after that update only. Releases signed in the meantime ad hoc lose
+them on every update. If it leaks, anyone can sign an app macOS takes for
+termx as far as those permissions go (not the updater, whose key is
+separate): make a new certificate and replace both secrets.
 
 ## Secrets
 
@@ -101,13 +220,17 @@ It asks for a password (use a long one) and writes the private key
    from the release URL: rotate the key (a release signed with the old key
    that ships the new public key, then only the new key).
 
-The workflow uses no other secret: the release is created with the
-workflow's own `GITHUB_TOKEN`.
+Two more secrets of the same environment, `MACOS_CERTIFICATE_P12` and
+`MACOS_CERTIFICATE_PASSWORD`, sign the macOS app: see
+[Signing the macOS app](#signing-the-macos-app). The workflow uses no
+other secret: the release is created with the workflow's own
+`GITHUB_TOKEN`.
 
 Only the jobs of a real release use the environment: `prepare`, which checks
 that the key is there before pushing anything, and `installers`, where the
 key is given to one step, the one that runs `tauri signer sign`; the build
-runs without it, and without caches. A run whose environment is missing,
+runs without it, and without caches. The macOS certificate, likewise, is
+given only to the step that imports it into the keychain of the run. A run whose environment is missing,
 does not allow the branch, or lacks the secrets stops in `prepare` with an
 error naming the secret, before the release commit is pushed. (Referencing
 an environment that does not exist creates it empty, so a missing one shows
@@ -173,6 +296,18 @@ runs on: each job signs with a key made for the run, and the app is built
 with that key's public half. The files are good for inspecting, useless as
 an update. Dry-runs use the build caches; real releases do not.
 
+Nor does it see the macOS certificate. By default it signs the app ad hoc;
+to exercise the path of a real release, with a self-signed certificate made
+for the run (and the same checks of the designated requirement):
+
+```sh
+gh workflow run release.yml --ref <branch> -f installers-dry-run=true -f dry-run-macos-signing=throwaway-certificate
+```
+
+CI also tests the signing script on every pull request
+(`.github/scripts/test-macos-signing.sh`), with a throwaway certificate in
+a keychain of its own.
+
 ## What the checks assert
 
 `.github/scripts/release-check-bundles.sh` runs in every installers job,
@@ -189,7 +324,13 @@ any of these does not hold:
 - **The metadata is that of the release.** The identifier
   (`io.github.jibaru.termx`) and version of the `Info.plist`, the version
   of the `.deb` and of the `.msi`; each Mac binary has the right
-  architecture; the ad hoc signature of the app verifies.
+  architecture.
+- **The macOS app is signed as a release.** In the `.dmg` and in the
+  updater archive, the signature verifies (deep, strict), with the hardened
+  runtime and the microphone entitlement, and the designated requirement of
+  the app and of each executable in it names the certificate of the
+  releases (or, without it, is ad hoc). See
+  [Signing the macOS app](#signing-the-macos-app).
 - **No test automation.** No binary, as built or as extracted from an
   installer, contains `wdio`, `TAURI_WEBDRIVER_PORT` or the marker the
   `e2e` feature injects. The build also refuses the feature in a release
@@ -233,6 +374,8 @@ any of these does not hold:
   app still in quarantine runs from a translocated read-only copy and only
   links to the release; so do apps outside `.app` bundles. Since the app is
   not notarised, macOS may ask again whether to open it after an update.
+  The permissions users gave it (the microphone) carry over, since every
+  release is signed with the same certificate.
 - **Windows**: the updater runs the new installer in passive mode (a
   progress bar, no questions), which restarts termx. The `.msi` asks for
   administrator rights.
