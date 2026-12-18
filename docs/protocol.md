@@ -158,6 +158,7 @@ termx closes the connection; after other errors the connection stays open.
 | `whoami`          | 3   |                                                                                    | `Whoami`                                                                |
 | `sessionInspect`  | 3   | `session` (a target)                                                               | `SessionInspected`                                                      |
 | `eventsSubscribe` | 3   | `session?` (a target)                                                              | a stream: see [Events](#events)                                         |
+| `skillStatus`     | 3   | none                                                                               | `{harnesses: [{id, detected, items: [{kind, path, state, message?}]}]}` |
 | `skillSetup`      | 3   | `agent` (`claude`), `remove?`, `dryRun?`                                           | `{agent, action, applied, changes: [{path, description}]}`              |
 
 A request that waits (`sessionWait`, `sessionSend`, `eventsSubscribe`,
@@ -214,28 +215,29 @@ waitingSince?, stale}`, or `null` when nothing reported it. `source` is
 exactly one session before doing anything. The forms are in
 `TARGET_FORMS` (`control.rs`):
 
-| Target               | Names                                                                                          |
-| -------------------- | ---------------------------------------------------------------------------------------------- |
-| `s-0123456789abcdef` | the session with this identifier                                                               |
-| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                |
-| `Dev server`         | the one session whose name or task title is this, compared without case and surrounding blanks |
-| `self`               | the session the asking process runs in, as termx finds it (see above)                          |
-| `focused`            | the session the focused pane shows                                                             |
+| Target               | Names                                                                                                                                       |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `s-0123456789abcdef` | the session with this identifier                                                                                                            |
+| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                                                             |
+| `Dev server`         | the one session whose name is this (or task title, when no other session shows the same text), compared without case and surrounding blanks |
+| `self`               | the session the asking process runs in, as termx finds it (see above)                                                                       |
+| `focused`            | the session the focused pane shows                                                                                                          |
 
 - `self` comes from the processes only, never from `caller` or
   `TERMX_SESSION_ID`: an unverified program has no `self`
   (`unknownSession`). `self` and `focused` are keywords, never titles.
-- A title is compared whole: it is not a search. Only a name the user
-  gave or a task title an agent gave (`sessionRename`) counts, never the
-  title a program sets for its terminal (OSC 0 and 2), which any program
-  could copy to pass for another session.
-- For `sessionRead`, `sessionWait`, `sessionInspect` and
-  `eventsSubscribe`, a title or the
-  end of an identifier is only looked for among the sessions of the
+- A title is compared whole: it is not a search. A name the user gave
+  counts. A task title (`sessionRename`, which any program may give its own
+  session) counts only when no other session, in any project, shows the
+  same text; otherwise the target is `ambiguous`. The title a program sets
+  for its terminal (OSC 0 and 2) never counts.
+- For `sessionRead`, `sessionWait`, `sessionInspect`, `sessionSend` and
+  `eventsSubscribe`, a name or the end of an identifier is only looked for among the sessions of the
   reader's project, unless `mcp.read_scope = "all"` is confirmed. A full
   identifier, `self` and `focused` name a session whatever its project,
-  and the scope is then checked (`requiresUser`). `sessionSend` looks
-  among every session.
+  and the scope is then checked (`requiresUser`; `sessionSend` keeps no
+  scope for those). An unverified program names a session for
+  `sessionSend` by its identifier only.
 - A target that names no session is refused `unknownSession`, one that
   names several `ambiguous`. Both carry `details: {"candidates": [{id,
 title, project}]}`, at most 20: the sessions it matches when it is
@@ -360,23 +362,30 @@ timeoutMs}`; `callerId` is the session termx found, `null` for an
   name a program put in its `OSC 7501` report. Held to the rules of
   `sessionRead`: a verified program, and a session of its project unless
   the user allows every one.
+- **`skillStatus`** (version 3) answers what of the termx plugin of each
+  coding agent is installed, as the window sees it (its configuration of
+  Claude Code), reading files only; `unavailable` from a termx without a
+  window. `termx skill status` and `skill_status` ask it inside termx.
 - **`skillSetup`** (version 3) installs or removes (`remove: true`) the
   termx plugin of a coding agent, with the code the window runs when the
   user sets the integration up there (`termx_claude`). `agent` is
   `claude` (`invalid` otherwise). `dryRun: true`, or a request that would
   change nothing, answers the changes with `applied: false` and asks
   nothing. Otherwise the window asks the user (`skill-setup-requested`:
-  `{id, agent, action, callerId, callerTitle, changes: [{path,
-description}], timeoutMs}`; `callerId` is the session termx found,
-  `null` for an unverified program), without blocking anything, and the
+  `{id, agent, action, callerId, callerTitle, callerKind, changes: [{path,
+description}], timeoutMs}`; `callerId` and `callerKind` are the session
+  termx found, shown next to its title, which a program may have set), without blocking anything, and the
   answer comes back through the command `skill_setup_answer` (`{id,
 allow}`); `skill-setup-ended` (`{id}`) withdraws the prompt. A no, no
   answer within 120 seconds (`SKILL_CONFIRM_SECONDS`), or the client going
   away, is `denied` and changes nothing; a termx without its window
   answers `unavailable`. One setup waits for the user at a time (another
   is `rateLimited`), and each session (all unverified programs together)
-  may ask two at once, then one every 30 seconds (`rateLimited`). The
-  answer lists what was changed. Every request is logged: who asked,
+  may ask two at once, then one every 30 seconds (`rateLimited`). An
+  unverified program may not ask (`unauthorized`; a dry run is answered).
+  After a yes, what would change is looked at again: when it is not what
+  the user was shown, nothing is done (`internal`). The answer lists what
+  was changed. Every request is logged: who asked,
   which agent, which action, and the answer.
 
 Operations on the configuration answer `unavailable` in a build of termx
@@ -428,7 +437,8 @@ chose, the clipboard, a link or a path.
   as `sessionRead`. `focus_changed` names a session the stream may not
   follow as `null`; a stream of one session hears only when that session
   gains or loses the focus.
-- At most 8 streams at once (`MAX_EVENT_STREAMS`), 2 per session
+- At most 8 streams at once in all, every session and project together
+  (`MAX_EVENT_STREAMS`), 2 per session
   (`MAX_EVENT_STREAMS_PER_CALLER`); beyond that `rateLimited`.
 
 ## Error kinds

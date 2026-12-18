@@ -20,6 +20,10 @@
   generic remote procedure call or an embedded language: termx only
   listens on a local socket of this user, with a secret it gives to the
   programs of its terminals.
-- **Installing the plugin silently**: `termx skill setup` always asks the
-  user, in the termx window or on their terminal, and has no option to
-  skip that.
+- **Installing the plugin without the user**: `termx skill setup` and
+  `remove` always ask the user, in the termx window or, outside termx, on
+  the terminal (the whole word `yes`), and have no option to skip that. Do
+  not run them unless the user asked. The terminal question guards against
+  an install nobody meant (a script, a pipe, a slip); it is not a defence
+  against a hostile program of this user, which could edit Claude Code's
+  settings itself anyway.

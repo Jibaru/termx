@@ -663,9 +663,7 @@ fn session(
             printed.status = match waited.outcome {
                 WaitOutcome::TimedOut => EXIT_FAILED,
                 // The status of the program, as a shell gives it.
-                WaitOutcome::Exited if exit => waited.exit_code.map_or(EXIT_FAILED, |code| {
-                    u8::try_from(code % 256).unwrap_or(EXIT_FAILED)
-                }),
+                WaitOutcome::Exited if exit => waited.exit_code.map_or(EXIT_FAILED, exit_status),
                 WaitOutcome::Closed if exit => EXIT_FAILED,
                 _ => 0,
             };
@@ -725,6 +723,18 @@ pub fn describe_wait(waited: &SessionWaited) -> String {
         WaitOutcome::TimedOut => {
             format!("nothing happened in {} s", waited.waited_ms.div_ceil(1000))
         }
+    }
+}
+
+/// The exit status for a program that ended with `code`, as a shell gives
+/// it (modulo 256), except that a failure is never 0: a code that is a
+/// multiple of 256 (and not 0) is 1.
+#[must_use]
+pub fn exit_status(code: u32) -> u8 {
+    match u8::try_from(code % 256) {
+        Ok(0) if code != 0 => EXIT_FAILED,
+        Ok(status) => status,
+        Err(_) => EXIT_FAILED,
     }
 }
 
@@ -865,9 +875,10 @@ fn events(session: Option<String>, termx: Option<&Termx>, json: bool, io: &mut I
         Ok(()) => Outcome {
             status: match ended.as_deref() {
                 Some("sessionClosed") => 0,
-                Some("tooSlow") => EXIT_FAILED,
-                // termx quit, or closed the connection.
-                _ => EXIT_OUTSIDE,
+                // The user narrowed what may be read.
+                Some("scopeChanged") => crate::exit::REQUIRES_USER,
+                // termx quit, closed the connection, or the client was slow.
+                _ => EXIT_FAILED,
             },
         },
     }
@@ -882,7 +893,7 @@ fn skill(command: SkillCommand, termx: Option<&Termx>, io: &mut Io<'_>) -> Answe
             crate::guide::guide(),
         )),
         SkillCommand::Status => {
-            let status = crate::skill::status(paths.as_ref());
+            let status = crate::skill::status_of(termx, paths.as_ref());
             let text = crate::skill::describe_status(&status);
             Ok(Printed::new(status, text))
         }
@@ -1049,6 +1060,16 @@ fn expand_home(shown: &str, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_of_the_program_never_exits_0() {
+        assert_eq!(exit_status(0), 0);
+        assert_eq!(exit_status(3), 3);
+        assert_eq!(exit_status(300), 44);
+        assert_eq!(exit_status(256), 1);
+        assert_eq!(exit_status(512), 1);
+        assert_eq!(exit_status(0xC000_0005), 5);
+    }
 
     #[test]
     fn positions_are_taken_off_paths() {

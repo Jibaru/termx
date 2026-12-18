@@ -9,8 +9,9 @@
   see it.
 - **Did the test run pass?** Ask the user to start it in a termx session
   (you cannot start programs), then
-  `termx session wait Tests --exit --timeout 600`: the exit status is the
-  test run's.
+  `termx session wait Tests --exit --timeout 600 --json`: read `outcome`
+  (`exited`, or `timedOut` when it still runs) and `exitCode` (the test
+  run's status) from the JSON.
 - **Is anything waiting for the user?**
   `termx session list --json`, and look for agents in
   `waitingForPermission`, `waitingForInput` or `waitingForAuth`.

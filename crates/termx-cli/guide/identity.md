@@ -14,8 +14,10 @@ processes it started, not from what a program says about itself:
   into other sessions, still asked one send at a time), `readScope`
   (`project` or `all`) and `autoTitle` (whether you may title your own
   session).
-- `socketReachable: false` (exit status 3) means termx is not there: you
+- `socketReachable: false` (exit status {{exit_outside}}) means termx is not there: you
   are outside termx, or it quit.
 
-`self` is a target (see below) meaning the session `whoami` found. Use it
-to inspect your own session or to give it a title; never to type into it.
+`self` is a target (see below) meaning the session `whoami` found: use it
+to inspect, read or wait on your own session. It is never needed to title
+your session (`termx session rename` and `rename_session` take no target:
+they always title the session you run in), and a send never goes to it.

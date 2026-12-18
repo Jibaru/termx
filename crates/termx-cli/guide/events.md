@@ -1,7 +1,7 @@
 ## Following events
 
 `termx events --json` prints one JSON object per line as things happen to
-the sessions of your project, until you stop it (Ctrl+C, status 130) or
+the sessions of your project, until you stop it (Ctrl+C, status {{exit_interrupted}}) or
 termx ends the stream. `--session TARGET` follows one session, and ends
 when that session closes.
 
@@ -24,7 +24,7 @@ since 1970:
 Events are metadata only: never output, never a title or message a
 program chose, never the clipboard or a link. Only a verified program
 (see `whoami`) may follow events, and only for its project unless the user
-allows every session. A session may run 2 streams at once, termx 8 in
-all; a client that does not read its lines is dropped. Use events to
+allows every session. A session may run {{streams_per_caller}} streams at once, and termx
+{{streams}} in all, for every session and project together; a client that does not read its lines is dropped. Use events to
 react to changes across several sessions; for one condition on one
 session, a wait is simpler.

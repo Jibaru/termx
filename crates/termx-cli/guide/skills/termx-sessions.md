@@ -16,7 +16,7 @@ When you start a task, call `rename_session` once with a short, readable
 title for it, and again only when the task changes substantially (a new
 request, not a new step of the same one).
 
-- 3 to 7 words, at most 60 characters, one line: what is being done, not
+- 3 to 7 words, at most {{title_chars}} characters, one line: what is being done, not
   how. Good: "Fix login redirect bug", "Add CSV export to reports",
   "Review payments PR". Bad: "Working on it", "Task", a sentence, quotes,
   emoji, a file path or a branch name alone.

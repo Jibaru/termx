@@ -54,8 +54,8 @@ with errors is not used; its last good version stays in effect.
 - "Make the font bigger": `get_config key=font.size` (say 13), then
   `set_config changes=[{key: "font.size", value: 15}]`; "Font size 13 → 15. Say if you want it back."
 - "Use a light theme during the day": `list_themes`, pick one whose
-  appearance is light, `preview_theme`, ask, `end_theme_preview
-keep=true`. If the schema has a setting that follows the system
+  appearance is light, `preview_theme`, ask, then
+  `end_theme_preview keep=true`. If the schema has a setting that follows the system
   appearance, offer it; termx has no clock-based switching unless the
   schema says so.
 - "Bind Cmd+Shift+X to clear the terminal": `list_keybindings` shows the
@@ -66,8 +66,8 @@ keep=true`. If the schema has a setting that follows the system
   is refused: say which, and offer to free it first.
 - "Turn off done notifications": `get_config key=alerts` shows what each
   status sets off (`done_notify`, `done_badge`, `done_sound`, and the same
-  for `waiting` and `error`); `set_config changes=[{key:
-"alerts.done_notify", value: false}]`.
+  for `waiting` and `error`); then
+  `set_config changes=[{key: "alerts.done_notify", value: false}]`.
 
 ## Exit status
 
@@ -84,4 +84,4 @@ keep=true`. If the schema has a setting that follows the system
 | 8      | `denied`                    | the user was asked and said no, or did not answer in time                                                                                                              |
 | 130    | `interrupted`               | interrupted with Ctrl+C                                                                                                                                                |
 
-`termx session wait --exit` exits with the status of the program of the session instead (modulo 256), 1 when a signal ended it.
+`termx session wait --exit` exits with the status of the program of the session instead (modulo 256; 1 when a signal ended it or for a nonzero multiple of 256). That status can be one of the above: pass `--json` and read `outcome` and `exitCode`.

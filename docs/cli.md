@@ -94,25 +94,29 @@ one session before doing anything:
 | -------------------- | ------------------------------------------------------------------------------------------------ |
 | `s-0123456789abcdef` | the session with this identifier, as `termx session list` prints it                              |
 | `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                  |
-| `"Dev server"`       | the one session with this name or task title, compared without case                              |
+| `"Dev server"`       | the one session with this name (or task title, when unique), compared without case               |
 | `self`               | the session this program runs in, as termx finds it from the processes; never `TERMX_SESSION_ID` |
 | `focused`            | the session the focused pane shows                                                               |
 
 - A title is compared whole, ignoring case and surrounding blanks: it is
-  not a search. Only a name you gave or a task title an agent gave counts,
-  never the title a program sets for its terminal. `self` and `focused`
-  are keywords, never titles.
+  not a search. A name you gave counts. A task title (which any program can
+  give its own session with `termx session rename`) counts only when no
+  other session shows the same text; otherwise the target is ambiguous
+  (exit 7). The title a program sets for its terminal never counts. `self`
+  and `focused` are keywords, never titles.
 - A target that names no session, or several, does nothing: the exit
   status is 7, and `error.details.candidates` lists the sessions it could
-  mean, each with `id`, `title` and `project`.
+  mean, each with `id`, `title` and `project`. An identifier that names no
+  session exits with 7 too, where termx 0.3 and older exited with 1.
 - Identifiers last as long as the session; titles change. A script
-  resolves a title once (`termx session inspect "Dev server" --json`) and
-  uses the `id` from then on.
-- `inspect`, `read`, `wait` and `events` look for a title or the end of an
+  resolves a name once with `termx session inspect "Dev server" --json`
+  and uses the `id` from then on.
+- `inspect`, `read`, `wait`, `send` and `events` look for a title or the end of an
   identifier only among the sessions of your project, unless you allow
   every session (**Sessions Claude may read**, `mcp.read_scope = "all"`, in
   Settings).
-- `send` never accepts this session itself.
+- `send` never accepts this session itself; an unverified program can
+  only name a session by its identifier there.
 
 ## Who you are
 
@@ -160,8 +164,10 @@ what a program says about itself:
 The result's `outcome` says why it returned: `state`, `changed`,
 `matched` (with the line), `exited` (with `exitCode`), `closed` or
 `timedOut`. A wait whose time runs out exits with 1. With `--exit`,
-`termx` exits with the status of the program itself (modulo 256), or 1
-when a signal ended it or the session was closed. Ctrl+C ends a wait
+`termx` exits with the status of the program itself (modulo 256; 1 when a
+signal ended it, for a nonzero multiple of 256, or when the session was
+closed). That status can collide with termx's own (7 is also a target
+not found): a script passes `--json` and reads `outcome` and `exitCode`. Ctrl+C ends a wait
 with 130. A session may run four waits at once.
 
 ## Events
@@ -193,12 +199,14 @@ type, the session (`-` for none) and the payload.
 Events are metadata only: never what a session printed, never a title or
 message a program chose, the clipboard or a link. Only a verified program
 may follow them, and only for its project unless you allow every
-session. A session may run 2 streams at once, termx 8 in all; a client
+session. A session may run 2 streams at once, and termx 8 in all, for every
+session and project together; a client
 that does not read its lines is dropped.
 
 `termx events` exits with 0 when the one session it followed was closed,
-130 when you stop it with Ctrl+C, 1 when termx dropped it for not
-reading, and 3 when termx quit.
+130 when you stop it with Ctrl+C, 6 when it followed one session that you
+no longer allow it to read (`scopeChanged`), and 1 when termx dropped it
+for not reading or quit.
 
 ## Plugins of coding agents
 
@@ -207,7 +215,10 @@ agent; Claude Code is the only one so far (`--agent claude`). What the
 plugin holds and what installing changes is described in
 [Claude Code in termx](claude-code.md#what-installing-changes).
 
-- `termx skill status` reads files only. For each part (the plugin as
+- `termx skill status` reads files only. Inside termx it asks the termx
+  window, so it reports the Claude Code configuration the window uses;
+  outside termx, or with a window too old to answer, it reads the folders
+  of its own environment. For each part (the plugin as
   your settings enable it, each skill, the hooks, the MCP server) it says
   `current`, `outdated`, `missing`, `foreign` (another plugin named termx,
   or one you turned off), `blocked` (hooks turned off by policy), `broken`
@@ -219,12 +230,15 @@ plugin holds and what installing changes is described in
 claude` always ask you first, and have no option to skip that:
   - inside termx, the termx window shows who asks, what would change and
     every file, with **Allow** and **Deny**; termx does it with the
-    installer of its window. A no, or no answer within two minutes, is
-    exit status 8.
-  - outside termx, the command lists the changes on the terminal and asks
-    you to type `yes`; anything else is a no (exit 8). Without a terminal
-    to ask on (a pipe, CI, an agent's tool) it changes nothing and exits
-    with 6.
+    installer of its window. A no, or no answer within two minutes, is exit status 8. What would
+    change is looked at again after your yes, and nothing is done if it is
+    not what you were shown.
+  - outside termx, the command lists the changes on the terminal and asks you to type the whole word `yes`; anything else (`y` included) is
+    a no (exit 8). Without a terminal to ask on (a pipe, CI, an agent's
+    tool) it changes nothing and exits with 6. This question guards
+    against an install nobody meant; it is not a defence against a hostile
+    program running as you, which could fake a terminal, or edit Claude
+    Code's settings itself anyway.
 - `--dry-run` only prints what would change, and asks nothing.
 
 ## Exit status
@@ -243,7 +257,8 @@ claude` always ask you first, and have no option to skip that:
 | 130    | `interrupted`                 | interrupted with Ctrl+C                                                                                                                                      |
 
 `termx session wait --exit` exits with the status of the program of the
-session instead (modulo 256), 1 when a signal ended it. Statuses 0 to 6
+session instead (modulo 256; 1 when a signal ended it or for a nonzero
+multiple of 256): read `exitCode` with `--json`. Statuses 0 to 6
 mean what they meant in earlier versions of termx; a refusal of a kind this
 table does not list is 1.
 

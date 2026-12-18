@@ -49,7 +49,21 @@ pub fn paths(env: &dyn Fn(&str) -> Option<String>) -> Option<Paths> {
     Some(paths)
 }
 
-/// `termx skill status`: what is installed for each coding agent.
+/// `termx skill status`: as the termx window sees it when this runs inside
+/// termx (the folders of Claude Code are then the window's), else from the
+/// folders of this environment; also when the window is too old to tell.
+#[must_use]
+pub fn status_of(termx: Option<&Termx>, paths: Option<&Paths>) -> Value {
+    if let Some(termx) = termx
+        && let Ok(response) = termx.ask(Op::SkillStatus)
+        && let Some(status) = response.result
+    {
+        return status;
+    }
+    status(paths)
+}
+
+/// What is installed for each coding agent, from `paths`.
 #[must_use]
 pub fn status(paths: Option<&Paths>) -> Value {
     let harness = match paths {
@@ -203,16 +217,39 @@ pub fn setup(
             change.path, change.description
         );
     }
-    let _ = write!(terminal.prompt, "Type yes to go on: ");
+    let _ = write!(
+        terminal.prompt,
+        "Type yes (the whole word) to go on, anything else to stop: "
+    );
     let _ = terminal.prompt.flush();
     let mut typed = String::new();
     if terminal.input.read_line(&mut typed).is_err() || crate::interrupt::interrupted() {
         return Err(Failure::Interrupted);
     }
-    if !matches!(typed.trim().to_ascii_lowercase().as_str(), "yes" | "y") {
+    // The whole word: a stray key is never a yes.
+    if typed.trim() != "yes" {
         return Err(refused(
             ErrorKind::Denied,
             "you said no: nothing was changed",
+        ));
+    }
+    // Only what the user read: looked at again now.
+    let now: Vec<SkillChange> = if remove {
+        integration.removal_preview()
+    } else {
+        integration.preview()
+    }
+    .map_err(fail)?
+    .into_iter()
+    .map(|change| SkillChange {
+        path: change.path,
+        description: change.description,
+    })
+    .collect();
+    if now != changes {
+        return Err(refused(
+            ErrorKind::Internal,
+            "what would change is not what you were shown any more (the files changed meanwhile): nothing was done. Run it again",
         ));
     }
     let done = if remove {
@@ -312,8 +349,8 @@ mod tests {
         let before = "{\n  \"theme\": \"dark\"\n}\n";
         std::fs::write(&settings, before).unwrap();
 
-        // Anything but yes is a no.
-        for typed in ["no\n", "\n", "yess\n", ""] {
+        // Anything but the whole word yes is a no.
+        for typed in ["no\n", "\n", "yess\n", "y\n", "Y\n", "YES\n", ""] {
             let (answer, prompt) = ask(&paths, false, typed, true);
             assert_eq!(kind(&answer), ErrorKind::Denied, "{typed:?}");
             assert!(prompt.contains("settings.json"), "{prompt}");
@@ -337,7 +374,7 @@ mod tests {
         // Removing asks the same, and gives the file back byte for byte.
         let (answer, _) = ask(&paths, true, "nope\n", true);
         assert_eq!(kind(&answer), ErrorKind::Denied);
-        let (answer, prompt) = ask(&paths, true, "Y\n", true);
+        let (answer, prompt) = ask(&paths, true, " yes \n", true);
         assert!(answer.unwrap().applied, "{prompt}");
         assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
     }

@@ -87,7 +87,7 @@ pub fn help() -> String {
         text.push_str(&format!("\n  {status:>3}  {meaning}"));
     }
     text.push_str(
-        "\n  With `session wait --exit`, the status of the program of the session (modulo 256).",
+        "\n  With `session wait --exit`, the status of the program of the session (modulo 256, 1 for\n  a nonzero multiple of 256); it can be one of these too: read `exitCode` with --json.",
     );
     text
 }

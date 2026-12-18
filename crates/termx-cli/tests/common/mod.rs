@@ -111,6 +111,21 @@ impl Ui for Window {
         Confirmation::TimedOut
     }
 
+    fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
+        Ok(termx_protocol::control::SkillStatus {
+            harnesses: vec![termx_protocol::control::Harness {
+                id: "claude-code".to_owned(),
+                detected: true,
+                items: vec![termx_protocol::control::SkillItem {
+                    kind: "plugin".to_owned(),
+                    path: "~/as-the-window-sees-it/settings.json".to_owned(),
+                    state: "current".to_owned(),
+                    message: None,
+                }],
+            }],
+        })
+    }
+
     fn skill_changes(&self, _: &str, _: bool) -> Result<Vec<SkillChange>, UiError> {
         Ok(skill_changes())
     }

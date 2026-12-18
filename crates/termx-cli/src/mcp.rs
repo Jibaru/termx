@@ -1206,7 +1206,8 @@ fn run_tool_now(
             Ok((text, json))
         }
         "skill_status" => {
-            let status = crate::skill::status(crate::skill::paths(env).as_ref());
+            let termx = crate::connect::Termx::from_env(env);
+            let status = crate::skill::status_of(termx.as_ref(), crate::skill::paths(env).as_ref());
             Ok((crate::skill::describe_status(&status), status))
         }
         "read_session" => {

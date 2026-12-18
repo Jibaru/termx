@@ -93,8 +93,43 @@ fn section(name: &str) -> String {
     fill(text)
 }
 
-/// `text` with its `<!-- generated:... -->` markers replaced.
+/// The numbers the guide gives, from the constants the program uses:
+/// `{{name}}` in the text.
+fn numbers() -> Vec<(&'static str, String)> {
+    use termx_protocol::control as limits;
+    vec![
+        ("read_lines", limits::MAX_READ_LINES.to_string()),
+        ("wait_default", limits::DEFAULT_WAIT_SECONDS.to_string()),
+        ("wait_max", limits::MAX_WAIT_SECONDS.to_string()),
+        ("waits_per_caller", limits::MAX_WAITS_PER_CALLER.to_string()),
+        ("streams", limits::MAX_EVENT_STREAMS.to_string()),
+        (
+            "streams_per_caller",
+            limits::MAX_EVENT_STREAMS_PER_CALLER.to_string(),
+        ),
+        ("send_chars", limits::MAX_SEND_CHARS.to_string()),
+        ("send_spaces", limits::MAX_SEND_SPACES.to_string()),
+        (
+            "send_confirm_seconds",
+            limits::SEND_CONFIRM_SECONDS.to_string(),
+        ),
+        ("title_chars", limits::MAX_SESSION_TITLE_CHARS.to_string()),
+        ("exit_failed", crate::exit::FAILED.to_string()),
+        ("exit_outside", crate::exit::OUTSIDE.to_string()),
+        ("exit_requires_user", crate::exit::REQUIRES_USER.to_string()),
+        ("exit_target", crate::exit::TARGET.to_string()),
+        ("exit_denied", crate::exit::DENIED.to_string()),
+        ("exit_interrupted", crate::exit::INTERRUPTED.to_string()),
+    ]
+}
+
+/// `text` with its `<!-- generated:... -->` markers and `{{numbers}}`
+/// replaced.
 fn fill(text: &str) -> String {
+    let mut text = text.to_owned();
+    for (name, value) in numbers() {
+        text = text.replace(&format!("{{{{{name}}}}}"), &value);
+    }
     text.replace("<!-- generated:targets -->", targets_table().trim_end())
         .replace("<!-- generated:commands -->", commands_table().trim_end())
         .replace("<!-- generated:exit -->", exit_table().trim_end())
@@ -122,10 +157,7 @@ pub fn guide() -> String {
 #[must_use]
 #[cfg_attr(not(test), allow(dead_code))]
 pub fn skill(skill: &Skill) -> String {
-    join(
-        std::iter::once(skill.head.to_owned())
-            .chain(skill.sections.iter().map(|name| section(name))),
-    )
+    join(std::iter::once(fill(skill.head)).chain(skill.sections.iter().map(|name| section(name))))
 }
 
 /// A Markdown table of `rows` under `head`, its columns aligned as a
@@ -183,7 +215,7 @@ fn exit_table() -> String {
         .collect();
     let mut table = table(&["Status", "Kind", "Meaning"], &rows);
     table.push_str(
-        "\n`termx session wait --exit` exits with the status of the program of the session instead (modulo 256), 1 when a signal ended it.\n",
+        "\n`termx session wait --exit` exits with the status of the program of the session instead (modulo 256; 1 when a signal ended it or for a nonzero multiple of 256). That status can be one of the above: pass `--json` and read `outcome` and `exitCode`.\n",
     );
     table
 }
@@ -347,6 +379,53 @@ mod tests {
                 path.display()
             );
         }
+    }
+
+    /// No inline code is cut by a line end: a Markdown viewer would not
+    /// show it as code.
+    #[test]
+    fn inline_code_stays_on_one_line() {
+        let mut texts: Vec<(String, String)> = vec![("guide".to_owned(), guide())];
+        texts.extend(
+            SKILLS
+                .iter()
+                .map(|skill| (skill.name.to_owned(), super::skill(skill))),
+        );
+        for (name, text) in texts {
+            let mut fenced = false;
+            for line in text.lines() {
+                if line.trim_start().starts_with("```") {
+                    fenced = !fenced;
+                    continue;
+                }
+                if !fenced {
+                    assert!(
+                        line.matches('`').count() % 2 == 0,
+                        "{name}: inline code cut at {line:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    /// Every number of the limits the guide gives is one of the program's.
+    #[test]
+    fn the_numbers_of_the_guide_are_the_program_s() {
+        let guide = guide();
+        use termx_protocol::control as limits;
+        for (text, value) in [
+            ("up to {} lines", limits::MAX_READ_LINES.to_string()),
+            ("at most {} waits", limits::MAX_WAITS_PER_CALLER.to_string()),
+            ("at most {} characters", limits::MAX_SEND_CHARS.to_string()),
+        ] {
+            let wanted = text.replace("{}", &value);
+            assert!(guide.contains(&wanted), "{wanted}");
+        }
+        assert!(guide.contains(&format!(
+            "default {}, at most {}",
+            limits::DEFAULT_WAIT_SECONDS,
+            limits::MAX_WAIT_SECONDS
+        )));
     }
 
     #[test]

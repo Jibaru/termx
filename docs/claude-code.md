@@ -102,9 +102,11 @@ skip the question (there is no `--yes`):
   status 8. One request waits for you at a time, and a session can ask
   twice at once, then once every 30 seconds.
 - **Outside termx**, the command lists the changes on its terminal and
-  asks you to type `yes`; anything else is a no (exit 8). Without a
-  terminal to ask on (a pipe, CI, the Bash tool of an agent) it changes
-  nothing and exits with 6.
+  asks you to type the whole word `yes`; anything else is a no (exit 8).
+  Without a terminal to ask on (a pipe, CI, the Bash tool of an agent) it
+  changes nothing and exits with 6. The question guards against an install
+  nobody meant, not against a hostile program running as you, which could
+  edit Claude Code's settings directly anyway.
 
 Claude can check the plugin (`skill_status`, `termx skill status`), but
 the MCP server has no tool that installs or removes it: Claude can only
@@ -215,7 +217,8 @@ the status its program reports changes, it is retitled (by you or for its
 task, never the title itself), or the focus moves. Events carry no output
 and no text a program chose; they follow the same rules as reading (a
 verified program, its project unless you allow every session), and termx
-runs at most 8 streams, 2 per session. They are not an MCP tool: a tool
+runs at most 8 streams in all (every session and project together), 2 per
+session. They are not an MCP tool: a tool
 call cannot stream. See [Events](cli.md#events).
 
 **Typing into other sessions** (`send_to_session`, `termx session send`)

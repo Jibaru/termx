@@ -204,7 +204,7 @@ pub enum SessionCommand {
     /// a line it prints matches a pattern, or (--exit) until its program
     /// ends. Exit status 1 when the time runs out.
     #[command(
-        after_help = "With --exit, the exit status is that of the program of the session (modulo 256), 1 when a signal ended it.\n\nExamples:\n  termx session wait s-0123456789abcdef --state done\n  termx session wait s-0123456789abcdef --pattern 'listening on port \\d+' --timeout 300\n  termx session wait 'Tests' --exit --timeout 600"
+        after_help = "With --exit, the exit status is that of the program of the session (modulo 256; 1 when a signal ended it or for a nonzero multiple of 256). It can collide with termx's own statuses: use --json and read outcome and exitCode.\n\nExamples:\n  termx session wait s-0123456789abcdef --state done\n  termx session wait s-0123456789abcdef --pattern 'listening on port \\d+' --timeout 300\n  termx session wait 'Tests' --exit --timeout 600 --json"
     )]
     Wait {
         /// The session: its identifier, the end of it (4 or more hexadecimal
