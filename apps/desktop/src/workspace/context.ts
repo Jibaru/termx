@@ -5,7 +5,7 @@ import type { AlertSettings } from "../attention/alertPrefs";
 import type { IntegrationSnapshot } from "../claude/integration";
 import type { Binding, CommandId } from "../keybindings/keybindings";
 import { shortcutOf } from "../keybindings/keybindings";
-import type { ConfigView, WorkspaceSnapshot } from "../lib/ipc";
+import type { ConfigView, SidebarSort, WorkspaceSnapshot } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
 import type { TerminalConfig } from "../terminal/config";
 import type { UiState, Workbench } from "./workbench";
@@ -96,4 +96,24 @@ export function useShortcut(command: CommandId): string | null {
 /** `label`, followed by its shortcut in parentheses when it has one. */
 export function withShortcut(label: string, shortcut: string | null): string {
   return shortcut ? `${label} (${shortcut})` : label;
+}
+
+/**
+ * `workspace` in the order the sidebar shows it (see `SidebarOrder`): what
+ * counts the rows as the user sees them uses it, so that Cmd+3 is the third
+ * row on screen. Renders again when that order changes.
+ */
+export function useShownWorkspace(workspace: WorkspaceSnapshot): WorkspaceSnapshot;
+export function useShownWorkspace(workspace: WorkspaceSnapshot | null): WorkspaceSnapshot | null;
+export function useShownWorkspace(workspace: WorkspaceSnapshot | null): WorkspaceSnapshot | null {
+  const { sidebarOrder } = useWorkbench();
+  useSyncExternalStore(sidebarOrder.subscribe, sidebarOrder.getVersion);
+  return workspace ? sidebarOrder.arrange(workspace) : null;
+}
+
+/** How the sidebar sorts the sessions: `sidebar.sort`. */
+export function useSidebarSort(): SidebarSort {
+  const { sidebarOrder } = useWorkbench();
+  useSyncExternalStore(sidebarOrder.subscribe, sidebarOrder.getVersion);
+  return sidebarOrder.getMode();
 }

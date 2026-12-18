@@ -89,7 +89,8 @@ describe("the window", () => {
       workspace([session("s-1", { state: { status: "dormant" } })], { layout: singlePane(null) }),
     );
 
-    expect(view.callsOf("showSession")).toEqual([[1, "s-1"]]);
+    // Put back, not used: the user did nothing yet.
+    expect(view.callsOf("showSession")).toEqual([[1, "s-1", { restore: true }]]);
   });
 });
 

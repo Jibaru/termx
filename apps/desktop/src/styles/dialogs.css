@@ -1235,6 +1235,19 @@
   color: var(--label-3);
 }
 
+/* The check mark of the choice in effect, in a column of its own. */
+.menu-check {
+  flex: none;
+  width: 10px;
+  margin-right: calc(6px - var(--space-7));
+  font-size: var(--text-sm);
+  text-align: center;
+}
+
+.menu-check + .menu-label {
+  margin-right: auto;
+}
+
 .menu-shortcut {
   color: var(--label-2);
   font-family: var(--font-ui);

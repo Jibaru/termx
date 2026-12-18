@@ -204,6 +204,7 @@ fn running_claude() -> Session {
         terminal_id: Some(7),
         created_at: 1_795_716_000_000,
         last_activity_at: 1_795_716_005_340,
+        last_used_at: 1_795_716_004_900,
         // What the hooks of Claude Code report.
         agent: Some(AgentState::new(
             AgentStatus::WaitingForPermission,
@@ -239,6 +240,8 @@ fn dormant_shell() -> Session {
         terminal_id: None,
         created_at: 1_795_700_000_000,
         last_activity_at: 1_795_700_100_000,
+        // Never used since it was created.
+        last_used_at: 1_795_700_000_000,
         agent: None,
         claude_session_id: None,
         previous_claude_session_id: None,

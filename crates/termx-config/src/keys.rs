@@ -296,6 +296,13 @@ pub const ACTIONS: &[Action] = &[
         Some("ctrl+shift+period"),
     ),
     global(
+        "toggle_sidebar_sort",
+        "toggleSidebarSort",
+        "Sort the sidebar: manual or recently used",
+        None,
+        None,
+    ),
+    global(
         "open_activity",
         "openActivity",
         "Open the activity inbox",

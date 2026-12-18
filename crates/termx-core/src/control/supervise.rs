@@ -436,7 +436,7 @@ impl Controller {
     }
 
     /// The value of `key` in the configuration, `None` without one.
-    fn setting(&self, key: &str) -> Option<Value> {
+    pub(super) fn setting(&self, key: &str) -> Option<Value> {
         self.config
             .as_ref()
             .and_then(|config| config.get(Some(key)).ok())

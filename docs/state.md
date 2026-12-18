@@ -29,15 +29,18 @@ brought to that when termx starts.
 
 - **Your sessions**: for each one its kind (Claude Code, shell or background
   command), its folder, the name you gave it, the last title its program set,
-  its project and Git branch as last seen, when it was created and last
-  active and, once known, the identifier of its Claude Code conversation. For
-  a background command, also its command line. For Claude Code, the launch
-  flags that are replayed (see [below](#launch-flags-of-claude-code)) and the
-  names of those that are not, and why the session is not resumed when that
-  is something termx cannot see again by looking (a resume that failed, a
-  conversation found gone). Whether termx ran as root or as an administrator
+  its project and Git branch as last seen, when it was created, last active
+  and last used by you (shown, focused or typed in, which is what the sidebar
+  sorts by with `sidebar.sort = "recent"`) and, once known, the identifier of
+  its Claude Code conversation. For a background command, also its command
+  line. For Claude Code, the launch flags that are replayed (see
+  [below](#launch-flags-of-claude-code)) and the names of those that are not,
+  and why the session is not resumed when that is something termx cannot see
+  again by looking (a resume that failed, a conversation found gone). Whether termx ran as root or as an administrator
   when the session was started.
-- **Their order**, and the order of the projects.
+- **Their order**, and the order of the projects, as you gave them. Sorting
+  the sidebar by recent use does not change it: it comes back with
+  `sidebar.sort = "manual"`.
 - **The layout**: how the main area is split into panes, and which session
   each pane shows.
 - **The folders you recently started sessions in**: the 20 most recent.

@@ -5,6 +5,7 @@ import type { PaneEdge, Session, SessionId, WorkspaceSnapshot } from "../lib/ipc
 import {
   useAgentsReported,
   useShortcut,
+  useShownWorkspace,
   useTerminalConfig,
   useUi,
   useWorkbench,
@@ -302,7 +303,7 @@ function EmptyPane({ pane, workspace }: { pane: number; workspace: WorkspaceSnap
   const workbench = useWorkbench();
   const newSession = useShortcut("newSession");
   const shown = visibleSessions(workspace.layout);
-  const order = buildSidebar(workspace).order;
+  const order = buildSidebar(useShownWorkspace(workspace)).order;
   const hidden = order
     .filter((id) => !shown.has(id))
     .map((id) => workspace.sessions.find((session) => session.id === id))

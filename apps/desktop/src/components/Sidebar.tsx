@@ -1,10 +1,19 @@
-import { useShortcut, useWorkbench, useWorkspaceState, withShortcut } from "../workspace/context";
+import { useEffect } from "react";
+
+import {
+  useShortcut,
+  useWorkbench,
+  useWorkbenchContext,
+  useWorkspaceState,
+  withShortcut,
+} from "../workspace/context";
 import { ActivityFilterChip } from "./ActivityFilterChip";
 import { PlusCircleIcon, SidebarIcon } from "../icons/glyphs";
 import { SessionTree } from "./SessionTree";
 import { SidebarFooter } from "./SidebarFooter";
 import { useTitleBarRegion } from "./useTitleBarRegion";
 import { useGlassFrame } from "./useGlassFrame";
+import { holdKey } from "./useModifierHold";
 
 interface SidebarProps {
   onHide: () => void;
@@ -26,9 +35,55 @@ export function Sidebar({ onHide }: SidebarProps) {
   const hideShortcut = useShortcut("toggleSidebar");
   const titleBar = useTitleBarRegion();
   const glassRef = useGlassFrame();
+  const { platform } = useWorkbenchContext();
+  const order = workbench.sidebarOrder;
+
+  // Sorted by recent use, rows only move once the user is done here: not
+  // under the pointer, nor while Cmd (Ctrl elsewhere) is held for the hints
+  // and the shortcuts that count the rows.
+  useEffect(() => {
+    const modifier = holdKey(platform);
+    const onDown = (event: KeyboardEvent) => {
+      if (event.key === modifier) order.hold("modifier");
+    };
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key === modifier) order.release("modifier");
+    };
+    // The window lost the focus: whatever the pointer and the keys were
+    // doing, the user is elsewhere. (A pointer still over the sidebar holds
+    // it again as soon as it moves.)
+    const onBlur = () => {
+      order.release("modifier");
+      order.release("pointer");
+    };
+    window.addEventListener("keydown", onDown, true);
+    window.addEventListener("keyup", onUp, true);
+    window.addEventListener("blur", onBlur);
+    return () => {
+      window.removeEventListener("keydown", onDown, true);
+      window.removeEventListener("keyup", onUp, true);
+      window.removeEventListener("blur", onBlur);
+      order.release("modifier");
+      order.release("pointer");
+    };
+  }, [order, platform]);
 
   return (
-    <aside ref={glassRef} className="sidebar" aria-label="Sessions" data-testid="sidebar">
+    <aside
+      ref={glassRef}
+      className="sidebar"
+      aria-label="Sessions"
+      data-testid="sidebar"
+      onPointerEnter={() => {
+        order.hold("pointer");
+      }}
+      onPointerMove={() => {
+        order.hold("pointer");
+      }}
+      onPointerLeave={() => {
+        order.release("pointer");
+      }}
+    >
       <header className="sidebar-header" {...titleBar}>
         <h2 className="sidebar-title visually-hidden">Sessions</h2>
         <button

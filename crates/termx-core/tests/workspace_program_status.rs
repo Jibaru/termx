@@ -9,8 +9,8 @@ use termx_core::pty::ExitStatus;
 use termx_core::session::OutputFilter;
 use termx_core::workspace::layout::Placement;
 use termx_core::workspace::{
-    AgentSource, AgentState, AgentStatus, Direction, LaunchMode, NewSession, SessionKey,
-    SessionKind, Workspace, WorkspaceConfig,
+    AgentSource, AgentState, AgentStatus, Direction, InputOrigin, LaunchMode, NewSession,
+    SessionKey, SessionKind, Workspace, WorkspaceConfig,
 };
 use termx_protocol::HookEvent;
 
@@ -150,9 +150,9 @@ fn a_key_pressed_in_the_terminal_means_the_user_has_seen_it() {
     let (key, _, mut filter) = running(&workspace, SessionKind::Shell, dir.path());
     filter.filter(b"\x1b]7501;state=error\x07".to_vec());
     // The terminal answering a query of the program is not the user.
-    workspace.report_input(&key, b"\x1b[24;1R");
+    workspace.report_input(&key, b"\x1b[24;1R", InputOrigin::User);
     assert!(!agent_of(&workspace, &key).unwrap().seen);
-    workspace.report_input(&key, b"q");
+    workspace.report_input(&key, b"q", InputOrigin::User);
     let agent = agent_of(&workspace, &key).unwrap();
     assert_eq!((agent.status, agent.seen), (AgentStatus::Error, true));
 }
@@ -241,7 +241,7 @@ fn only_focusing_or_picking_a_session_sees_it() {
     workspace.resize_split(split, 0.3).unwrap();
     assert!(!agent_of(&workspace, &key).unwrap().seen);
     // A key the terminal sends on its own is not the user either.
-    workspace.report_input(&key, b"\x1b[I");
+    workspace.report_input(&key, b"\x1b[I", InputOrigin::User);
     assert!(!agent_of(&workspace, &key).unwrap().seen);
 
     // The session ends; the user clicks into its pane: seen.

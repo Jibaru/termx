@@ -6,8 +6,11 @@
 // `data-titlebar="overlay"`, `data-material="vibrant"`). It never starts
 // termx, a shell or Claude Code, and reads nothing of your own.
 //
-//   pnpm readme:assets              everything but the banner
+//   pnpm readme:assets              everything but the banner and sorting
 //   pnpm readme:assets hero stills  only those (see TARGETS below)
+//
+// README_ASSETS_OUT=<folder> writes the pictures there instead, for a look
+// before they replace those of the README.
 //
 // Needs ffmpeg on the PATH, and Chromium for Playwright once:
 //   pnpm --filter @termx/readme-assets exec playwright install chromium
@@ -23,7 +26,9 @@ import { chromium } from "playwright";
 
 import { startDemoServer } from "./server.mjs";
 
-const OUT = fileURLToPath(new URL("../../docs/assets/readme/", import.meta.url));
+const OUT = process.env.README_ASSETS_OUT
+  ? `${process.env.README_ASSETS_OUT.replace(/\/$/, "")}/`
+  : fileURLToPath(new URL("../../docs/assets/readme/", import.meta.url));
 const ICON = fileURLToPath(
   new URL("../../apps/desktop/src-tauri/icons/source/icon.svg", import.meta.url),
 );
@@ -53,7 +58,7 @@ const THEMES = { dark: "termx-dark", light: "termx-light" };
 async function demoPage(
   browser,
   url,
-  { previewWidth = 480, theme = THEMES.dark, layout = "single" } = {},
+  { previewWidth = 480, theme = THEMES.dark, layout = "single", sort = "manual" } = {},
 ) {
   const page = await browser.newPage({ viewport: VIEWPORT, deviceScaleFactor: SCALE });
   await page.addInitScript((width) => {
@@ -69,6 +74,7 @@ async function demoPage(
   const query = new URLSearchParams({
     theme,
     layout,
+    sort,
     w: String(WINDOW.width),
     h: String(WINDOW.height),
   });
@@ -216,7 +222,7 @@ const terminalText = (app, text) =>
  * Records what `scene` does, from Chromium's own screencast (every frame it
  * paints, at full resolution), into `name`.gif.
  */
-async function record(page, name, scene) {
+async function record(page, name, scene, clip = null) {
   const dir = mkdtempSync(join(tmpdir(), `termx-readme-${name}-`));
   const frames = [];
   const cdp = await page.context().newCDPSession(page);
@@ -248,11 +254,20 @@ async function record(page, name, scene) {
   writeFileSync(join(dir, "list.txt"), `${list}\nfile '${last.file}'\n`);
 
   const gif = join(OUT, `${name}.gif`);
+  // Only the part of the desktop `clip` says, in the coordinates of the window.
+  const crop = clip
+    ? `crop=${[
+        `iw*${String(clip.width / VIEWPORT.width)}`,
+        `ih*${String(clip.height / VIEWPORT.height)}`,
+        `iw*${String((clip.x + ORIGIN.x) / VIEWPORT.width)}`,
+        `ih*${String((clip.y + ORIGIN.y) / VIEWPORT.height)}`,
+      ].join(":")},`
+    : "";
   // One palette for the whole recording; only the rectangle that changed is
   // written again in each frame, so the wallpaper costs once.
   const filters = [
-    `fps=${String(GIF_FPS)}`,
-    `scale=${String(GIF_WIDTH)}:-1:flags=lanczos`,
+    `${crop}fps=${String(GIF_FPS)}`,
+    `scale=${String(clip ? clip.width * SCALE : GIF_WIDTH)}:-1:flags=lanczos`,
     "split[a][b]",
     "[a]palettegen=max_colors=192:stats_mode=full[p]",
     "[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle",
@@ -284,7 +299,7 @@ async function still(page, name, clip = null) {
 
 function report(file) {
   const size = statSync(file).size;
-  console.log(`${file.replace(OUT, "docs/assets/readme/")}  ${(size / 1024).toFixed(0)} KiB`);
+  console.log(`${file}  ${(size / 1024).toFixed(0)} KiB`);
 }
 
 /** The window with a margin of desktop around it, for the stills of the whole window. */
@@ -390,6 +405,39 @@ const TARGETS = {
       await click(page, app.locator(".change-item").nth(1));
       await page.waitForTimeout(1800);
     });
+    await page.close();
+  },
+
+  /**
+   * The sidebar sorted by recent use: a session clicked stays under the
+   * pointer, then the rows spring to their places once it leaves; and the
+   * menu that switches the sort. Not made by default: for a pull request.
+   */
+  async sorting(browser, url) {
+    const { page, app } = await demoPage(browser, url, { sort: "recent" });
+    const sidebarClip = { x: -28, y: -28, width: 320, height: 640 };
+    const row = (title) => app.locator("[data-testid='session-row']").filter({ hasText: title });
+    await record(
+      page,
+      "sorting",
+      async () => {
+        await page.waitForTimeout(900);
+        await click(page, row("Upgrade Astro"), { pause: 900 });
+        // Away from the sidebar: the rows move now.
+        await moveTo(page, ORIGIN.x + 820, ORIGIN.y + 420, 700);
+        await page.waitForTimeout(1300);
+        await click(page, row("zsh"), { pause: 900 });
+        await moveTo(page, ORIGIN.x + 860, ORIGIN.y + 480, 700);
+        await page.waitForTimeout(1600);
+      },
+      sidebarClip,
+    );
+    // The menu at the bottom of the sidebar, with the sort in effect.
+    await click(page, app.locator("[data-testid='footer-more']"), { pause: 500 });
+    await hover(page, app.locator("[data-testid='sort-recent']"), { move: 300 });
+    await hideCursor(page);
+    await page.waitForTimeout(900);
+    await still(page, "sorting-menu", { x: -28, y: 500, width: 360, height: 358 });
     await page.close();
   },
 
@@ -551,7 +599,7 @@ const browser = await chromium.launch();
 try {
   for (const [name, make] of Object.entries(TARGETS)) {
     // The banner changes only with the icon: made when asked for.
-    if (wanted.length === 0 ? name !== "banner" : wanted.includes(name))
+    if (wanted.length === 0 ? !["banner", "sorting"].includes(name) : wanted.includes(name))
       await make(browser, server.url);
   }
 } finally {

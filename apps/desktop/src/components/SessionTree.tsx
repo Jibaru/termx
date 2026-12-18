@@ -2,6 +2,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -15,6 +16,8 @@ import { isStringArray, readPref, writePref } from "../lib/prefs";
 import {
   useAgentsReported,
   useShortcut,
+  useShownWorkspace,
+  useSidebarSort,
   useUi,
   useWorkbench,
   useWorkbenchContext,
@@ -27,6 +30,7 @@ import { ChevronIcon, PlusIcon } from "../icons/glyphs";
 import { Menu, type MenuItem } from "./Menu";
 import { groupElementId, rowElementId } from "./elementIds";
 import { type RowActions, SessionRow } from "./SessionRow";
+import { FLIP_KEY, useFlip } from "./useFlip";
 import { useModifierHold } from "./useModifierHold";
 
 /** What the sidebar says when a filter leaves nothing to show. */
@@ -68,6 +72,12 @@ interface DropMark {
  * expand, Enter shows the session, Alt+Up and Alt+Down move the session (or
  * the group) within its list, F2 renames, the context-menu key or
  * Shift+F10 opens the menu. Sessions and groups can also be dragged.
+ *
+ * Sorted by recent use (`sidebar.sort`), the rows are in the order
+ * `SidebarOrder` holds: it changes once the pointer has left the sidebar and
+ * the keyboard is done with it, and the rows and groups then spring to their
+ * new places. Nothing is announced: the positions (`aria-posinset`) say where
+ * each item is.
  */
 export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const workbench = useWorkbench();
@@ -77,10 +87,13 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const agentsShown = useAgentsReported();
   const filter = ui.activityFilter;
   const filtering = filter !== "all";
+  const sort = useSidebarSort();
+  // In the order shown: the order of the user, or of recent use.
+  const shown = useShownWorkspace(workspace);
   // The filter only hides rows: the groups keep their order.
   const model = useMemo(
-    () => filterSidebar(buildSidebar(workspace), filter, agentsShown),
-    [workspace, filter, agentsShown],
+    () => filterSidebar(buildSidebar(shown), filter, agentsShown),
+    [shown, filter, agentsShown],
   );
   const [collapsed, setCollapsed] = useState<Set<string>>(
     () => new Set(readPref(COLLAPSED_PREF, [], isStringArray)),
@@ -104,8 +117,8 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const active = sessionOfPane(workspace.layout, workspace.layout.focused);
 
   const keyEquivalents = useMemo(
-    () => sessionKeyEquivalents(workspace, bindings, platform),
-    [workspace, bindings, platform],
+    () => sessionKeyEquivalents(shown, bindings, platform),
+    [shown, bindings, platform],
   );
   const visible = visibleSessions(workspace.layout);
 
@@ -140,11 +153,56 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
     return list;
   }, [sections, collapsed]);
 
+  // Sorted by recent use, rows and groups spring to a new order; moved by
+  // hand, they are simply there. The order is that of every session, so
+  // that a filter that hides rows, or a group closed, moves nothing.
+  const order = useMemo(() => {
+    const full = buildSidebar(shown);
+    return [
+      ...full.groups.map((group) => [group.project.key, ...group.sessions.map((each) => each.id)]),
+      full.background.map((each) => each.id),
+    ]
+      .map((list) => list.join(","))
+      .join("\n");
+  }, [shown]);
+  useFlip(tree, order, { animate: sort === "recent", mode: sort });
+
   // The item that takes Tab: the one last moved to, else the active session.
   const tabbable =
     items.find((item) => itemKey(item) === cursor) ??
     items.find((item) => item.type === "session" && item.id === active) ??
     items[0];
+
+  // The keyboard holds the order while it goes through the list, and lets
+  // go as soon as the focus is elsewhere. That is checked whenever the focus
+  // moves and after every change of the rows: WebKit sends no blur when the
+  // focused row goes away (closed, its group collapsed), and a click on a
+  // row whose terminal takes no focus (a dormant session) leaves the focus
+  // on it without the keyboard being involved.
+  /** The pointer, not the keyboard, is about to move the focus into the list. */
+  const clicked = useRef(false);
+  const releaseUnlessFocused = useCallback(() => {
+    const root = tree.current;
+    if (!root?.contains(document.activeElement)) workbench.sidebarOrder.release("keyboard");
+  }, [workbench]);
+  useEffect(() => {
+    releaseUnlessFocused();
+  });
+  useEffect(() => {
+    // `focusout` comes before the focus has moved: look once it has.
+    const onFocusOut = () => {
+      setTimeout(releaseUnlessFocused, 0);
+    };
+    document.addEventListener("focusin", releaseUnlessFocused);
+    document.addEventListener("focusout", onFocusOut);
+    const order = workbench.sidebarOrder;
+    return () => {
+      document.removeEventListener("focusin", releaseUnlessFocused);
+      document.removeEventListener("focusout", onFocusOut);
+      // A tree that goes away (the sidebar hidden) holds nothing.
+      order.release("keyboard");
+    };
+  }, [workbench, releaseUnlessFocused]);
 
   useEffect(() => {
     // The name being edited keeps the keyboard.
@@ -530,12 +588,18 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
     [],
   );
 
-  const renderRow = (session: Session, showProject: boolean): ReactNode => {
+  const renderRow = (
+    session: Session,
+    showProject: boolean,
+    position: { index: number; size: number },
+  ): ReactNode => {
     const key = `s:${session.id}`;
     return (
       <SessionRow
         key={session.id}
         session={session}
+        posInSet={position.index + 1}
+        setSize={position.size}
         active={session.id === active}
         visible={visible.has(session.id)}
         tabbable={tabbable !== undefined && itemKey(tabbable) === key}
@@ -566,9 +630,20 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         className="session-tree"
         data-testid="session-tree"
         data-hints={hinting || undefined}
-        onKeyDown={onKeyDown}
+        onKeyDown={(event) => {
+          workbench.sidebarOrder.hold("keyboard");
+          onKeyDown(event);
+        }}
+        onPointerDown={() => {
+          clicked.current = true;
+        }}
+        onFocus={() => {
+          // Tabbed into, not clicked: the keyboard goes through the list.
+          if (!clicked.current) workbench.sidebarOrder.hold("keyboard");
+          clicked.current = false;
+        }}
       >
-        {sections.map((section) => {
+        {sections.map((section, sectionIndex) => {
           const open = !collapsed.has(section.key);
           const key = `g:${section.key}`;
           const isBackground = section.key === BACKGROUND;
@@ -584,6 +659,8 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
               id={groupElementId(section.key)}
               role="treeitem"
               aria-level={1}
+              aria-posinset={sectionIndex + 1}
+              aria-setsize={sections.length}
               aria-expanded={open}
               aria-label={[
                 section.name,
@@ -596,6 +673,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
               className="session-group"
               data-testid={isBackground ? "background-group" : "project-group"}
               data-project-key={isBackground ? undefined : section.key}
+              {...{ [FLIP_KEY]: key }}
               data-drop={drop?.target === key ? drop.position : undefined}
               data-attention={(!open && waiting > 0) || undefined}
               onFocus={(event) => {
@@ -654,7 +732,9 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
               </div>
               {open && (
                 <ul role="group" className="session-group-rows">
-                  {section.sessions.map((session) => renderRow(session, isBackground))}
+                  {section.sessions.map((session, index) =>
+                    renderRow(session, isBackground, { index, size: section.sessions.length }),
+                  )}
                 </ul>
               )}
             </li>

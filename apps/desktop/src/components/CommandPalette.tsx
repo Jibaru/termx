@@ -39,7 +39,12 @@ import {
 } from "../palette/search";
 import { planRebind, type RebindPlan } from "../palette/rebind";
 import { describeCommandError } from "../workspace/describe";
-import { useConfigView, useWorkbenchContext, useWorkspace } from "../workspace/context";
+import {
+  useConfigView,
+  useShownWorkspace,
+  useWorkbenchContext,
+  useWorkspace,
+} from "../workspace/context";
 import { ActionBar } from "./ActionBar";
 import { panelKeys } from "./panelKeys";
 import { Modal } from "./Modal";
@@ -68,6 +73,7 @@ const COMMAND_GLYPHS: Partial<Record<CommandId, (props: GlyphProps) => React.JSX
   jumpToWaitingSession: WarningIcon,
   nextWaitingSession: WarningIcon,
   openActivity: InboxIcon,
+  toggleSidebarSort: SidebarIcon,
   togglePreview: PreviewPaneIcon,
   openChanges: ChangesIcon,
   previewLastPath: FileIcon,
@@ -99,7 +105,7 @@ interface CommandPaletteProps {
  */
 export function CommandPalette({ run }: CommandPaletteProps) {
   const { workbench, bindings, platform } = useWorkbenchContext();
-  const workspace = useWorkspace();
+  const workspace = useShownWorkspace(useWorkspace());
   const view = useConfigView();
   const [query, setQuery] = useState("");
   const [selectedKey, setSelectedKey] = useState<string | null>(null);

@@ -1121,6 +1121,7 @@ fn the_state_file_holds_no_output_and_no_process_state() {
             "id",
             "kind",
             "lastActivityAt",
+            "lastUsedAt",
             "name",
             "project",
         ]

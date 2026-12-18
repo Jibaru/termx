@@ -37,6 +37,8 @@ interface SessionSpec {
   seen?: boolean;
   /** How long ago, in seconds, it last printed something. */
   idle: number;
+  /** How long ago, in seconds, the user last used it (showed, focused, typed in). */
+  used: number;
   command?: string;
 }
 
@@ -63,6 +65,7 @@ function session(spec: SessionSpec, index: number): Session {
     terminalId: index + 1,
     createdAt: now - 3_600_000,
     lastActivityAt,
+    lastUsedAt: now - spec.used * 1000,
     agent: spec.agent
       ? {
           ...agentState(spec.agent, lastActivityAt),
@@ -105,6 +108,7 @@ const SPECS: SessionSpec[] = [
     agent: "working",
     progress: 64,
     idle: 1,
+    used: 5,
   },
   {
     id: "conpty",
@@ -114,6 +118,7 @@ const SPECS: SessionSpec[] = [
     branch: "main",
     agent: "done",
     idle: 240,
+    used: 300,
   },
   {
     id: "ipc",
@@ -123,6 +128,7 @@ const SPECS: SessionSpec[] = [
     branch: "chore/ipc-types",
     agent: "error",
     idle: 380,
+    used: 400,
   },
   {
     id: "dev",
@@ -132,6 +138,7 @@ const SPECS: SessionSpec[] = [
     branch: "main",
     command: "pnpm dev",
     idle: 12,
+    used: 900,
   },
   {
     id: "auth",
@@ -141,6 +148,7 @@ const SPECS: SessionSpec[] = [
     branch: "fix/session-refresh",
     agent: "working",
     idle: 3,
+    used: 60,
   },
   {
     id: "pg",
@@ -150,6 +158,7 @@ const SPECS: SessionSpec[] = [
     branch: "chore/postgres-17",
     agent: "waitingForInput",
     idle: 95,
+    used: 200,
   },
   {
     id: "shell",
@@ -158,6 +167,7 @@ const SPECS: SessionSpec[] = [
     project: PROJECTS.api,
     branch: "fix/session-refresh",
     idle: 600,
+    used: 700,
   },
   {
     id: "notes",
@@ -167,6 +177,7 @@ const SPECS: SessionSpec[] = [
     branch: "docs/release-2-4",
     agent: "working",
     idle: 2,
+    used: 120,
   },
   {
     id: "astro",
@@ -177,6 +188,7 @@ const SPECS: SessionSpec[] = [
     agent: "done",
     seen: true,
     idle: 1500,
+    used: 2000,
   },
 ];
 

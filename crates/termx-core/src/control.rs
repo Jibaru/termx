@@ -79,6 +79,7 @@ use crate::diagnostics::tracing::{debug, info};
 use crate::pty::lock;
 use crate::socket::Hangup;
 use crate::socket::{Handler, Incoming};
+use crate::workspace::order::{SortMode, sidebar_order};
 use crate::workspace::{
     NewSession, Session, SessionKey, SessionKind, SessionState, Workspace, WorkspaceError,
 };
@@ -523,9 +524,13 @@ impl Controller {
                     .into_iter()
                     .filter_map(|(_, session)| session.cloned())
                     .collect();
-                let sessions = snapshot
-                    .sessions
-                    .iter()
+                let mode = SortMode::from_setting(
+                    self.setting("sidebar.sort")
+                        .as_ref()
+                        .and_then(Value::as_str),
+                );
+                let sessions = sidebar_order(&snapshot.sessions, &snapshot.projects, mode)
+                    .into_iter()
                     .map(|session| self.info(session, &shown, caller))
                     .collect();
                 Ok(Response::with_result(&Sessions { sessions }))

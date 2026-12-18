@@ -654,6 +654,18 @@
             "windows": "ctrl+shift+b"
           },
           "x-termx-scope": "global"
+        },
+        "toggle_sidebar_sort": {
+          "$ref": "#/$defs/KeyBinding",
+          "description": "Sort the sidebar: manual or recently used. Default: none on macOS, none on Windows and Linux.",
+          "title": "Sort the sidebar: manual or recently used",
+          "x-termx-command": "toggleSidebarSort",
+          "x-termx-defaults": {
+            "linux": null,
+            "macos": null,
+            "windows": null
+          },
+          "x-termx-scope": "global"
         }
       },
       "type": "object",
@@ -688,6 +700,7 @@
         "jump_to_waiting_session",
         "next_waiting_session",
         "cycle_activity_filter",
+        "toggle_sidebar_sort",
         "open_activity",
         "open_settings",
         "toggle_preview",
@@ -899,6 +912,12 @@
     "Sidebar": {
       "description": "The sidebar.",
       "properties": {
+        "sort": {
+          "$ref": "#/$defs/SidebarSort",
+          "default": "manual",
+          "description": "The order of the sessions within each project, and of the projects. `\"recent\"` puts the sessions you used last (showed, focused or typed in, never what their program did) first, and the projects by their most recent session; background commands stay last. Rows move once the pointer leaves the sidebar. Dragging a session goes back to `\"manual\"`, keeping the order shown. Also in the menu of the sidebar and the command palette.",
+          "title": "Sort sessions"
+        },
         "visible": {
           "default": true,
           "description": "Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B) shows or hides it until termx quits.",
@@ -918,7 +937,23 @@
       "type": "object",
       "x-termx-order": [
         "width",
-        "visible"
+        "visible",
+        "sort"
+      ]
+    },
+    "SidebarSort": {
+      "description": "How the sidebar sorts the sessions.",
+      "oneOf": [
+        {
+          "const": "manual",
+          "description": "In the order you gave them, by dragging.",
+          "type": "string"
+        },
+        {
+          "const": "recent",
+          "description": "The most recently used first.",
+          "type": "string"
+        }
       ]
     },
     "Terminal": {
@@ -1086,6 +1121,7 @@
     "sidebar": {
       "$ref": "#/$defs/Sidebar",
       "default": {
+        "sort": "manual",
         "visible": true,
         "width": 280
       },

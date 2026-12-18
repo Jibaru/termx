@@ -51,6 +51,12 @@ function updateSession(id: string, change: Partial<Session>): void {
   if (changed) sendDelta([changed]);
 }
 
+/** The session the pane `pane` of `node` shows. */
+function sessionInPane(node: LayoutNode, pane: number): string | null {
+  if (node.type === "pane") return node.id === pane ? node.session : null;
+  return sessionInPane(node.first, pane) ?? sessionInPane(node.second, pane);
+}
+
 function mapPanes(
   node: LayoutNode,
   f: (pane: LayoutNode & { type: "pane" }) => LayoutNode,
@@ -169,6 +175,10 @@ config.effective.config.font = { family: "", size: 13, line_height: 1.15 };
 config.effective.config.terminal.renderer = "dom";
 // `demo.html?theme=termx-light` starts in the light theme.
 config = withTheme(new URLSearchParams(location.search).get("theme") ?? "termx-dark");
+// `demo.html?sort=recent`: the sidebar sorted by recent use.
+if (new URLSearchParams(location.search).get("sort") === "recent") {
+  config.effective.config.sidebar = { ...config.effective.config.sidebar, sort: "recent" };
+}
 
 function withTheme(id: string): ConfigView {
   const theme = id === "termx-light" ? LIGHT : DARK;
@@ -209,6 +219,14 @@ function setConfig(args: Args): unknown {
   for (const change of changes) {
     if (change.key === "theme" && typeof change.value === "string")
       config = withTheme(change.value);
+    else if (change.key.startsWith("sidebar.")) {
+      const sidebar = { ...config.effective.config.sidebar, [change.key.slice(8)]: change.value };
+      config = {
+        ...config,
+        generation: config.generation + 1,
+        effective: { ...config.effective, config: { ...config.effective.config, sidebar } },
+      };
+    }
     if (change.key.startsWith("keybindings.")) {
       const command = change.key
         .slice("keybindings.".length)
@@ -458,7 +476,28 @@ function handle(command: string, args: Args): unknown {
             )
           : snapshot.layout.root;
       snapshot = { ...snapshot, layout: { ...snapshot.layout, root, focused: pane } };
-      sendDelta([], true);
+      // As the Rust side does: the session in the focused pane is used now.
+      const shown = sessionInPane(root, pane);
+      const now = Date.now();
+      const sessions = snapshot.sessions.map((s) =>
+        s.id === shown ? { ...s, lastUsedAt: now } : s,
+      );
+      snapshot = { ...snapshot, sessions };
+      sendDelta(
+        sessions.filter((s) => s.id === shown),
+        true,
+      );
+      return null;
+    }
+    case "sessions_set_order": {
+      const ids = args.sessions as string[];
+      const rank = (id: string) => {
+        const index = ids.indexOf(id);
+        return index === -1 ? ids.length : index;
+      };
+      const sessions = [...snapshot.sessions].sort((a, b) => rank(a.id) - rank(b.id));
+      snapshot = { ...snapshot, sessions };
+      sendOrder([], []);
       return null;
     }
     case "session_close":

@@ -202,6 +202,14 @@ pub struct Session {
     pub created_at: u64,
     /// When the session last printed something, or was last started.
     pub last_activity_at: u64,
+    /// When the user last used the session: showed it in the focused pane,
+    /// focused its pane, or typed in it (see
+    /// [`is_user_presence`](super::agent::is_user_presence)). What its
+    /// program does, a key typed for it by another program and what the
+    /// terminal answers on its own never count. [`created_at`](Self::created_at)
+    /// for a session never used. Saved; what `sidebar.sort = "recent"`
+    /// sorts by.
+    pub last_used_at: u64,
     /// What the agent of Claude Code in the session is doing, as its
     /// hooks report it. `None` when nothing reported anything: see
     /// [`AgentState`]. Never saved.

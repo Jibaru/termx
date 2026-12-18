@@ -19,6 +19,11 @@ export interface MenuItem {
   testId?: string;
   /** A separator above it, between two groups of items. */
   separator?: boolean;
+  /**
+   * One of a set of choices: `true` for the one in effect, which shows a
+   * check mark, `false` for the others. Left out for a plain command.
+   */
+  checked?: boolean;
 }
 
 interface MenuProps {
@@ -39,6 +44,9 @@ interface MenuProps {
    */
   onClose: (reason: MenuCloseReason) => void;
 }
+
+/** The rows that can be chosen now. */
+const ENABLED_ITEMS = '[role="menuitem"]:not(:disabled), [role="menuitemradio"]:not(:disabled)';
 
 export type MenuCloseReason = "escape" | "tab" | "select" | "outside";
 
@@ -74,7 +82,7 @@ export function Menu({
   useEffect(() => {
     // With every item disabled, the menu itself takes the focus, so that
     // Escape and Tab still close it.
-    const first = menu.current?.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)');
+    const first = menu.current?.querySelector<HTMLElement>(ENABLED_ITEMS);
     (first ?? menu.current)?.focus();
     const onPointer = (event: PointerEvent) => {
       const target = event.target as Node;
@@ -87,9 +95,7 @@ export function Menu({
     };
   }, [anchor]);
 
-  const enabled = () => [
-    ...(menu.current?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? []),
-  ];
+  const enabled = () => [...(menu.current?.querySelectorAll<HTMLElement>(ENABLED_ITEMS) ?? [])];
 
   const move = (event: KeyboardEvent, step: number) => {
     event.preventDefault();
@@ -99,6 +105,9 @@ export function Menu({
   };
 
   const firstDanger = items.findIndex((item) => item.danger);
+  // As on macOS: with a choice among the items, every label leaves room for
+  // its check mark, so that the labels line up.
+  const checkable = items.some((item) => item.checked !== undefined);
 
   return (
     <div
@@ -134,7 +143,8 @@ export function Menu({
           )}
           <button
             type="button"
-            role="menuitem"
+            role={item.checked === undefined ? "menuitem" : "menuitemradio"}
+            aria-checked={item.checked}
             tabIndex={-1}
             className="menu-item"
             data-danger={item.danger ? true : undefined}
@@ -149,6 +159,11 @@ export function Menu({
               item.onSelect();
             }}
           >
+            {checkable && (
+              <span className="menu-check" aria-hidden="true">
+                {item.checked ? "✓" : ""}
+              </span>
+            )}
             <span className="menu-label">{item.label}</span>
             {item.shortcut && <kbd className="menu-shortcut">{item.shortcut}</kbd>}
           </button>

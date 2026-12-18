@@ -71,6 +71,7 @@ export function fakeWorkspace(initial: WorkspaceSnapshot, responders: Responders
     renameSession: record("renameSession"),
     reorderSession: record("reorderSession"),
     reorderProject: record("reorderProject"),
+    setSessionOrder: record("setSessionOrder"),
     closeSession: record("closeSession"),
     reopenClosedSession: record("reopenClosedSession", null),
     stopSession: record("stopSession"),

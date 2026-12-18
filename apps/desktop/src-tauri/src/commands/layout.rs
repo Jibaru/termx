@@ -108,7 +108,9 @@ pub fn layout_focus_pane(state: State<'_, WorkspaceState>, pane: u32) -> Command
 }
 
 /// Shows a session in a pane, or empties the pane when `session` is
-/// `null`. A session that was shown in another pane moves.
+/// `null`. A session that was shown in another pane moves. With `restore`,
+/// the window puts back what it showed as it starts: the session does not
+/// count as used.
 ///
 /// # Errors
 ///
@@ -118,10 +120,15 @@ pub fn layout_show_session(
     state: State<'_, WorkspaceState>,
     pane: u32,
     session: Option<SessionKey>,
+    restore: Option<bool>,
 ) -> CommandResult<()> {
     logged("layout_show_session", || {
-        state
-            .workspace()
-            .show_session(PaneId::from_raw(pane), session)
+        let workspace = state.workspace();
+        let pane = PaneId::from_raw(pane);
+        if restore.unwrap_or(false) {
+            workspace.restore_session(pane, session)
+        } else {
+            workspace.show_session(pane, session)
+        }
     })
 }

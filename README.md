@@ -212,7 +212,12 @@ plugin. See [Claude Code in termx](docs/claude-code.md#programs-that-report-thei
 
 Drag rows and groups to reorder them, double-click a row or press
 <kbd>F2</kbd> to rename it, and split the main area into panes to watch several
-sessions at once.
+sessions at once. Or let the sidebar sort itself: **Sort: Recently Used**, in
+the menu at the bottom of the sidebar (or `sidebar.sort = "recent"`), puts the
+sessions you used last first in each project, and the projects you used last
+first. Only what you do counts (showing a session, focusing it, typing in it),
+never what its agent does, and rows move only once the pointer has left the
+sidebar.
 
 <br clear="right">
 

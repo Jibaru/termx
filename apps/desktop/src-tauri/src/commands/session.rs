@@ -31,7 +31,7 @@ use termx_core::pty::{PtyError, PtySize};
 use termx_core::session::{ACK_BATCH_BYTES, SessionId};
 use termx_core::workspace::resume::split_arguments;
 use termx_core::workspace::{
-    LaunchMode, NewSession, Session, SessionKey, SessionKind, WorkspaceError,
+    InputOrigin, LaunchMode, NewSession, Session, SessionKey, SessionKind, WorkspaceError,
 };
 
 use super::error::{CommandResult, ErrorKind, Failure, logged, logged_async};
@@ -215,6 +215,36 @@ pub fn project_reorder(
 ) -> CommandResult<()> {
     logged("project_reorder", || {
         state.workspace().reorder_project(&key, before.as_deref())
+    })
+}
+
+/// Most keys [`sessions_set_order`] takes in each list: far more sessions
+/// and projects than a sidebar holds.
+const MAX_ORDER_KEYS: usize = 10_000;
+
+/// Gives the sessions and the projects a new order at once: those named,
+/// in the order named, then the others as they were. Keys that name
+/// nothing are ignored. The sidebar sends the order it shows when the user
+/// drags a session while it sorts by recent use, so that the order stays.
+///
+/// # Errors
+///
+/// Fails when a list has more than [`MAX_ORDER_KEYS`] keys.
+#[tauri::command]
+pub fn sessions_set_order(
+    state: State<'_, WorkspaceState>,
+    sessions: Vec<SessionKey>,
+    projects: Vec<String>,
+) -> CommandResult<()> {
+    logged("sessions_set_order", || {
+        if sessions.len() > MAX_ORDER_KEYS || projects.len() > MAX_ORDER_KEYS {
+            return Err(Failure::new(
+                ErrorKind::InvalidArgument,
+                format!("at most {MAX_ORDER_KEYS} sessions and projects"),
+            ));
+        }
+        state.workspace().set_order(&sessions, &projects);
+        Ok(())
     })
 }
 
@@ -454,7 +484,7 @@ pub async fn session_write(
     logged_async("session_write", async {
         let manager = state.manager()?.clone();
         let bytes = input_bytes(data, binary.unwrap_or(false));
-        state.report_input(SessionId::from_raw(id), &bytes);
+        state.report_input(SessionId::from_raw(id), &bytes, InputOrigin::User);
         let written = tauri::async_runtime::spawn_blocking(move || {
             manager.write(SessionId::from_raw(id), &bytes)
         })

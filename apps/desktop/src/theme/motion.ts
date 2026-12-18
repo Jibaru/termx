@@ -130,3 +130,62 @@ export function springIn(
   const { keyframes, duration, easing } = springKeyframes({ ...options, reducedMotion });
   return element.animate(keyframes, { duration, easing, fill: "backwards" });
 }
+
+/**
+ * The spring of rows that move to a new place in a list (the sidebar sorted
+ * by recent use): near-critically damped (ζ ≈ 0.9), so a row lands without
+ * bouncing, in about 300 ms.
+ */
+export const REORDER_SPRING: Required<Omit<SpringOptions, "from">> = {
+  stiffness: 600,
+  damping: 44,
+  mass: 1,
+};
+
+/**
+ * The keyframes of a FLIP move: from `dx`, `dy` pixels away (where the
+ * element was drawn before) to where it is now, along the reorder spring.
+ */
+export function flipKeyframes(
+  dx: number,
+  dy: number,
+  options: Omit<SpringOptions, "from"> = {},
+): { keyframes: Keyframe[]; duration: number; easing: string } {
+  const { values, duration } = springCurve({ ...REORDER_SPRING, ...options });
+  const keyframes = values.map((progress, i) => {
+    const left = 1 - progress;
+    return {
+      offset: i / (values.length - 1),
+      transform: `translate(${(dx * left).toFixed(2)}px, ${(dy * left).toFixed(2)}px)`,
+    };
+  });
+  return { keyframes, duration, easing: "linear" };
+}
+
+/**
+ * Plays a FLIP move on `element`, already at its new place: it is drawn
+ * where it was (`dx`, `dy` away) and springs home. Nothing with reduced
+ * motion, or where the Web Animations API is missing: it is simply there.
+ */
+export function flipMove(
+  element: Element,
+  dx: number,
+  dy: number,
+  options: { reducedMotion?: boolean } = {},
+): Animation | undefined {
+  if (dx === 0 && dy === 0) return undefined;
+  if (options.reducedMotion ?? prefersReducedMotion()) return undefined;
+  if (typeof element.animate !== "function") return undefined;
+  const { keyframes, duration, easing } = flipKeyframes(dx, dy);
+  // A move that started before is replaced, from where it is now.
+  const running = typeof element.getAnimations === "function" ? element.getAnimations() : [];
+  for (const animation of running) {
+    if (animation.id === FLIP_ID) animation.cancel();
+  }
+  const animation = element.animate(keyframes, { duration, easing });
+  animation.id = FLIP_ID;
+  return animation;
+}
+
+/** Tells the FLIP moves apart from the other animations of an element. */
+export const FLIP_ID = "termx-flip";

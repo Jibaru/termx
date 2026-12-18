@@ -7,8 +7,8 @@
 use termx_core::pty::ExitStatus;
 use termx_core::workspace::launch::LaunchRequest;
 use termx_core::workspace::{
-    AgentChannel, AgentStatus, HookOutcome, LaunchMode, NewSession, Session, SessionKey,
-    SessionKind, Workspace, WorkspaceConfig, WorkspaceError,
+    AgentChannel, AgentStatus, HookOutcome, InputOrigin, LaunchMode, NewSession, Session,
+    SessionKey, SessionKind, Workspace, WorkspaceConfig, WorkspaceError,
 };
 use termx_protocol::{ENV_SESSION_ID, ENV_SOCKET, ENV_TICKET, HookEvent};
 
@@ -331,16 +331,20 @@ fn answering_a_permission_prompt_in_the_terminal_ends_the_wait() {
         .unwrap();
 
     // Moving through the options does not answer.
-    workspace.report_input(&session.id, b"\x1b[B");
+    workspace.report_input(&session.id, b"\x1b[B", InputOrigin::User);
     assert_eq!(
         agent_status(&workspace, &session.id),
         Some(AgentStatus::WaitingForPermission)
     );
     // Enter does, long before the approved tool has run.
-    workspace.report_input(&session.id, b"\r");
+    workspace.report_input(&session.id, b"\r", InputOrigin::User);
     assert_eq!(
         agent_status(&workspace, &session.id),
         Some(AgentStatus::Working)
     );
-    workspace.report_input(&SessionKey::from_raw("s-nobody").unwrap(), b"\r");
+    workspace.report_input(
+        &SessionKey::from_raw("s-nobody").unwrap(),
+        b"\r",
+        InputOrigin::User,
+    );
 }

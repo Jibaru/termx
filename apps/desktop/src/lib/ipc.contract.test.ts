@@ -137,6 +137,7 @@ const SESSION_KEYS = {
   terminalId: true,
   createdAt: true,
   lastActivityAt: true,
+  lastUsedAt: true,
   agent: true,
   claudeSessionId: true,
   previousClaudeSessionId: true,

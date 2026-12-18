@@ -8,6 +8,7 @@ import {
   useClaudeIntegration,
   useNotificationPermission,
   useAlertSettings,
+  useSidebarSort,
   useWorkbench,
 } from "../workspace/context";
 import { ClaudeStatus, NotificationSettingsPanel, NotificationsDenied } from "./ClaudeIntegration";
@@ -118,9 +119,22 @@ export function SidebarFooter() {
   const moreButton = useRef<HTMLButtonElement>(null);
   const info = state.status === "ready" ? state.info : null;
   const busy = diagnostics.status.kind === "busy";
+  const sort = useSidebarSort();
 
   const items: MenuItem[] = [
-    { label: "Open log folder", onSelect: diagnostics.openLogs, disabled: busy },
+    {
+      label: "Sort: Manual",
+      checked: sort === "manual",
+      onSelect: () => void workbench.setSidebarSort("manual"),
+      testId: "sort-manual",
+    },
+    {
+      label: "Sort: Recently Used",
+      checked: sort === "recent",
+      onSelect: () => void workbench.setSidebarSort("recent"),
+      testId: "sort-recent",
+    },
+    { label: "Open log folder", onSelect: diagnostics.openLogs, disabled: busy, separator: true },
     { label: "Export diagnostics", onSelect: diagnostics.exportBundle, disabled: busy },
   ];
   if (info && canRemoveIntegration(info)) {
