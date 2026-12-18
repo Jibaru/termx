@@ -11,6 +11,7 @@ function setup(overrides: Partial<SkillSetupRequested> = {}): SkillSetupRequeste
     action: "setup",
     callerId: "s-1",
     callerTitle: "Login work",
+    callerKind: "claude",
     changes: [],
     timeoutMs: 10_000,
     ...overrides,

@@ -371,6 +371,7 @@ const SKILL_REQUESTED_KEYS = {
   action: true,
   callerId: true,
   callerTitle: true,
+  callerKind: true,
   changes: true,
   timeoutMs: true,
 } satisfies Record<keyof SkillSetupRequested, true>;

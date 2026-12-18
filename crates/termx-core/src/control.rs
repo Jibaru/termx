@@ -200,6 +200,18 @@ pub trait Ui: Send + Sync + 'static {
         ))
     }
 
+    /// What of the termx plugin of each coding agent is installed, as the
+    /// window sees it. Reads files only.
+    ///
+    /// # Errors
+    ///
+    /// When this termx cannot tell.
+    fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
+        Err(UiError::Unavailable(
+            "this termx cannot tell what is installed".to_owned(),
+        ))
+    }
+
     /// Asks the user, in the window, whether to do `request`, waits for the
     /// answer at most `timeout` and no longer than the client stays
     /// (`hangup`), and does it when the user says yes, the way the window
@@ -674,6 +686,15 @@ impl Controller {
                 &Hangup::new(),
             ),
             Op::Whoami => self.whoami(workspace, peer),
+            Op::SkillStatus => self
+                .ui
+                .skill_status()
+                .map(|status| Response::with_result(&status))
+                .map_err(|error| match error {
+                    UiError::NotFound(message) => Refusal::new(ErrorKind::NotFound, message),
+                    UiError::Unavailable(message) => Refusal::new(ErrorKind::Unavailable, message),
+                    UiError::Failed(message) => Refusal::new(ErrorKind::Internal, message),
+                }),
             Op::SessionInspect { session } => self.inspect(workspace, &session, caller, peer),
             Op::EventsSubscribe { session } => self.subscribe_events(
                 session.as_deref(),

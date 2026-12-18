@@ -1944,3 +1944,76 @@ fn a_session_created_and_ended_between_two_looks_is_told_both() {
     assert_eq!(exited.payload, serde_json::json!({"exitCode": 4}));
     following.stop();
 }
+
+#[test]
+fn an_impostor_cannot_take_the_title_of_another_session() {
+    let f = fixture();
+    let real = f.running(SessionKind::Claude, 2, STRANGER);
+    f.workspace.set_task_title(&real.id, Some("Tests")).unwrap();
+    // Alone, the task title names it.
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect("tests"), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.session.id, real.id.to_string());
+
+    // Another program shows the same text, as its terminal title: ambiguous.
+    let impostor = f.running(SessionKind::Shell, 3, STRANGER - 1);
+    f.workspace.report_title(&impostor.id, "Tests").unwrap();
+    let response = f.ask(inspect("tests"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Ambiguous);
+    assert!(candidates(&response).contains(&impostor.id.to_string()));
+    // Or as a task title of its own: ambiguous too.
+    f.workspace.report_title(&impostor.id, "something").unwrap();
+    f.workspace
+        .set_task_title(&impostor.id, Some("Tests"))
+        .unwrap();
+    let response = f.ask(inspect("tests"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Ambiguous);
+
+    // A name the user gave is what names a session: the impostor's task
+    // title does not compete with it.
+    f.workspace.rename_session(&real.id, Some("Tests")).unwrap();
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect("tests"), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.session.id, real.id.to_string());
+}
+
+#[test]
+fn a_send_by_name_only_looks_in_the_project_of_the_caller() {
+    let f = fixture();
+    f.allow_sends();
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, elsewhere.path()))
+        .unwrap();
+    let launch = f
+        .workspace
+        .begin_launch(&other.id, LaunchMode::Fresh)
+        .unwrap();
+    assert!(
+        f.workspace
+            .terminal_started(&other.id, launch.generation, 7)
+    );
+    f.workspace
+        .rename_session(&other.id, Some("server"))
+        .unwrap();
+    let by_name = |target: &str| Op::SessionSend {
+        session: target.to_owned(),
+        text: Some("y".to_owned()),
+        keys: Vec::new(),
+    };
+
+    let response = f.ask(by_name("server"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+    let id = other.id.to_string();
+    let response = f.ask(by_name(&id[id.len() - 6..]), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+    assert!(f.window.typed().is_empty());
+    // Its identifier still names it.
+    assert!(f.ask(by_name(&id), Some(&f.reader), Some(me())).ok);
+}

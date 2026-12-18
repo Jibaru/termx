@@ -184,6 +184,12 @@ function SkillPrompt({ pending, armed }: { pending: PendingSkillSetup; armed: bo
         />{" "}
         wants to {what}
       </p>
+      {request.callerId !== null && (
+        <p className="send-request-target" data-testid="skill-request-caller">
+          {request.callerId} ·{" "}
+          {KIND_LABELS[request.callerKind ?? ""] ?? request.callerKind ?? "session"}
+        </p>
+      )}
       {request.changes.length > 0 ? (
         <ClaudeChanges changes={request.changes} testId="skill-request-changes" />
       ) : (
@@ -191,7 +197,7 @@ function SkillPrompt({ pending, armed }: { pending: PendingSkillSetup; armed: bo
       )}
       <p className="send-request-target skill-request-note" data-testid="skill-request-note">
         {installs
-          ? "Nothing is written, ~/.claude/settings.json included, unless you choose Allow."
+          ? "Nothing is written, in Claude Code's settings or elsewhere, unless you choose Allow."
           : "Nothing is removed unless you choose Allow."}
       </p>
       <Answers

@@ -9,9 +9,10 @@
 //! that asks in ([`Who`]); `TERMX_SESSION_ID` alone never makes it, so an
 //! unverified program has no `self`. The operations that read keep their
 //! project scope: a title or a part of an identifier is only looked for
-//! among the sessions of the reader's project. A title is a name the user
-//! gave or a title the agent gave its session, never the title a program
-//! sets for its terminal, which any program could copy.
+//! among the sessions of the reader's project, and so for typing into one.
+//! A title is a name the user gave. A task title (which any program can give
+//! its own session) names a session only when no other session shows the
+//! same text; the title a program sets for its terminal never does.
 
 use termx_protocol::ErrorKind;
 use termx_protocol::control::{Candidate, Candidates, MAX_CANDIDATES, MIN_TARGET_SUFFIX};
@@ -87,45 +88,81 @@ impl Controller {
         let sessions = workspace.snapshot().sessions;
         let wanted = folded(target);
         let suffix = is_suffix(target).then(|| target.to_ascii_lowercase());
-        // Only names a person or the agent gave: a title a program sets for
-        // its terminal (OSC 0 and 2) could pass for another session.
+        let in_scope = |session: &Session| {
+            project.is_none_or(|project| workspace.project_of(&session.cwd).key == project)
+        };
+        let ends_with = |session: &Session| {
+            let id = session.id.as_str();
+            suffix.as_ref().is_some_and(|suffix| {
+                id.strip_prefix("s-")
+                    .unwrap_or(id)
+                    .to_ascii_lowercase()
+                    .ends_with(suffix.as_str())
+            })
+        };
+        let named = |session: &Session| {
+            session
+                .name
+                .as_deref()
+                .is_some_and(|name| folded(name) == wanted)
+        };
+        // A name only the user gives, or the end of an identifier: these
+        // name a session. A title a program sets for its terminal (OSC 0 and
+        // 2) never does, and a task title (which any program gives its own
+        // session) only when no other session shows the same text: an
+        // impostor could otherwise take the name of the one meant.
         let mut matches: Vec<Session> = sessions
             .iter()
-            .filter(|session| {
-                let id = session.id.as_str();
-                suffix.as_ref().is_some_and(|suffix| {
-                    id.strip_prefix("s-")
-                        .unwrap_or(id)
-                        .to_ascii_lowercase()
-                        .ends_with(suffix.as_str())
-                }) || [session.name.as_deref(), session.task_title.as_deref()]
-                    .into_iter()
-                    .flatten()
-                    .any(|title| folded(title) == wanted)
-            })
+            .filter(|session| (ends_with(session) || named(session)) && in_scope(session))
             .cloned()
             .collect();
-        if let Some(project) = project {
-            matches.retain(|session| workspace.project_of(&session.cwd).key == project);
+        if matches.is_empty() {
+            let tasks: Vec<&Session> = sessions
+                .iter()
+                .filter(|session| {
+                    session.name.is_none()
+                        && session
+                            .task_title
+                            .as_deref()
+                            .is_some_and(|title| folded(title) == wanted)
+                        && in_scope(session)
+                })
+                .collect();
+            if !tasks.is_empty() {
+                // Every session that shows this text, wherever it comes
+                // from, and in any project: a copy elsewhere is a copy.
+                let showing: Vec<Session> = sessions
+                    .iter()
+                    .filter(|session| folded(&self.info(session, &[], None).title) == wanted)
+                    .cloned()
+                    .collect();
+                matches = if tasks.len() == 1 && showing.len() <= 1 {
+                    tasks.into_iter().cloned().collect()
+                } else {
+                    let mut all: Vec<Session> = tasks.into_iter().cloned().collect();
+                    for session in showing {
+                        if !all.iter().any(|known| known.id == session.id) {
+                            all.push(session);
+                        }
+                    }
+                    all
+                };
+            }
         }
         match matches.len() {
             1 => Ok(matches.remove(0)),
             0 => {
-                // Every session it may name, by the project it is grouped
-                // under now: a hint, read without the disk.
-                // As matching does: by the project each was started in.
+                // Every session it may name: as matching does, by the
+                // project each was started in.
                 let candidates = sessions
                     .iter()
-                    .filter(|session| {
-                        project
-                            .is_none_or(|project| workspace.project_of(&session.cwd).key == project)
-                    })
+                    .filter(|session| in_scope(session))
                     .take(MAX_CANDIDATES)
                     .map(|session| self.candidate(session))
                     .collect();
                 Err(not_found(
                     &format!(
-                        "no session is named {target:?}{}: give its identifier (termx session list), the end of it (4 or more digits), its exact title, self or focused",
+                        "no session is named {target:?}{}: give its identifier (termx session list), the end of it (4 or more digits), its name, self or focused",
                         if project.is_some() {
                             " in this project"
                         } else {

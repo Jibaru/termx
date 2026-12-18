@@ -87,7 +87,7 @@ pub const READ_INTERVAL: Duration = Duration::from_millis(500);
 pub const MAX_WAITS: usize = 16;
 
 /// The most waits of one session at once.
-pub const MAX_WAITS_PER_CALLER: usize = 4;
+pub const MAX_WAITS_PER_CALLER: usize = termx_protocol::control::MAX_WAITS_PER_CALLER;
 
 /// How often a wait looks at the session.
 pub const WAIT_POLL: Duration = Duration::from_millis(200);
@@ -884,7 +884,16 @@ impl Controller {
         }
         let workspace = self.workspace()?;
         let who = self.who(&workspace, caller, peer)?;
-        let target = self.resolve_target(&workspace, id, &who, None)?;
+        // A name or the end of an identifier is only looked for in the
+        // project of the program that asks (every project when the user
+        // allows reading all); an unverified program names a session by its
+        // identifier only.
+        let project = match &who {
+            Who::Session(_) if self.reads_all() => None,
+            Who::Session(session) => Some(workspace.project_of(&session.cwd).key),
+            Who::Unverified => Some(String::new()),
+        };
+        let target = self.resolve_target(&workspace, id, &who, project.as_deref())?;
         let id = target.id.as_str();
         let terminal = match (&target.state, target.terminal_id) {
             (SessionState::Running | SessionState::Starting, Some(terminal)) => terminal,

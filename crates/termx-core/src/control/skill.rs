@@ -44,6 +44,8 @@ pub struct SkillRequest {
     pub caller: Option<SessionKey>,
     /// Its title.
     pub caller_title: Option<String>,
+    /// What it runs: `claude`, `shell` or `background`.
+    pub caller_kind: Option<String>,
     /// What it changes, as the window shows it.
     pub changes: Vec<SkillChange>,
 }
@@ -92,10 +94,11 @@ impl Controller {
         let who = self.who(&workspace, caller, peer)?;
         // Only a program termx found running in one of its sessions may
         // ask the user: anything else could keep asking under any name.
-        let (caller, caller_title) = match &who {
+        let (caller, caller_title, caller_kind) = match &who {
             Who::Session(session) => (
                 Some(session.id.clone()),
                 Some(self.info(session, &[], None).title),
+                Some(super::supervise::kind_name(session.kind).to_owned()),
             ),
             Who::Unverified if !dry_run => {
                 return Err(Refusal::new(
@@ -103,7 +106,7 @@ impl Controller {
                     "only a program that runs in a session of termx may ask to set the plugin up from inside termx, and termx cannot tell which session this one runs in: run it yourself on a terminal outside termx",
                 ));
             }
-            Who::Unverified => (None, None),
+            Who::Unverified => (None, None, None),
         };
         drop(workspace);
         let action = if remove { "remove" } else { "setup" };
@@ -150,6 +153,7 @@ impl Controller {
             remove,
             caller,
             caller_title,
+            caller_kind,
             changes,
         };
         info!(caller = %key, agent = %agent, action, "a setup of a plugin waits for the user");

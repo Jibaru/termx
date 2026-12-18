@@ -387,8 +387,10 @@ pub struct SkillRequested {
     /// The session the program that asks runs in, as termx found it from
     /// its process; `None` for a program termx could not place.
     pub caller_id: Option<String>,
-    /// Its title.
+    /// Its title: the one the sidebar shows, which a program may have set.
     pub caller_title: Option<String>,
+    /// What it runs: `claude`, `shell` or `background`.
+    pub caller_kind: Option<String>,
     /// Every change, as the setup dialog lists them.
     pub changes: Vec<termx_core::claude::Change>,
     /// How long the user has to answer, in milliseconds; no answer is a
@@ -819,6 +821,20 @@ impl Ui for WindowUi {
             .map_err(|error| UiError::Failed(error.message))
     }
 
+    fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
+        let integration = self.installer("claude")?;
+        let items = serde_json::to_value(integration.items())
+            .and_then(serde_json::from_value)
+            .map_err(|error| UiError::Failed(error.to_string()))?;
+        Ok(termx_protocol::control::SkillStatus {
+            harnesses: vec![termx_protocol::control::Harness {
+                id: "claude-code".to_owned(),
+                detected: integration.status().claude_installed,
+                items,
+            }],
+        })
+    }
+
     fn setup_skill(
         &self,
         request: &SkillRequest,
@@ -844,6 +860,7 @@ impl Ui for WindowUi {
             action: if request.remove { "remove" } else { "setup" }.to_owned(),
             caller_id: request.caller.as_ref().map(ToString::to_string),
             caller_title: request.caller_title.clone(),
+            caller_kind: request.caller_kind.clone(),
             changes: request
                 .changes
                 .iter()
@@ -871,8 +888,19 @@ impl Ui for WindowUi {
             Answer::TimedOut => return SkillAnswer::TimedOut,
             Answer::Cancelled => return SkillAnswer::Cancelled,
         }
-        // What the user saw, before it changes; then the code of the
-        // window's own Install and Remove, the answer recorded with it.
+        // Only what the user saw: what would change is looked at again, and
+        // nothing is done when it is not that any more.
+        match self.skill_changes(&request.agent, request.remove) {
+            Ok(now) if now == request.changes => {}
+            Ok(_) => {
+                return SkillAnswer::Failed(
+                    "what would change is not what you were shown any more (the files changed meanwhile): nothing was done. Ask again".to_owned(),
+                );
+            }
+            Err(error) => return SkillAnswer::Failed(error.to_string()),
+        }
+        // The code of the window's own Install and Remove, the answer
+        // recorded with it.
         let done = if request.remove {
             integration
                 .uninstall()
@@ -1209,6 +1237,7 @@ mod tests {
             remove: false,
             caller: None,
             caller_title: None,
+            caller_kind: None,
             changes,
         };
 
@@ -1262,6 +1291,38 @@ mod tests {
     }
 
     #[test]
+    fn a_setup_whose_changes_moved_while_the_user_was_asked_does_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let (_workspace, ui, events, checks) = skill_ui(home.path());
+        let mut changes = ui.skill_changes("claude", false).unwrap();
+        changes.pop();
+        let request = SkillRequest {
+            agent: "claude".to_owned(),
+            remove: false,
+            caller: None,
+            caller_title: None,
+            caller_kind: None,
+            changes,
+        };
+        let answering = answer_setup(&ui, &events, true);
+        let answer = ui.setup_skill(&request, Duration::from_secs(10), &Hangup::new());
+        answering.join().unwrap();
+        assert!(matches!(answer, SkillAnswer::Failed(_)), "{answer:?}");
+        assert!(
+            !home
+                .path()
+                .join("claude-config")
+                .join("settings.json")
+                .exists()
+        );
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        // What the window sees, for `termx skill status`.
+        let status = ui.skill_status().unwrap();
+        assert_eq!(status.harnesses[0].id, "claude-code");
+        assert_eq!(status.harnesses[0].items[0].state, "missing");
+    }
+
+    #[test]
     fn a_setup_nobody_answers_is_withdrawn_and_changes_nothing() {
         let home = tempfile::tempdir().unwrap();
         let (_workspace, ui, events, checks) = skill_ui(home.path());
@@ -1270,6 +1331,7 @@ mod tests {
             remove: false,
             caller: None,
             caller_title: None,
+            caller_kind: None,
             changes: ui.skill_changes("claude", false).unwrap(),
         };
         let answer = ui.setup_skill(&request, Duration::from_millis(30), &Hangup::new());

@@ -20,6 +20,7 @@ function request(overrides: Partial<SkillSetupRequested> = {}): SkillSetupReques
     action: "setup",
     callerId: "s-1",
     callerTitle: "Login work",
+    callerKind: "claude",
     changes: [
       { path: "~/.claude/plugins/termx", description: "The plugin of termx." },
       { path: "~/.claude/settings.json", description: "Adds the marketplace of termx." },
@@ -74,6 +75,8 @@ describe("installs and removals of the plugin", () => {
     expect(screen.getByTestId("skill-request-title").textContent).toBe(
       "Login work wants to install the termx plugin for Claude Code",
     );
+    // Who asks, by identifier and kind: the title is the program's to set.
+    expect(screen.getByTestId("skill-request-caller").textContent).toBe("s-1 · Claude Code");
     // One entry per file, its changes under it.
     const files = Array.from(
       screen.getByTestId("skill-request-changes").querySelectorAll(":scope > li"),
@@ -84,9 +87,11 @@ describe("installs and removals of the plugin", () => {
     ]);
     expect(files[1]?.textContent).toContain("Adds the marketplace of termx.");
     expect(files[1]?.textContent).toContain('Set "termx@termx" to true in "enabledPlugins".');
+    // The paths are those of the changes: none is assumed in the note.
     expect(screen.getByTestId("skill-request-note").textContent).toContain(
-      "~/.claude/settings.json",
+      "unless you choose Allow",
     );
+    expect(screen.getByTestId("skill-request-note").textContent).not.toContain("~/");
     // Nothing takes the focus: a key typed in a terminal never answers it.
     expect(prompt.contains(document.activeElement)).toBe(false);
 

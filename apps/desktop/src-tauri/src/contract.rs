@@ -773,6 +773,7 @@ fn contract() -> Value {
             action: "setup".to_owned(),
             caller_id: Some("s-claude".to_owned()),
             caller_title: Some("Login work".to_owned()),
+            caller_kind: Some("claude".to_owned()),
             changes: vec![Change {
                 path: "~/.claude/settings.json".to_owned(),
                 description: "Set \"termx@termx\" to true in \"enabledPlugins\".".to_owned(),

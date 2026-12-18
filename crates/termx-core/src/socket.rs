@@ -742,7 +742,13 @@ mod tests {
         );
         // An operation of version 3 in a request of version 2: a client of
         // version 2 never sends one, and gets what it always got.
-        for op in ["whoami", "eventsSubscribe", "sessionInspect", "skillSetup"] {
+        for op in [
+            "whoami",
+            "eventsSubscribe",
+            "sessionInspect",
+            "skillSetup",
+            "skillStatus",
+        ] {
             assert_eq!(
                 kind(&format!(r#"{{"v":2,"ticket":"{TICKET}","op":"{op}"}}"#)),
                 "unknownOp",

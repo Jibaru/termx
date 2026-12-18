@@ -1276,7 +1276,10 @@ export interface SkillSetupRequested {
    * process; `null` for a program termx could not place: show it as unverified.
    */
   callerId: SessionId | null;
+  /** Its title, as the sidebar shows it: a program may have set it. */
   callerTitle: string | null;
+  /** What it runs: `claude`, `shell` or `background`. */
+  callerKind: string | null;
   /** Every change it makes, as the setup dialog lists them. */
   changes: ClaudeChange[];
   timeoutMs: number;

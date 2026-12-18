@@ -52,6 +52,9 @@ pub const MAX_WAIT_SECONDS: u32 = 600;
 /// told, in seconds.
 pub const DEFAULT_WAIT_SECONDS: u32 = 120;
 
+/// The most waits one session may run at once.
+pub const MAX_WAITS_PER_CALLER: usize = 4;
+
 /// The longest pattern of [`Op::SessionWait`](crate::Op::SessionWait), in
 /// characters.
 pub const MAX_PATTERN_CHARS: usize = 256;
@@ -664,6 +667,39 @@ pub struct SkillChange {
     pub path: String,
     /// What changes in it.
     pub description: String,
+}
+
+/// The answer to `skillStatus`, and what `termx skill status` prints.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillStatus {
+    /// One per coding agent termx knows.
+    pub harnesses: Vec<Harness>,
+}
+
+/// What termx installed for one coding agent.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Harness {
+    /// `claude-code`.
+    pub id: String,
+    /// Whether the agent seems installed.
+    pub detected: bool,
+    /// Each part of the plugin.
+    pub items: Vec<SkillItem>,
+}
+
+/// One part of the plugin of a coding agent, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillItem {
+    /// `plugin`, `skill`, `hook` or `mcp`.
+    pub kind: String,
+    /// Where, with the home directory as `~`.
+    pub path: String,
+    /// `current`, `outdated`, `missing`, `foreign`, `blocked`, `broken` or
+    /// `unsupported`.
+    pub state: String,
+    /// Why, when termx knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
 }
 
 /// The answer to `skillSetup`.

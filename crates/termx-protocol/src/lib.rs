@@ -52,7 +52,8 @@
 //! ([`control`]): a version 1 request for one of them is answered
 //! `unknownOp`, and a termx that only speaks version 1 answers a version 2
 //! request `unsupportedVersion`. Version 3 adds `whoami`,
-//! `sessionInspect`, `sessionWait` with `exit`, `skillSetup` and the one
+//! `sessionInspect`, `sessionWait` with `exit`, `skillStatus`, `skillSetup`
+//! and the one
 //! operation that answers more than once, `eventsSubscribe`: its response
 //! lines go on (`event`) until the client closes the connection. A client
 //! sends every request in the oldest version that has it
@@ -342,6 +343,10 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
     },
+    /// What of the termx plugin of a coding agent is installed, as the
+    /// window sees it (its configuration folder of Claude Code):
+    /// [`control::SkillStatus`] (version 3). Reads files only.
+    SkillStatus,
     /// Installs (or removes) the termx plugin of a coding agent, once the
     /// user said yes in the window: [`control::SkillChanged`] (version 3).
     SkillSetup {
@@ -366,6 +371,7 @@ impl Op {
             | Self::SessionInspect { .. }
             | Self::EventsSubscribe { .. }
             | Self::SkillSetup { .. }
+            | Self::SkillStatus
             | Self::SessionWait { exit: true, .. } => 3,
             _ => 2,
         }
@@ -422,6 +428,7 @@ impl Op {
             "sessionInspect",
             "eventsSubscribe",
             "skillSetup",
+            "skillStatus",
         ];
         match version {
             1 => V1,
