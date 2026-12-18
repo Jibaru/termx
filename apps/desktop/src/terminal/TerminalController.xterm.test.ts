@@ -277,3 +277,30 @@ describe("pasting, against xterm.js", () => {
     expect((await mac.settled()).join("")).toBe("once");
   });
 });
+
+describe("holding a key, against xterm.js", () => {
+  /**
+   * Claude Code's voice input ("hold Space to talk") knows the key is held
+   * only by the spaces the key repeat of the system keeps sending: a
+   * terminal reports no release. Every repeat must reach the session, at
+   * the pace it comes, and none may be cancelled on the way.
+   */
+  it("sends one space for every repeat of a held Space key", async () => {
+    const mac = await terminalOnMac();
+    const events: KeyboardEvent[] = [];
+
+    for (let press = 0; press < 6; press += 1) {
+      const repeat = press > 0;
+      const space = { key: " ", code: "Space", repeat };
+      events.push(mac.fire("keydown", { ...space, keyCode: 32 }));
+      // What WebKit fires next for a key that types a character.
+      events.push(mac.fire("keypress", { ...space, keyCode: 32, charCode: 32 }));
+      // The system repeats the key every few tens of milliseconds, long
+      // after the previous space was written.
+      await settle();
+    }
+    mac.fire("keyup", { key: " ", code: "Space", keyCode: 32 });
+
+    expect(await mac.settled()).toEqual([" ", " ", " ", " ", " ", " "]);
+  });
+});
