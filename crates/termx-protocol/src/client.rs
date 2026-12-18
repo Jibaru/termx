@@ -123,6 +123,108 @@ pub fn send_cancellable(
     }
 }
 
+/// Sends `line` (a request that streams, `eventsSubscribe`) to the socket
+/// at `address`, and gives `on_line` each response line as it comes, until
+/// it returns `false`, termx closes the connection, or `cancel` is set.
+/// Connecting and the first line must come within `first`; after that the
+/// stream may stay quiet as long as it likes.
+///
+/// # Errors
+///
+/// [`ClientError::Io`] when termx cannot be reached, [`ClientError::TimedOut`]
+/// when it does not answer within `first`, [`ClientError::Malformed`] for a
+/// line that is not a response, and [`ClientError::Cancelled`].
+pub fn stream(
+    address: &str,
+    line: Vec<u8>,
+    first: Duration,
+    cancel: &AtomicBool,
+    mut on_line: impl FnMut(Response) -> bool,
+) -> Result<(), ClientError> {
+    /// How often `cancel` is looked at.
+    const LOOK: Duration = Duration::from_millis(50);
+    let deadline = Instant::now() + first;
+    let (sender, receiver) = mpsc::channel::<Result<Option<Response>, ClientError>>();
+    #[cfg(unix)]
+    let (stream_sender, stream_receiver) = mpsc::channel::<std::os::unix::net::UnixStream>();
+    let address = address.to_owned();
+    #[cfg_attr(not(windows), allow(unused_variables))]
+    let thread = thread::Builder::new()
+        .name("termx-client-stream".to_owned())
+        .spawn(move || {
+            let stream = match connect(&address, deadline) {
+                Ok(stream) => stream,
+                Err(error) => {
+                    let _ = sender.send(Err(ClientError::Io(error)));
+                    return;
+                }
+            };
+            #[cfg(unix)]
+            {
+                // Quiet streams are fine once they started.
+                let _ = stream.set_read_timeout(None);
+                if let Ok(clone) = stream.try_clone() {
+                    let _ = stream_sender.send(clone);
+                }
+            }
+            let mut stream = stream;
+            if let Err(error) = stream.write_all(&line).and_then(|()| stream.flush()) {
+                let _ = sender.send(Err(ClientError::Io(error)));
+                return;
+            }
+            let mut reader = BufReader::new(stream);
+            loop {
+                let mut answer = Vec::new();
+                let read = (&mut reader)
+                    .take(MAX_RESPONSE_BYTES as u64)
+                    .read_until(b'\n', &mut answer);
+                let message = match read {
+                    Ok(0) => Ok(None),
+                    Ok(_) => serde_json::from_slice(&answer)
+                        .map(Some)
+                        .map_err(|_| ClientError::Malformed),
+                    Err(error) => Err(ClientError::Io(error)),
+                };
+                let last = !matches!(message, Ok(Some(_)));
+                if sender.send(message).is_err() || last {
+                    return;
+                }
+            }
+        })
+        .map_err(ClientError::Io)?;
+    let close = || {
+        #[cfg(unix)]
+        if let Ok(stream) = stream_receiver.try_recv() {
+            let _ = stream.shutdown(std::net::Shutdown::Both);
+        }
+        #[cfg(windows)]
+        interrupt(&thread);
+    };
+    let mut started = false;
+    loop {
+        if cancel.load(Ordering::Acquire) {
+            close();
+            return Err(ClientError::Cancelled);
+        }
+        if !started && Instant::now() >= deadline {
+            close();
+            return Err(ClientError::TimedOut);
+        }
+        match receiver.recv_timeout(LOOK) {
+            Ok(Ok(Some(response))) => {
+                started = true;
+                if !on_line(response) {
+                    close();
+                    return Ok(());
+                }
+            }
+            Ok(Ok(None)) | Err(mpsc::RecvTimeoutError::Disconnected) => return Ok(()),
+            Ok(Err(error)) => return Err(error),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+    }
+}
+
 /// Cancels the I/O `thread` is blocked in, until it ends: a synchronous
 /// read of a pipe cannot be stopped otherwise. A cancel can come before the
 /// read starts, hence the retries; after a second the thread is left to
