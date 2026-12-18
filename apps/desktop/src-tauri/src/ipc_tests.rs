@@ -527,6 +527,10 @@ fn the_layout_is_changed_by_the_ids_of_panes_and_splits() {
         json!({ "pane": second, "session": null }),
     );
     app.ok(
+        "layout_show_session",
+        json!({ "pane": second, "session": id, "restore": true }),
+    );
+    app.ok(
         "layout_move_pane",
         json!({ "pane": second, "target": third, "edge": "left" }),
     );

@@ -512,8 +512,10 @@ impl Entry {
     /// nothing.
     fn used(&mut self, now: u64, coalesce: Option<Duration>, mutation: &mut Mutation) {
         let last = self.session.last_used_at;
-        let recent = coalesce
-            .is_some_and(|coalesce| u128::from(now.saturating_sub(last)) < coalesce.as_millis());
+        // A clock set back is a fresh use: otherwise the session would stay
+        // "used" in the future, and typing would not move it for that long.
+        let recent = now >= last
+            && coalesce.is_some_and(|coalesce| u128::from(now - last) < coalesce.as_millis());
         if now == last || recent {
             return;
         }
@@ -2957,6 +2959,26 @@ impl Workspace {
             layout.show(pane, session.clone())
         })?;
         self.see_focused(true);
+        Ok(())
+    }
+
+    /// Shows a session in a pane, as [`show_session`](Self::show_session),
+    /// for the window putting back what it showed when it starts: the
+    /// session is seen, but not used ([`Session::last_used_at`]), since the
+    /// user did nothing.
+    ///
+    /// # Errors
+    ///
+    /// Those of [`show_session`](Self::show_session).
+    pub fn restore_session(
+        &self,
+        pane: PaneId,
+        session: Option<SessionKey>,
+    ) -> Result<(), WorkspaceError> {
+        self.change_layout(session.as_ref(), false, |layout| {
+            layout.show(pane, session.clone())
+        })?;
+        self.see_focused(false);
         Ok(())
     }
 

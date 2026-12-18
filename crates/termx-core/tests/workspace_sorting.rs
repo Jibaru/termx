@@ -136,6 +136,46 @@ fn showing_or_focusing_a_session_uses_it() {
 }
 
 #[test]
+fn putting_back_what_was_shown_at_start_is_not_a_use() {
+    let root = tempfile::tempdir().unwrap();
+    let workspace = Workspace::open(quiet(None));
+    let session = create(&workspace, SessionKind::Shell, &folder(&root, "app"));
+    tick();
+    let pane = workspace.layout().focused();
+    workspace
+        .restore_session(pane, Some(session.id.clone()))
+        .unwrap();
+    assert_eq!(
+        workspace.layout().session_of(pane).unwrap(),
+        Some(&session.id)
+    );
+    assert_eq!(used(&workspace, &session.id), session.created_at);
+}
+
+#[test]
+fn a_use_after_the_clock_went_back_counts() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let app = folder(&root, "app");
+    std::fs::create_dir_all(&state).unwrap();
+    // Used, as far as the file says, an hour from now.
+    let future = termx_core::workspace::now_ms() + 3_600_000;
+    let file = serde_json::json!({
+        "version": 1,
+        "sessions": [{ "id": "s-a", "kind": "shell", "cwd": app, "createdAt": 1_000, "lastUsedAt": future }],
+    });
+    std::fs::write(state.join(STATE_FILE), file.to_string()).unwrap();
+    let workspace = Workspace::open(quiet(Some(&state)));
+    let key = SessionKey::from_raw("s-a").unwrap();
+    let launch = workspace.begin_launch(&key, LaunchMode::Fresh).unwrap();
+    assert!(workspace.terminal_started(&key, launch.generation, 1));
+
+    workspace.report_input(&key, b"l", InputOrigin::User);
+    let typed = used(&workspace, &key);
+    assert!(typed < future, "typing is a use now");
+}
+
+#[test]
 fn typing_uses_a_session_but_answers_of_the_terminal_do_not() {
     let root = tempfile::tempdir().unwrap();
     let workspace = Workspace::open(quiet(None));
