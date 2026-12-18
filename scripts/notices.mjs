@@ -1,7 +1,8 @@
 // Writes THIRD_PARTY_NOTICES.md: the licences of the Rust crates compiled
 // into termx and termx-cli, from cargo-about (configured in about.toml), of
 // the npm packages bundled into the frontend (scripts/npm-licenses.mjs), and
-// of the fonts bundled with it (apps/desktop/src/assets/fonts).
+// of the fonts bundled with it (apps/desktop/src/assets/fonts), and of the
+// marks of third parties (assets/third-party-marks).
 //
 //   pnpm notices           write the file again
 //   pnpm notices --check   fail if the file is not up to date
@@ -118,6 +119,35 @@ function fonts() {
   ].join("\n");
 }
 
+// The marks of coding agents in assets/third-party-marks, each used with the
+// written permission of its owner and under the terms it gave (see the README
+// of that folder): `{ id, name, owner, terms }`. None yet.
+const MARKS = [];
+
+function marks() {
+  return [
+    "## Third-party marks",
+    "",
+    "The marks of the coding agents termx names are not covered by its MIT",
+    "License: each belongs to its owner and is used with its written",
+    "permission, under the terms it gave, only to identify compatible",
+    "software (see assets/third-party-marks/README.md). termx is an",
+    "independent project and is not affiliated with or endorsed by",
+    "Anthropic, OpenAI, Google, GitHub, Anomaly, Charm, Earendil,",
+    "Sourcegraph, Block or the Linux Foundation. Product names are used only",
+    "to identify compatible software. All trademarks belong to their owners.",
+    "",
+    ...(MARKS.length === 0
+      ? ["No mark is bundled: termx shows each agent by its name."]
+      : [
+          "| Mark | Owner | Terms |",
+          "| ---- | ----- | ----- |",
+          ...MARKS.map((mark) => `| ${mark.name} | ${mark.owner} | ${mark.terms} |`),
+        ]),
+    "",
+  ].join("\n");
+}
+
 const contents = `${[
   "<!-- Written by `pnpm notices`: do not edit by hand. -->",
   "",
@@ -132,6 +162,7 @@ const contents = `${[
   rust(),
   npm.notices(npm.collect()),
   fonts(),
+  marks(),
 ].join("\n")}`.replace(/\n+$/, "\n");
 
 if (process.argv.includes("--check")) {

@@ -493,3 +493,8 @@ Liquid Glass.
 termx is released under the [MIT License](LICENSE). The licences of the
 software it includes are in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md),
 which also ships with every installer.
+
+termx is an independent project and is not affiliated with or endorsed by
+Anthropic, OpenAI, Google, GitHub, Anomaly, Charm, Earendil, Sourcegraph,
+Block or the Linux Foundation. Product names are used only to identify
+compatible software. All trademarks belong to their owners.
