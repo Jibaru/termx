@@ -90,7 +90,7 @@ pub fn version() -> String {
 }
 
 /// Raised whenever what termx writes in the plugin changes.
-const FORMAT: u32 = 3;
+const FORMAT: u32 = 4;
 
 /// One file of the plugin and what it holds.
 pub struct PluginFile {
@@ -231,6 +231,23 @@ pub fn installed_version(dir: &Path) -> Option<String> {
     let manifest = std::fs::read(dir.join(NAME).join(".claude-plugin").join("plugin.json")).ok()?;
     let manifest: Value = serde_json::from_slice(&manifest).ok()?;
     manifest["version"].as_str().map(str::to_owned)
+}
+
+/// The copy of termx-cli the hooks of the plugin installed in `dir` run,
+/// if they name one.
+#[must_use]
+pub fn installed_sender(dir: &Path) -> Option<PathBuf> {
+    let hooks = std::fs::read(dir.join(NAME).join("hooks").join("hooks.json")).ok()?;
+    let hooks: Value = serde_json::from_slice(&hooks).ok()?;
+    hooks["hooks"]
+        .as_object()?
+        .values()
+        .filter_map(Value::as_array)
+        .flatten()
+        .filter_map(|group| group["hooks"].as_array())
+        .flatten()
+        .find_map(|hook| hook["command"].as_str())
+        .map(PathBuf::from)
 }
 
 fn pretty(value: &Value) -> String {

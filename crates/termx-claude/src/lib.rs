@@ -364,6 +364,74 @@ pub struct Change {
     pub description: String,
 }
 
+/// What [`Integration::items`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemKind {
+    /// The plugin, as the settings of Claude Code enable it.
+    Plugin,
+    /// One skill of the plugin.
+    Skill,
+    /// The hooks of the plugin.
+    Hook,
+    /// The MCP server of the plugin.
+    Mcp,
+}
+
+/// Where an [`Item`] stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemState {
+    /// As this termx writes it.
+    Current,
+    /// From another version of termx, or changed since.
+    Outdated,
+    /// Not there.
+    Missing,
+    /// Another plugin named termx, or the user turned it off: termx leaves
+    /// it alone.
+    Foreign,
+    /// Claude Code does not run it, by policy (`disableAllHooks`,
+    /// `allowManagedHooksOnly`).
+    Blocked,
+    /// There, but the copy of termx-cli it runs is missing or cannot run.
+    Broken,
+    /// termx cannot tell or manage it here: the settings of Claude Code are
+    /// not valid JSON, or there is no folder for it.
+    Unsupported,
+}
+
+/// One part of the plugin, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Item {
+    /// What it is.
+    pub kind: ItemKind,
+    /// Where, with the home directory as `~`.
+    pub path: String,
+    /// Where it stands.
+    pub state: ItemState,
+    /// Why, when it is not [`ItemState::Current`] and termx knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Whether `path` is a program that can be started: a file, executable on
+/// macOS and Linux.
+fn runnable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
+}
+
 /// What termx found before it installed. See the
 /// [module documentation](self#ownership-and-giving-everything-back).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -464,6 +532,95 @@ impl Integration {
             consent,
             error,
         }
+    }
+
+    /// Every part of the plugin and where it stands: what `termx skill
+    /// status` reports. Reads files only.
+    #[must_use]
+    pub fn items(&self) -> Vec<Item> {
+        let status = self.status();
+        let message = status.error.as_ref().map(|error| error.message.clone());
+        let installed = matches!(
+            status.plugin,
+            PluginStatus::Installed | PluginStatus::Outdated | PluginStatus::Blocked
+        );
+        let plugin_state = match status.plugin {
+            PluginStatus::Installed | PluginStatus::Blocked => ItemState::Current,
+            PluginStatus::Outdated => ItemState::Outdated,
+            PluginStatus::NotInstalled => ItemState::Missing,
+            PluginStatus::Conflict => ItemState::Foreign,
+            PluginStatus::Error => match status.error.as_ref().map(|error| error.kind) {
+                Some(IntegrationErrorKind::InvalidSettings) => ItemState::Unsupported,
+                _ => ItemState::Broken,
+            },
+        };
+        let mut items = vec![Item {
+            kind: ItemKind::Plugin,
+            path: self.shown(&self.paths.settings()),
+            state: plugin_state,
+            message: (plugin_state != ItemState::Current)
+                .then(|| message.clone())
+                .flatten(),
+        }];
+        if plugin_state == ItemState::Unsupported {
+            return items;
+        }
+        for file in plugin::files(&self.paths.plugin_dir, &[]) {
+            if !file
+                .path
+                .components()
+                .any(|part| part.as_os_str() == "skills")
+            {
+                continue;
+            }
+            let path = self.paths.plugin_dir.join(&file.path);
+            let state = match fs::read(&path) {
+                Err(_) => ItemState::Missing,
+                Ok(_) if !installed => ItemState::Missing,
+                Ok(bytes) if bytes == file.content => ItemState::Current,
+                Ok(_) => ItemState::Outdated,
+            };
+            items.push(Item {
+                kind: ItemKind::Skill,
+                path: self.shown(&path),
+                state,
+                message: None,
+            });
+        }
+        let sender = plugin::installed_sender(&self.paths.plugin_dir);
+        let sender_runs = sender.as_deref().is_some_and(runnable);
+        let root = self.paths.plugin_dir.join(plugin::NAME);
+        for (kind, path) in [
+            (ItemKind::Hook, root.join("hooks").join("hooks.json")),
+            (ItemKind::Mcp, root.join(".mcp.json")),
+        ] {
+            let (state, why) = if !installed || !path.is_file() {
+                (ItemState::Missing, None)
+            } else if kind == ItemKind::Hook && status.plugin == PluginStatus::Blocked {
+                (ItemState::Blocked, message.clone())
+            } else if !sender_runs {
+                (
+                    ItemState::Broken,
+                    Some(format!(
+                        "the copy of termx-cli it runs ({}) is missing or cannot run",
+                        sender
+                            .as_deref()
+                            .map_or_else(|| "none named".to_owned(), |sender| self.shown(sender))
+                    )),
+                )
+            } else if status.plugin == PluginStatus::Outdated {
+                (ItemState::Outdated, message.clone())
+            } else {
+                (ItemState::Current, None)
+            };
+            items.push(Item {
+                kind,
+                path: self.shown(&path),
+                state,
+                message: why,
+            });
+        }
+        items
     }
 
     /// What [`install`](Self::install) would change, for the user to read.
