@@ -13,6 +13,11 @@
 #    home directory, the Cargo and rustup homes): they would end up in the
 #    backtraces of users' logs. See release-rustflags.sh.
 # 4. Every updater artefact has a signature, made for this version.
+# 5. On macOS, the app (in the .dmg and in the updater archive) and every
+#    executable in it are signed with the hardened runtime and the
+#    microphone entitlement, by the certificate of the releases when
+#    MACOS_SIGNING=certificate (its SHA-1 in MACOS_SIGNING_IDENTITY), or ad
+#    hoc when MACOS_SIGNING=ad-hoc (the default).
 #
 # The binaries are checked as built and as packaged (extracted from the
 # .dmg, .deb, AppImage, .msi and NSIS installer), since the bundler copies
@@ -24,6 +29,10 @@ set -euo pipefail
 
 target="$1"
 version="$2"
+scripts="$(cd "$(dirname "$0")" && pwd)"
+macos_signing="${MACOS_SIGNING:-ad-hoc}"
+macos_identity="${MACOS_SIGNING_IDENTITY:-}"
+if [[ "$macos_identity" == "-" ]]; then macos_identity=""; fi
 release="target/$target/release"
 bundle="$release/bundle"
 identifier="io.github.jibaru.termx"
@@ -116,13 +125,13 @@ case "$target" in
         for binary in "$work/termx.app/Contents/MacOS/"*; do
           expect "the architecture of $(basename "$binary")" "$(lipo -archs "$binary")" "$expected_arch"
         done
-        # Unsigned by a developer ID, but ad hoc signed as a whole, which
-        # Apple silicon requires to run it at all.
-        if codesign --verify --deep --strict "$work/termx.app"; then
-          pass "ad hoc signature of termx.app is valid"
-          codesign -dv "$work/termx.app" 2>&1 | grep -E '^(Identifier|Signature|CodeDirectory)' || true
+        # Not signed by a developer ID, but by the self-signed certificate
+        # of the releases (or ad hoc, without it), which Apple silicon
+        # requires to run it at all. See macos-signing.sh.
+        if "$scripts/macos-signing.sh" verify "$work/termx.app" "$macos_signing" "$macos_identity"; then
+          pass "the signature of termx.app in $(basename "$dmg") ($macos_signing)"
         else
-          fail "the signature of termx.app does not verify"
+          fail "the signature of termx.app in $(basename "$dmg") ($macos_signing)"
         fi
       else
         fail "$(basename "$dmg") has no termx.app"
@@ -134,6 +143,14 @@ case "$target" in
         pass "the updater archive contains termx-cli"
       else
         fail "the updater archive does not contain termx-cli"
+      fi
+      # The app the updater installs is signed as the one in the .dmg.
+      mkdir -p "$work/updater"
+      tar -xzf "$tarball" -C "$work/updater"
+      if "$scripts/macos-signing.sh" verify "$work/updater/termx.app" "$macos_signing" "$macos_identity"; then
+        pass "the signature of termx.app in $(basename "$tarball") ($macos_signing)"
+      else
+        fail "the signature of termx.app in $(basename "$tarball") ($macos_signing)"
       fi
     fi
     ;;
