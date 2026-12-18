@@ -291,6 +291,7 @@ option applies at once.
 | `sidebar.width` | `280` | **Width.** In pixels. Dragging the edge of the sidebar changes it. From 200 to 520. |
 | `sidebar.visible` | `true` | **Shown at start.** Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B) shows or hides it until termx quits. |
 | `sidebar.sort` | `"manual"` | **Sort sessions.** The order of the sessions within each project, and of the projects. `"recent"` puts the sessions you used last (showed, focused or typed in, never what their program did) first, and the projects by their most recent session; background commands stay last. Rows move once the pointer leaves the sidebar. Dragging a session goes back to `"manual"`, keeping the order shown. Also in the menu of the sidebar and the command palette. One of `"manual"`: In the order you gave them, by dragging; `"recent"`: The most recently used first. |
+| `sidebar.agent` | `"name"` | **Coding agent.** Which coding agent runs in a session (Claude Code, Codex, Gemini CLI...), at the end of its row, in the header of its pane and in the activity inbox. termx knows it from the hooks of Claude Code, from what the program says of itself, and on macOS and Linux from the program in the foreground of the terminal; it never guesses. One of `"off"`: Not shown; `"name"`: Its name, as text; `"logo"`: Its mark, where its owner allowed termx to use it; its name otherwise. |
 
 ### Key bindings: `[keybindings]`
 

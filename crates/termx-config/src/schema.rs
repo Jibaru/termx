@@ -419,6 +419,14 @@ pub struct Sidebar {
     /// `"manual"`, keeping the order shown. Also in the menu of the sidebar
     /// and the command palette.
     pub sort: SidebarSort,
+    /// Coding agent.
+    ///
+    /// Which coding agent runs in a session (Claude Code, Codex, Gemini
+    /// CLI...), at the end of its row, in the header of its pane and in the
+    /// activity inbox. termx knows it from the hooks of Claude Code, from
+    /// what the program says of itself, and on macOS and Linux from the
+    /// program in the foreground of the terminal; it never guesses.
+    pub agent: SidebarAgent,
 }
 
 impl Default for Sidebar {
@@ -427,6 +435,7 @@ impl Default for Sidebar {
             width: 280,
             visible: true,
             sort: SidebarSort::Manual,
+            agent: SidebarAgent::Name,
         }
     }
 }
@@ -440,6 +449,20 @@ pub enum SidebarSort {
     Manual,
     /// The most recently used first.
     Recent,
+}
+
+/// How the coding agent of a session is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarAgent {
+    /// Not shown.
+    Off,
+    /// Its name, as text.
+    #[default]
+    Name,
+    /// Its mark, where its owner allowed termx to use it; its name
+    /// otherwise.
+    Logo,
 }
 
 /// The levels of the log.
