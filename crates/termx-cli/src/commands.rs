@@ -562,12 +562,15 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
                         Some(agent) => format!("{} ({agent})", session.status),
                         None => session.status.clone(),
                     };
+                    let agent = termx_protocol::control::agent_id_text(session.agent_id.as_deref())
+                        .unwrap_or("-");
                     format!(
-                        "{} {}  {:10}  {:28}  {}  {}",
+                        "{} {}  {:10}  {:28}  {:11}  {}  {}",
                         if session.caller { "*" } else { " " },
                         session.id,
                         session.kind.as_str(),
                         state,
+                        agent,
                         session.title,
                         session.folder
                     )

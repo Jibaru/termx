@@ -9263,3 +9263,17 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 ```
+
+## Third-party marks
+
+termx names the coding agents it works with only to identify compatible
+software. Their marks are not covered by its MIT License: any mark added
+in the future will be used only with the written permission of its
+owner, under the terms it gave (see assets/third-party-marks/README.md).
+termx is an independent project and is not affiliated with or endorsed
+by Anthropic, OpenAI, Google, GitHub, Microsoft, Anomaly, Charm,
+Earendil, Amp Inc., Anysphere, Block or the Linux Foundation. Product
+names are used only to identify compatible software. All trademarks
+belong to their owners.
+
+No mark is bundled: termx shows each agent by its name.

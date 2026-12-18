@@ -4,8 +4,10 @@ import { isLocalImageUrl } from "../filePreview/urls";
 import { MAX_BATCH } from "../links/pathResolver";
 import contract from "./ipc.contract.json";
 import {
+  AGENT_IDS,
   AGENT_SOURCES,
   AGENT_STATUSES,
+  type AgentId,
   type AgentState,
   CLAUDE_CONSENTS,
   CLAUDE_INTEGRATION_ERROR_KINDS,
@@ -139,6 +141,7 @@ const SESSION_KEYS = {
   lastActivityAt: true,
   lastUsedAt: true,
   agent: true,
+  agentId: true,
   claudeSessionId: true,
   previousClaudeSessionId: true,
   warning: true,
@@ -409,6 +412,7 @@ export const EXHAUSTIVE: [
   Exhaustive<CommandErrorKind, typeof COMMAND_ERROR_KINDS>,
   Exhaustive<AgentStatus, typeof AGENT_STATUSES>,
   Exhaustive<AgentSource, typeof AGENT_SOURCES>,
+  Exhaustive<AgentId, typeof AGENT_IDS>,
   Exhaustive<ClaudePluginStatus, typeof CLAUDE_PLUGIN_STATUSES>,
   Exhaustive<ClaudeConsent, typeof CLAUDE_CONSENTS>,
   Exhaustive<ClaudeIntegrationErrorKind, typeof CLAUDE_INTEGRATION_ERROR_KINDS>,
@@ -424,6 +428,7 @@ export const EXHAUSTIVE: [
   Exhaustive<DiagnosticSeverity, typeof DIAGNOSTIC_SEVERITIES>,
   Exhaustive<DiagnosticKind, typeof DIAGNOSTIC_KINDS>,
 ] = [
+  true,
   true,
   true,
   true,
@@ -567,6 +572,7 @@ function expectSession(value: unknown): void {
     expect(AGENT_STATUSES).toContain((session.agent as Json).status);
     expect(AGENT_SOURCES).toContain((session.agent as Json).source);
   }
+  if (session.agentId !== null) expect(AGENT_IDS).toContain(session.agentId);
   for (const list of [session.resumeArgs, session.droppedFlags]) {
     expect(Array.isArray(list)).toBe(true);
     for (const each of list as unknown[]) expect(typeof each).toBe("string");
@@ -671,6 +677,7 @@ describe("the contract with the Rust side", () => {
       edge: EDGES,
       agentStatus: AGENT_STATUSES,
       agentSource: AGENT_SOURCES,
+      agentId: AGENT_IDS,
       resumeBlockKind: RESUME_BLOCK_KINDS,
       pluginStatus: CLAUDE_PLUGIN_STATUSES,
       consent: CLAUDE_CONSENTS,

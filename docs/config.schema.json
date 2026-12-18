@@ -912,6 +912,12 @@
     "Sidebar": {
       "description": "The sidebar.",
       "properties": {
+        "agent": {
+          "$ref": "#/$defs/SidebarAgent",
+          "default": "name",
+          "description": "Which coding agent runs in a session (Claude Code, Codex, Gemini CLI...), at the end of its row, in the header of its pane and in the activity inbox. termx knows it from the hooks of Claude Code, from what the program says of itself, and on macOS and Linux from the program in the foreground of the terminal; it never guesses.",
+          "title": "Coding agent"
+        },
         "sort": {
           "$ref": "#/$defs/SidebarSort",
           "default": "manual",
@@ -938,7 +944,28 @@
       "x-termx-order": [
         "width",
         "visible",
-        "sort"
+        "sort",
+        "agent"
+      ]
+    },
+    "SidebarAgent": {
+      "description": "How the coding agent of a session is shown.",
+      "oneOf": [
+        {
+          "const": "off",
+          "description": "Not shown.",
+          "type": "string"
+        },
+        {
+          "const": "name",
+          "description": "Its name, as text.",
+          "type": "string"
+        },
+        {
+          "const": "logo",
+          "description": "Its mark, where its owner allowed termx to use it; its name otherwise.",
+          "type": "string"
+        }
       ]
     },
     "SidebarSort": {
@@ -1121,6 +1148,7 @@
     "sidebar": {
       "$ref": "#/$defs/Sidebar",
       "default": {
+        "agent": "name",
         "sort": "manual",
         "visible": true,
         "width": 280

@@ -333,6 +333,43 @@ message the program set; a program is held to the same limits as
 Claude Code (see [Notifications](#notifications)), so it cannot notify more
 than once per wait, nor more often than once every 30 seconds per session.
 
+## Which agent runs
+
+termx names the coding agent of each session, as text: at the end of its
+row in the sidebar, first in the subtitle of the toolbar ("Claude Code ·
+termx · ⎇ main"), on the second line of the activity inbox and in the list
+of the attention island (not in the island itself, which keeps to the
+title). A shell where no agent runs, and a background command, show
+nothing. `sidebar.agent` chooses `"name"` (the default), `"off"`, or
+`"logo"`, which shows a mark where its owner allowed termx to use one and
+the name otherwise: no mark is bundled today (see
+`assets/third-party-marks/README.md`).
+
+termx takes the first of these that says something, and never guesses:
+
+1. A Claude Code session is always Claude Code.
+2. The hooks of the plugin reported in this run: Claude Code.
+3. On macOS and Linux, the program in the foreground of the terminal of a
+   shell session: the leader of its foreground process group, by its
+   executable, or for Node.js, Bun, Deno and Python by the script they run
+   (`@google/gemini-cli`, `@openai/codex`, `aider-chat`...). termx looks at
+   it right away when you show the session, on each burst of output while
+   the shell waits at its prompt, and otherwise at most every two seconds
+   while the session prints. Windows has no such detection.
+4. The program named itself in its status (`app`), with a name termx knows:
+   `claude`, `claude-code`, `codex`, `gemini`, `gemini-cli`, `copilot`,
+   `opencode`, `crush`, `pi`, `amp`, `aider`, `goose` or `cursor-agent`.
+   Any other `app` names no agent. The `app` is self-reported: termx only
+   displays it, trusts it with nothing, and uses it only when the process
+   says nothing (an unknown program in front, or Windows), so a program
+   cannot pass itself off as an agent its process contradicts.
+
+The agent of a run lasts until a new shell prompt starts (`OSC 133;A`), the
+shell is back in the foreground, or the process of the terminal exits; a
+_done_ or an _error_ you have not seen keeps its agent until you see it.
+Only the id of the agent leaves the process detection: never a command
+line or a path.
+
 ## The plugin and the protocol together
 
 Once a program reports through the protocol, its reports are the authority

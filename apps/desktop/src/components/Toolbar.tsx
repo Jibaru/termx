@@ -1,5 +1,6 @@
 import { type ReactNode, useRef, useState } from "react";
 
+import { agentLabel } from "../agents/identity";
 import { shownAgent, viewAgent } from "../attention/agent";
 import {
   BranchIcon,
@@ -16,6 +17,7 @@ import { StatusIcon } from "../icons/StatusIcon";
 import type { CommandId } from "../keybindings/keybindings";
 import { layoutKind, panesOf, sessionOfPane } from "../workspace/layoutTree";
 import {
+  useAgentDisplay,
   useAgentsReported,
   useShortcut,
   useWorkbench,
@@ -57,6 +59,7 @@ export function Toolbar({ run }: ToolbarProps) {
   const workbench = useWorkbench();
   const workspace = useWorkspace();
   const reported = useAgentsReported();
+  const agentDisplay = useAgentDisplay();
   const preview = usePreview();
   const shortcut = {
     newSession: useShortcut("newSession"),
@@ -78,6 +81,8 @@ export function Toolbar({ run }: ToolbarProps) {
   const agent = viewAgent(shownAgent(session?.agent, reported));
   const working = agent?.icon === "working" && !agent.stale;
   const branch = session?.git ? (session.git.branch ?? session.git.commit) : null;
+  // Which coding agent runs in it, first: "Claude Code · termx · ⎇ main".
+  const agentName = session ? agentLabel(session, agentDisplay) : null;
   const layout = workspace ? layoutKind(workspace.layout.root) : "single";
 
   /** One pane: the others close; their sessions keep running. */
@@ -101,6 +106,18 @@ export function Toolbar({ run }: ToolbarProps) {
               <StatusIcon status="working" progress={agent.progress} size={12} decorative />
               <span className="visually-hidden">Working</span>
             </span>
+          )}
+          {agentName && (
+            <>
+              <span className="toolbar-agent" data-testid="toolbar-agent">
+                {agentName.mark ? (
+                  <img className="toolbar-agent-mark" src={agentName.mark} alt={agentName.name} />
+                ) : (
+                  agentName.name
+                )}
+              </span>
+              <span aria-hidden="true">·</span>
+            </>
           )}
           <span dir="auto">{session?.project.name ?? "No session"}</span>
           {branch !== null && (

@@ -449,6 +449,13 @@ const TARGETS = {
     }
   },
 
+  /** Which agent runs in each session, in the dark and the light theme. */
+  async agents(browser, url) {
+    for (const [suffix, theme] of Object.entries(THEMES)) {
+      await agentStills(browser, url, theme, suffix);
+    }
+  },
+
   /**
    * The name of termx with its icon, on a graphite card of its own: one
    * picture that reads the same on a light and a dark page, whatever the theme
@@ -520,6 +527,22 @@ const TARGETS = {
     await page.close();
   },
 };
+
+/**
+ * Which coding agent runs in each session, as text: the sidebar (Claude
+ * Code, Codex and Gemini CLI side by side) and the subtitle of the toolbar.
+ * Not part of the README: made when asked for.
+ */
+async function agentStills(browser, url, theme, suffix) {
+  const { page, app } = await demoPage(browser, url, { theme });
+  await hideCursor(page);
+  await still(page, `agents-sidebar-${suffix}`, { x: -28, y: -28, width: 320, height: 886 });
+  await app.locator("[data-testid='session-row'][data-session-id='notes']").click();
+  await page.waitForTimeout(600);
+  await hideCursor(page);
+  await still(page, `agents-toolbar-${suffix}`, { x: -28, y: -28, width: 900, height: 120 });
+  await page.close();
+}
 
 /** The window, its sidebar, the palette, the inbox and the settings. */
 async function windowStills(browser, url, theme, suffix) {
@@ -598,8 +621,11 @@ const server = await startDemoServer();
 const browser = await chromium.launch();
 try {
   for (const [name, make] of Object.entries(TARGETS)) {
-    // The banner changes only with the icon: made when asked for.
-    if (wanted.length === 0 ? !["banner", "sorting"].includes(name) : wanted.includes(name))
+    // The banner changes only with the icon, and the pictures of the sorting
+    // and of the agents are not in the README: made when asked for.
+    if (
+      wanted.length === 0 ? !["banner", "sorting", "agents"].includes(name) : wanted.includes(name)
+    )
       await make(browser, server.url);
   }
 } finally {

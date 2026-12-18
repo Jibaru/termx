@@ -574,6 +574,27 @@ impl Pty {
         self.process_id
     }
 
+    /// The foreground process group of the terminal, which the shell gives
+    /// to the job it runs; the process of the terminal itself while its
+    /// shell waits at a prompt. `None` on Windows, and once the process has
+    /// exited.
+    #[must_use]
+    pub fn foreground_group(&self) -> Option<u32> {
+        #[cfg(unix)]
+        {
+            let state = lock(&self.control.state);
+            if state.handed_over {
+                return None;
+            }
+            let group = rustix::termios::tcgetpgrp(&*state.master).ok()?;
+            u32::try_from(group.as_raw_nonzero().get()).ok()
+        }
+        #[cfg(windows)]
+        {
+            None
+        }
+    }
+
     /// Kills the process. Does nothing if it has already exited.
     ///
     /// This never blocks: it only requests the termination, so it is safe to

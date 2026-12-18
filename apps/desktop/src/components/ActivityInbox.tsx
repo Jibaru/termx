@@ -9,6 +9,7 @@ import {
   moveSelection,
   searchInbox,
 } from "../attention/activity";
+import { agentLabel } from "../agents/identity";
 import { viewAgent } from "../attention/agent";
 import { SearchIcon } from "../icons/glyphs";
 import { StatusIcon } from "../icons/StatusIcon";
@@ -16,6 +17,7 @@ import { chordMatches } from "../keybindings/keybindings";
 import type { SessionId } from "../lib/ipc";
 import { useNow } from "../workspace/clock";
 import {
+  useAgentDisplay,
   useAgentsReported,
   useWorkbench,
   useWorkbenchContext,
@@ -276,7 +278,9 @@ function InboxRow({
   onOpen: () => void;
 }) {
   const { session, reason, since } = entry;
+  const agentDisplay = useAgentDisplay();
   const view = viewAgent(session.agent);
+  const agent = agentLabel(session, agentDisplay);
   if (!view) return null;
   const message = view.message ?? view.label;
   return (
@@ -289,7 +293,7 @@ function InboxRow({
       data-session-id={session.id}
       data-reason={reason}
       data-tone={view.tone}
-      aria-label={`${REASON_TEXT[reason]}: ${session.title}, ${session.project.name}. ${message}. ${relativeTimeLong(now, since)}`}
+      aria-label={`${REASON_TEXT[reason]}: ${session.title}, ${session.project.name}${agent ? `, ${agent.name}` : ""}. ${message}. ${relativeTimeLong(now, since)}`}
       onMouseDown={(event) => {
         // The field keeps the keyboard.
         event.preventDefault();
@@ -314,6 +318,16 @@ function InboxRow({
           <span className="panel-row-dot" aria-hidden="true">
             ·
           </span>
+          {agent && (
+            <>
+              <span className="panel-row-agent" data-testid="activity-item-agent">
+                {agent.name}
+              </span>
+              <span className="panel-row-dot" aria-hidden="true">
+                ·
+              </span>
+            </>
+          )}
           <span className="panel-row-message" dir="auto">
             {message}
           </span>

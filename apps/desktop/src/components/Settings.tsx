@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 
+import { TRADEMARK_NOTICE } from "../agents/identity";
 import { chordFromEvent, isComposing, isModifierOnly } from "../config/capture";
 import { describeDiagnostic } from "../config/describe";
 import {
@@ -28,6 +29,7 @@ import {
   ChevronDownIcon,
   ChevronUpDownIcon,
   GearIcon,
+  InfoIcon,
   KeyboardIcon,
   ListIcon,
   PencilIcon,
@@ -45,6 +47,7 @@ import { formatChord, MENU_ENTRIES, menuShortcuts } from "../keybindings/keybind
 import { reportError } from "../lib/errorReporting";
 import type { ConfigChangeOp, ConfigView, ResolvedTheme, ThemeListing } from "../lib/ipc";
 import type { Platform } from "../lib/platform";
+import { useCoreVersion } from "../lib/useCoreVersion";
 import { describeCommandError } from "../workspace/describe";
 import { useConfigView, useUi, useWorkbench, useWorkbenchContext } from "../workspace/context";
 import { Modal } from "./Modal";
@@ -80,7 +83,22 @@ const SECTION_GLYPHS: Record<string, (props: GlyphProps) => ReactNode> = {
   keybindings: KeyboardIcon,
   log: ListIcon,
   updates: UpdateIcon,
+  about: InfoIcon,
 };
+
+/** The last item of the list: not an option of the file, but what termx is. */
+const ABOUT = { key: "about", title: "About" };
+
+/** Whether a search finds the About pane. */
+function findsAbout(query: string): boolean {
+  const words = query.trim().toLowerCase();
+  return (
+    words === "" ||
+    ["about", "version", "trademark", "affiliat", "license"].some(
+      (word) => word.startsWith(words) || words.startsWith(word),
+    )
+  );
+}
 
 function SectionGlyph({ section }: { section: string }) {
   const Icon = SECTION_GLYPHS[section] ?? GearIcon;
@@ -166,10 +184,14 @@ export function SettingsDialog() {
     return matches;
   }, [query, problems, view]);
   const shown = SECTIONS.filter((candidate) => found.has(candidate.key));
+  const aboutShown = findsAbout(query);
+  const about = chosen === ABOUT.key && aboutShown;
   // The section chosen, or the first one the search finds once it hides it.
-  const section = found.has(chosen)
-    ? SECTIONS.find((candidate) => candidate.key === chosen)
-    : shown[0];
+  const section = about
+    ? undefined
+    : found.has(chosen)
+      ? SECTIONS.find((candidate) => candidate.key === chosen)
+      : shown[0];
   const only = section ? found.get(section.key) : undefined;
 
   return (
@@ -208,7 +230,21 @@ export function SettingsDialog() {
                 <span className="settings-nav-title">{candidate.title}</span>
               </button>
             ))}
-            {shown.length === 0 && (
+            {aboutShown && (
+              <button
+                type="button"
+                className="settings-nav-item"
+                aria-current={about ? "page" : undefined}
+                data-testid={`settings-section-${ABOUT.key}`}
+                onClick={() => {
+                  setChosen(ABOUT.key);
+                }}
+              >
+                <SectionGlyph section={ABOUT.key} />
+                <span className="settings-nav-title">{ABOUT.title}</span>
+              </button>
+            )}
+            {shown.length === 0 && !aboutShown && (
               <p className="settings-nav-empty" data-testid="settings-search-empty">
                 No Results
               </p>
@@ -217,10 +253,13 @@ export function SettingsDialog() {
         </nav>
         <div className="settings-pane">
           <header className="settings-header">
-            <h2 className="settings-title">{section?.title ?? "Settings"}</h2>
+            <h2 className="settings-title">
+              {about ? ABOUT.title : (section?.title ?? "Settings")}
+            </h2>
           </header>
           <div className="settings-content" data-testid="settings-content">
-            {view && <FileProblems view={view} />}
+            {about && <AboutView />}
+            {!about && view && <FileProblems view={view} />}
             {section && view && (
               <SectionView
                 section={section}
@@ -231,7 +270,7 @@ export function SettingsDialog() {
                 say={say}
               />
             )}
-            {!view && <p className="form-help">Reading the configuration…</p>}
+            {!about && !view && <p className="form-help">Reading the configuration…</p>}
           </div>
           <footer className="settings-file">
             <span className="settings-path" title={view?.path}>
@@ -259,6 +298,28 @@ export function SettingsDialog() {
         </div>
       </div>
     </Modal>
+  );
+}
+
+/** The version of termx, and what it says of the products it names. */
+function AboutView() {
+  const version = useCoreVersion();
+  return (
+    <section className="settings-about" data-testid="settings-about">
+      <p className="settings-about-name">
+        termx{" "}
+        <span data-testid="settings-about-version">
+          {version.status === "ready"
+            ? version.version
+            : version.status === "loading"
+              ? "…"
+              : "(version unavailable)"}
+        </span>
+      </p>
+      <p className="form-help" data-testid="settings-about-notice">
+        {TRADEMARK_NOTICE}
+      </p>
+    </section>
   );
 }
 

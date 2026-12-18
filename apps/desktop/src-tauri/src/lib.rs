@@ -165,6 +165,21 @@ pub fn run() {
         std::sync::Arc::clone(preview_state.previews()),
     );
 
+    let terminal_state = terminal::TerminalState::start();
+    // Which agent runs in a shell session, from the foreground process of
+    // its terminal (macOS and Linux). Weak: the terminals report to the
+    // workspace, which must not keep them alive in turn.
+    if let Ok(manager) = terminal_state.manager() {
+        let manager = std::sync::Arc::downgrade(manager);
+        workspace_state
+            .workspace()
+            .set_foreground_probe(Some(std::sync::Arc::new(move |terminal| {
+                manager
+                    .upgrade()?
+                    .foreground(termx_core::session::SessionId::from_raw(terminal))
+            })));
+    }
+
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_clipboard_manager::init())
         // Only used from Rust, for the folder picker: the webview is given
@@ -175,7 +190,7 @@ pub fn run() {
         // to check, download or install anything itself.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(state)
-        .manage(terminal::TerminalState::start())
+        .manage(terminal_state)
         .manage(quit::QuitState::default())
         .manage(std::sync::Arc::new(shutdown::Shutdown::default()))
         .manage(workspace_state)

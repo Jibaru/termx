@@ -28,6 +28,7 @@ use super::resume::{
 use super::store::{
     MAX_RECENT_FOLDERS, PersistedState, PersistenceMode, Store, StoredSession, WindowGeometry,
 };
+use crate::agent_identity::Foreground;
 use crate::diagnostics::tracing::{debug, info, warn};
 use crate::program_status::{Event, Scanner, Sequence, query_reply};
 use crate::pty::{ExitStatus, PtyCommand, lock};
@@ -164,6 +165,8 @@ pub struct WorkspaceConfig {
     pub working_silence_limit: Duration,
     /// See [`AGENT_CHECK_INTERVAL`].
     pub agent_check_interval: Duration,
+    /// See [`agent_identity::SAMPLE_INTERVAL`](crate::agent_identity::SAMPLE_INTERVAL).
+    pub identity_sample_interval: Duration,
     /// See [`RESUME_FAILURE_WINDOW`].
     pub resume_failure_window: Duration,
     /// See [`REOPEN_WINDOW`].
@@ -220,6 +223,7 @@ impl WorkspaceConfig {
             launch_confirm_timeout: LAUNCH_CONFIRM_TIMEOUT,
             working_silence_limit: WORKING_SILENCE_LIMIT,
             agent_check_interval: AGENT_CHECK_INTERVAL,
+            identity_sample_interval: crate::agent_identity::SAMPLE_INTERVAL,
             resume_failure_window: RESUME_FAILURE_WINDOW,
             reopen_window: REOPEN_WINDOW,
             reopen_wait: REOPEN_WAIT,
@@ -426,6 +430,9 @@ struct Signals {
     /// A save is due now. See [`Mutation::persist_now`].
     urgent: AtomicBool,
     ticker: OnceLock<Thread>,
+    /// How many times the ticker thread went round its loop: a thread
+    /// that does not sleep shows here.
+    turns: AtomicU64,
 }
 
 impl Signals {
@@ -465,9 +472,11 @@ struct Entry {
     /// What the script of the current start has said, while it has a
     /// process.
     launch: Option<Tracked>,
-    /// What the agent of the session does. Mirrored in
-    /// [`Session::agent`].
+    /// What the agent of the session does, and which agent it is.
+    /// Mirrored in [`Session::agent`] and [`Session::agent_id`].
     agent: Agent,
+    /// When to look at the foreground process of its terminal.
+    sampling: Sampling,
     /// The launch flags the user gave, for the first start only: they may
     /// include what is never replayed, so they are neither shown nor
     /// saved. `None` once used.
@@ -486,13 +495,16 @@ struct Entry {
 }
 
 impl Entry {
-    fn new(session: Session) -> Self {
+    fn new(mut session: Session) -> Self {
+        let agent = Agent::new(session.kind == SessionKind::Claude);
+        session.agent_id = agent.agent_id();
         Self {
             session,
             activity: Arc::default(),
             generation: 0,
             launch: None,
-            agent: Agent::default(),
+            agent,
+            sampling: Sampling::default(),
             launch_args: None,
             elevated: false,
             force_resume: false,
@@ -503,7 +515,8 @@ impl Entry {
     /// Forgets the agent: the terminal started again or went away.
     fn reset_agent(&mut self) {
         self.agent.reset();
-        self.session.agent = None;
+        self.sampling = Sampling::default();
+        self.sync_agent();
     }
 
     /// The user used the session at `now` ([`Session::last_used_at`]),
@@ -523,6 +536,67 @@ impl Entry {
         mutation.changes.session(&self.session.id);
         mutation.persist = true;
     }
+
+    /// Mirrors the agent in the session. Returns whether that changed it.
+    fn sync_agent(&mut self) -> bool {
+        let state = self.agent.state().cloned();
+        let id = self.agent.agent_id();
+        let changed = self.session.agent != state || self.session.agent_id != id;
+        self.session.agent = state;
+        self.session.agent_id = id;
+        changed
+    }
+
+    /// Whether its terminal can be looked at at all: a shell session that
+    /// runs. A Claude Code session is Claude Code, and background commands
+    /// show no agent.
+    fn samplable(&self) -> bool {
+        self.session.kind == SessionKind::Shell
+            && self.session.state == SessionState::Running
+            && self.session.terminal_id.is_some()
+    }
+
+    /// When its terminal is next to be looked at, if it printed something
+    /// since it was last: never for one that cannot be ([`Self::samplable`]).
+    fn sample_deadline(&self, interval: Duration) -> Option<Instant> {
+        if !self.samplable() || !self.sampling.output {
+            return None;
+        }
+        Some(
+            self.sampling
+                .last
+                .map_or_else(Instant::now, |last| after(last, interval)),
+        )
+    }
+
+    /// Whether the foreground process of its terminal is to be looked at
+    /// now: see [`Self::samplable`].
+    fn sample_due(&self, now: Instant, interval: Duration) -> bool {
+        if !self.samplable() {
+            return false;
+        }
+        let sampling = &self.sampling;
+        sampling.forced
+            || sampling.output
+                && (sampling.after_prompt
+                    || sampling
+                        .last
+                        .is_none_or(|last| now.saturating_duration_since(last) >= interval))
+    }
+}
+
+/// When to look at the foreground process of a terminal: see
+/// [`agent_identity`](crate::agent_identity#when-the-process-is-looked-at).
+#[derive(Debug, Default, Clone, Copy)]
+struct Sampling {
+    /// The session was shown.
+    forced: bool,
+    /// It printed something since it was last looked at.
+    output: bool,
+    /// A shell prompt started since: the next output is a new command.
+    after_prompt: bool,
+    /// When it was last looked at.
+    last: Option<Instant>,
 }
 
 /// A session closed in this run, kept for a while to be reopened. See
@@ -874,7 +948,15 @@ struct Shared {
     /// Woken when the terminal of a closed session has been closed: see
     /// [`Workspace::reopen_closed`].
     closed_ended: Condvar,
+    /// Tells what runs in the foreground of a terminal. See
+    /// [`Workspace::set_foreground_probe`].
+    foreground_probe: Mutex<Option<ForegroundProbe>>,
 }
+
+/// Tells what runs in the foreground of the terminal with this identifier
+/// (see [`Session::terminal_id`]): usually
+/// [`SessionManager::foreground`](crate::session::SessionManager::foreground).
+pub type ForegroundProbe = Arc<dyn Fn(u64) -> Option<Foreground> + Send + Sync>;
 
 /// Where the hooks of Claude Code report: the address and the ticket of
 /// the socket of termx ([`crate::socket`]).
@@ -944,6 +1026,7 @@ impl Shared {
                     continue;
                 }
                 folders.push(entry.session.effective_cwd().to_owned());
+                entry.sampling.output = true;
                 if stamp > entry.session.last_activity_at {
                     entry.session.last_activity_at = stamp;
                     mutation.changes.session(&entry.session.id);
@@ -1070,8 +1153,15 @@ impl Shared {
                     launch.heard = true;
                 }
             }
-            if entry.agent.apply_status(events, now_ms()) {
-                entry.session.agent = entry.agent.state().cloned();
+            entry.agent.apply_status(events, now_ms());
+            if events
+                .iter()
+                .any(|event| matches!(event, Event::PromptStart))
+            {
+                // What the user types next is looked at when it prints.
+                entry.sampling.after_prompt = true;
+            }
+            if entry.sync_agent() {
                 mutation.changes.session(key);
             }
         });
@@ -1167,13 +1257,78 @@ impl Shared {
                     .session
                     .last_activity_at
                     .max(entry.activity.load(Ordering::Relaxed));
-                if entry.agent.check(now, output, limit, running) {
-                    entry.session.agent = entry.agent.state().cloned();
+                entry.agent.check(now, output, limit, running);
+                if entry.sync_agent() {
                     mutation.changes.session(&entry.session.id);
                 }
                 watched |= entry.agent.needs_checks();
             }
             watched
+        })
+    }
+
+    /// Looks at the foreground process of the terminals that are due (see
+    /// [`Entry::sample_due`]), outside the lock: the probe asks the
+    /// terminals. Returns when the next one is due, if one printed
+    /// something since it was last looked at.
+    fn sample_identities(&self, now: Instant) -> Option<Instant> {
+        let interval = self.config.identity_sample_interval;
+        let probe = lock(&self.foreground_probe).clone()?;
+        let due: Vec<(SessionKey, u64, u64, bool)> = {
+            let mut state = lock(&self.state);
+            state
+                .entries
+                .iter_mut()
+                .filter(|entry| entry.sample_due(now, interval))
+                .filter_map(|entry| {
+                    let after_prompt = entry.sampling.after_prompt;
+                    entry.sampling = Sampling {
+                        last: Some(now),
+                        ..Sampling::default()
+                    };
+                    Some((
+                        entry.session.id.clone(),
+                        entry.generation,
+                        entry.session.terminal_id?,
+                        after_prompt,
+                    ))
+                })
+                .collect()
+        };
+        let seen: Vec<_> = due
+            .into_iter()
+            .filter_map(|(key, generation, terminal, after_prompt)| {
+                probe(terminal)
+                    .map(|foreground| (key, generation, terminal, after_prompt, foreground))
+            })
+            .collect();
+        self.mutate(|state, mutation| {
+            for (key, generation, terminal, after_prompt, foreground) in seen {
+                let Ok(entry) = state.entry(&key) else {
+                    continue;
+                };
+                if entry.generation != generation || entry.session.terminal_id != Some(terminal) {
+                    continue;
+                }
+                entry.agent.sampled(foreground);
+                // Still at the prompt (the user is typing): the command
+                // that follows is looked at as soon as it prints.
+                if after_prompt && foreground == Foreground::Shell {
+                    entry.sampling.after_prompt = true;
+                }
+                if entry.sync_agent() {
+                    mutation.changes.session(&key);
+                }
+            }
+            // Never in the past: a deadline that is gone already would keep
+            // the thread from sleeping.
+            let soonest = after(Instant::now(), Duration::from_millis(10));
+            state
+                .entries
+                .iter()
+                .filter_map(|entry| entry.sample_deadline(interval))
+                .min()
+                .map(|deadline| deadline.max(soonest))
         })
     }
 
@@ -1257,6 +1412,7 @@ fn run_ticker(shared: &Arc<Shared>) {
     };
 
     while !signals.stop.load(Ordering::Acquire) {
+        signals.turns.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
 
         let mut active = Vec::new();
@@ -1303,6 +1459,7 @@ fn run_ticker(shared: &Arc<Shared>) {
         prune_closed(&mut lock(&shared.state).closed, now, config.reopen_window);
 
         let unconfirmed = shared.flag_unconfirmed(now);
+        let sample_at = shared.sample_identities(now);
 
         // Cheap when no agent needs watching: one pass under the lock.
         if due(last_agents, config.agent_check_interval, now) {
@@ -1323,6 +1480,9 @@ fn run_ticker(shared: &Arc<Shared>) {
             wake = wake.min(deadline);
         }
         if let Some(deadline) = unconfirmed {
+            wake = wake.min(deadline);
+        }
+        if let Some(deadline) = sample_at {
             wake = wake.min(deadline);
         }
         // A report that needs watching wakes the thread (`report_hook`),
@@ -1405,6 +1565,7 @@ impl Workspace {
                     last_activity_at: stored.last_activity_at,
                     last_used_at: stored.last_used_at.unwrap_or(stored.created_at),
                     agent: None,
+                    agent_id: None,
                     warning: None,
                     claude_session_id: stored
                         .claude_session_id
@@ -1458,6 +1619,7 @@ impl Workspace {
             hooks_installed: AtomicBool::new(false),
             claude_dir: OnceLock::new(),
             closed_ended: Condvar::new(),
+            foreground_probe: Mutex::new(None),
         });
 
         let ticker = thread::Builder::new()
@@ -1659,6 +1821,7 @@ impl Workspace {
             last_activity_at: now,
             last_used_at: now,
             agent: None,
+            agent_id: None,
             warning: None,
             claude_session_id: None,
             previous_claude_session_id: None,
@@ -1684,9 +1847,10 @@ impl Workspace {
             mutation.changes.session(&session.id);
             mutation.changes.session_order = true;
             mutation.persist_now = true;
-            let mut entry = Entry::new(session.clone());
+            let mut entry = Entry::new(session);
             entry.launch_args = launch_args;
             entry.elevated = elevated;
+            let session = entry.session.clone();
             state.entries.push(entry);
             session
         }))
@@ -1882,6 +2046,15 @@ impl Workspace {
         *lock(&self.shared.channel) = channel;
     }
 
+    /// Sets what tells the foreground process of a terminal, to know which
+    /// agent runs in a shell session (see
+    /// [`agent_identity`](crate::agent_identity)). Without one, only the
+    /// hooks, `OSC 7501` and the kind of a session say it.
+    pub fn set_foreground_probe(&self, probe: Option<ForegroundProbe>) {
+        *lock(&self.shared.foreground_probe) = probe;
+        self.shared.signals.wake();
+    }
+
     /// Applies what a hook of Claude Code reported for the session `key`:
     /// see [`agent`](super::agent). The identifier of a conversation that
     /// becomes the one the session follows is saved at once, so that the
@@ -1909,9 +2082,10 @@ impl Workspace {
             }
             let applied = entry.agent.apply_hook(event, now);
             let mut outcome = HookOutcome::Ignored;
-            if applied.changed {
-                entry.session.agent = entry.agent.state().cloned();
+            if entry.sync_agent() {
                 mutation.changes.session(key);
+            }
+            if applied.changed {
                 outcome = HookOutcome::Applied;
             }
             if let Some(id) = applied
@@ -1950,8 +2124,8 @@ impl Workspace {
             let Ok(entry) = state.entry(key) else {
                 return;
             };
-            if entry.agent.user_input(input, now) {
-                entry.session.agent = entry.agent.state().cloned();
+            entry.agent.user_input(input, now);
+            if entry.sync_agent() {
                 mutation.changes.session(key);
             }
             if presence && origin == InputOrigin::User {
@@ -2653,7 +2827,8 @@ impl Workspace {
             // What finished stays until the user has seen it; nothing
             // works or waits any more.
             entry.agent.process_exited(now_ms());
-            entry.session.agent = entry.agent.state().cloned();
+            entry.sampling = Sampling::default();
+            entry.sync_agent();
             entry.session.state = SessionState::Exited {
                 code: status.code(),
                 signal: status.signal().map(str::to_owned),
@@ -3026,14 +3201,18 @@ impl Workspace {
                 return;
             };
             let now = now_ms();
-            if entry.agent.seen(now) {
-                entry.session.agent = entry.agent.state().cloned();
+            entry.agent.seen(now);
+            // Shown: what runs in it is looked at.
+            entry.sampling.forced = true;
+            if entry.sync_agent() {
                 mutation.changes.session(&key);
             }
             if used {
                 entry.used(now, None, mutation);
             }
         });
+        // The thread of the workspace looks at it.
+        self.shared.signals.wake();
     }
 
     /// The folders sessions were created in, most recent first.
@@ -3629,6 +3808,40 @@ mod tests {
             .unwrap();
         assert!(workspace.terminal_started(&session.id, launch.generation, 1));
         (workspace, session.id, dir)
+    }
+
+    #[test]
+    fn the_thread_sleeps_once_a_shell_that_printed_has_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = WorkspaceConfig::in_memory();
+        config.activity_coalesce = Duration::from_millis(5);
+        config.identity_sample_interval = Duration::from_millis(20);
+        let workspace = Workspace::open(config);
+        workspace.set_foreground_probe(Some(Arc::new(|_| Some(Foreground::Shell))));
+        let session = workspace
+            .create_session(NewSession::new(SessionKind::Shell, dir.path()))
+            .unwrap();
+        let launch = workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        assert!(workspace.terminal_started(&session.id, launch.generation, 1));
+        let activity = workspace.activity_handle(&session.id).unwrap();
+        // It prints, is looked at, and prints again: a deadline is pending.
+        for _ in 0..5 {
+            activity.touch();
+            thread::sleep(Duration::from_millis(15));
+        }
+        activity.touch();
+        thread::sleep(Duration::from_millis(10));
+        workspace.terminal_exited(&session.id, launch.generation, &ExitStatus::from_code(0));
+        thread::sleep(Duration::from_millis(100));
+
+        let turns = || workspace.shared.signals.turns.load(Ordering::Relaxed);
+        let before = turns();
+        thread::sleep(Duration::from_millis(500));
+        let spent = turns() - before;
+        // Asleep but for its own timers (Git, every 10 s by default).
+        assert!(spent < 20, "the thread went round {spent} times in 500 ms");
     }
 
     fn hook(name: &str, pid: Option<u32>) -> HookEvent {

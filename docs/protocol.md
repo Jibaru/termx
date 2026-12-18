@@ -138,11 +138,17 @@ client closes the connection (`termx` and the MCP server close it when the
 call is cancelled, on every platform): the wait stops, and a send waiting for the
 user is withdrawn from the window (a later Allow types nothing).
 
-`SessionInfo` is `{id, title, kind, status, agent?, folder, project, shown,
-caller, userNamed}`: never what a terminal printed, nor the command line of
-a background session (whose title is its name, its task title, or the
-title its program set, else "background command"). `userNamed` is true
-when the user named the session, which a program can then not retitle.
+`SessionInfo` is `{id, title, kind, status, agent?, agentId?, folder,
+project, shown, caller, userNamed}`: never what a terminal printed, nor the
+command line of a background session (whose title is its name, its task
+title, or the title its program set, else "background command"). `userNamed`
+is true when the user named the session, which a program can then not
+retitle. `agent` is what its agent does (`working`, `done`...); `agentId`
+is which coding agent runs in it, when termx knows, as a short id
+(`claude-code`, `codex`, `gemini-cli`, `copilot`, `opencode`, `crush`, `pi`,
+`amp`, `aider`, `goose`, `cursor`; see
+[Which agent runs](claude-code.md#which-agent-runs)). New versions may add
+ids.
 
 `sessionList` gives the sessions in the order of the sidebar: by project,
 background commands last, and with `sidebar.sort = "recent"` the most recently

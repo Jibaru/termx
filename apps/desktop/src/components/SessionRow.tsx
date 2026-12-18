@@ -7,6 +7,7 @@ import {
   useRef,
 } from "react";
 
+import { type AgentDisplay, agentLabel } from "../agents/identity";
 import { agentTooltip, isWaiting, shownAgent, viewAgent } from "../attention/agent";
 import type { Session, SessionId } from "../lib/ipc";
 import { useNow } from "../workspace/clock";
@@ -44,6 +45,11 @@ export interface SessionRowProps {
    * be true; what a program reports itself (`OSC 7501`) always is.
    */
   agentsShown?: boolean;
+  /**
+   * How the coding agent that runs in it is shown (`sidebar.agent`): its
+   * name at the end of the title line, by default.
+   */
+  agentDisplay?: AgentDisplay;
   /**
    * The key that shows this session ("⌘3"), shown at the end of the row
    * while the user holds the modifier; `null` when it has none.
@@ -90,12 +96,15 @@ export interface RowActions {
  *         Wants to run `pnpm test auth` · now
  * ```
  *
- * The glyph carries the whole state (`SessionGlyph`). The branch, the
- * worktree, the project and the last activity are in the tooltip and the
- * accessible name of the row, and in the header of its pane; the time also
- * shows at the end of the row on hover. While the user holds Cmd (Ctrl
- * elsewhere) the end of the row shows the key that brings the session to
- * the front.
+ * The glyph carries the whole state (`SessionGlyph`), and stays the only
+ * thing before the title. The coding agent that runs in the session
+ * ("Codex") is small tertiary text at the end of the title line; a shell
+ * where none runs, and a background command, show nothing there. The
+ * branch, the worktree, the project and the last activity are in the
+ * tooltip and the accessible name of the row, and in the header of its
+ * pane; the time takes the place of the agent on hover. While the user
+ * holds Cmd (Ctrl elsewhere) the end of the row shows the key that brings
+ * the session to the front instead.
  */
 export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const { session, actions } = props;
@@ -118,9 +127,11 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
   const dormant = session.state.status === "dormant" && !blocksResume(session);
   const attention = agentState !== null && isWaiting(session);
   const process = statusOf(session);
+  const agentName = agentLabel(session, props.agentDisplay ?? "name");
 
   const label = [
     session.title,
+    agentName?.name ?? null,
     attention ? "needs you" : null,
     KIND_LABELS[session.kind],
     status.label,
@@ -136,6 +147,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
 
   const tooltip = [
     session.title,
+    agentName?.name ?? null,
     props.showProject || session.kind === "background" ? session.project.name : null,
     branch ? `⎇ ${branch}` : null,
     session.git?.worktree ? `worktree ${session.git.worktree}` : null,
@@ -165,6 +177,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       data-visible={props.visible || undefined}
       data-attention={attention || undefined}
       data-tall={detail !== null || meta !== null || undefined}
+      data-dormant={dormant || undefined}
       data-detail={detail?.kind}
       data-agent-stale={agent?.stale === true || undefined}
       data-drop={props.dropAt ?? undefined}
@@ -241,6 +254,15 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
         )}
       </span>
       <span className="row-accessory">
+        {agentName && (
+          <span className="row-agent" data-testid="row-agent" aria-hidden="true">
+            {agentName.mark ? (
+              <img className="row-agent-mark" src={agentName.mark} alt="" title={agentName.name} />
+            ) : (
+              agentName.name
+            )}
+          </span>
+        )}
         <span className="row-accessory-default">
           {dormant && (
             <button

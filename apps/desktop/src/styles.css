@@ -575,6 +575,35 @@ body {
   transition-duration: var(--duration-hover-in);
 }
 
+/* The coding agent of the session ("Codex"): tertiary, at the end of the
+   title line. The time on hover, Resume and the key hints take its place. */
+.row-agent {
+  display: flex;
+  align-items: center;
+  max-width: 96px;
+  overflow: hidden;
+  color: var(--label-3);
+  font-size: var(--text-xs);
+  line-height: 18px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: opacity var(--duration-hover-out) var(--ease);
+}
+
+.row-agent-mark {
+  width: 12px;
+  height: 12px;
+  opacity: 0.6;
+}
+
+.session-row:hover .row-agent,
+.session-row[data-dormant]:focus-visible .row-agent,
+.session-row[data-dormant][aria-selected="true"] .row-agent,
+.session-tree[data-hints] .row-agent {
+  opacity: 0;
+  transition-duration: var(--duration-hover-in);
+}
+
 .row-keyeq {
   color: var(--label-2);
   font-family: var(--font-ui);

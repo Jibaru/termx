@@ -325,6 +325,12 @@ pub struct SessionInfo {
     /// `waitingForPermission`, `waitingForInput`, `done`, `unknown`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent: Option<String>,
+    /// Which coding agent runs in it, when termx knows, as a short id:
+    /// `claude-code`, `codex`, `gemini-cli`, `copilot`, `opencode`,
+    /// `crush`, `pi`, `amp`, `aider`, `goose`, `cursor`. Never a command
+    /// line or a path. New versions may add ids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_id: Option<String>,
     /// Its folder, with the home directory as `~`.
     pub folder: String,
     /// The project it is grouped under.
@@ -339,6 +345,15 @@ pub struct SessionInfo {
     /// ([`Op::SessionRename`](crate::Op::SessionRename)).
     #[serde(default)]
     pub user_named: bool,
+}
+
+/// [`SessionInfo::agent_id`], when it is an id as termx sends them (lower
+/// case letters and `-`, at most 32 bytes): what a client may print.
+#[must_use]
+pub fn agent_id_text(id: Option<&str>) -> Option<&str> {
+    id.filter(|id| {
+        !id.is_empty() && id.len() <= 32 && id.bytes().all(|b| b.is_ascii_lowercase() || b == b'-')
+    })
 }
 
 /// The answer to `sessionRename`.
@@ -443,6 +458,40 @@ pub struct RetryAfter {
 mod tests {
     use super::*;
     use crate::{Op, Request, Response};
+
+    #[test]
+    fn the_agent_id_is_optional_and_only_an_id_is_printed() {
+        let info: SessionInfo = serde_json::from_value(serde_json::json!({
+            "id": "s-1", "title": "t", "kind": "shell", "status": "running",
+            "folder": "~", "project": "p"
+        }))
+        .unwrap();
+        assert_eq!(info.agent_id, None);
+        assert!(
+            serde_json::to_value(&info)
+                .unwrap()
+                .get("agentId")
+                .is_none()
+        );
+        let info = SessionInfo {
+            agent_id: Some("codex".to_owned()),
+            ..info
+        };
+        assert_eq!(serde_json::to_value(&info).unwrap()["agentId"], "codex");
+
+        assert_eq!(agent_id_text(Some("gemini-cli")), Some("gemini-cli"));
+        for bad in [
+            "",
+            "Codex",
+            "codex\n",
+            "\u{1b}[31m",
+            "/usr/bin/codex",
+            &"a".repeat(33),
+        ] {
+            assert_eq!(agent_id_text(Some(bad)), None, "{bad:?}");
+        }
+        assert_eq!(agent_id_text(None), None);
+    }
 
     #[test]
     fn version_2_requests_say_so_and_carry_their_caller() {

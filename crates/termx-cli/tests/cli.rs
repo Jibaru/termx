@@ -244,6 +244,19 @@ fn sessions_are_listed_and_opened() {
     let json: Value =
         serde_json::from_str(&stdout(&termx.run(&["--json", "session", "list"]))).unwrap();
     assert_eq!(json["sessions"].as_array().unwrap().len(), 2);
+    // The agent that runs, as an id: the calling Claude Code session names
+    // it, the shell where none runs does not.
+    let sessions = json["sessions"].as_array().unwrap();
+    let caller = sessions.iter().find(|s| s["caller"] == true).unwrap();
+    assert_eq!(caller["agentId"], "claude-code", "{json}");
+    let shell = sessions.iter().find(|s| s["kind"] == "shell").unwrap();
+    assert!(shell.get("agentId").is_none(), "{json}");
+    assert!(
+        text.lines().any(
+            |line| line.contains(&termx.session.id.to_string()) && line.contains("claude-code")
+        ),
+        "{text}"
+    );
 
     // No command can be asked for: only the window starts one.
     for args in [

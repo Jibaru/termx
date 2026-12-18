@@ -65,6 +65,7 @@ fn the_defaults_are_the_taste_of_termx() {
     assert!(alerts.error_notify && alerts.error_badge && !alerts.error_sound);
     assert_eq!(alerts.sound_volume, 60);
     assert_eq!((config.sidebar.width, config.sidebar.visible), (280, true));
+    assert_eq!(config.sidebar.agent, schema::SidebarAgent::Name);
     assert_eq!(config.log.level, schema::LogLevelSetting::Info);
     assert_eq!(config.sessions.kill_grace_ms, 3000);
     assert!(config.keybindings.0.is_empty());
@@ -252,6 +253,41 @@ fn every_wrong_value_is_reported_with_its_key_and_what_was_expected() {
     expect("sidebar.width", 8, 9, "a whole number from 200 to 520");
     expect("shell.args", 10, 8, "a list of strings");
     assert_eq!(found.len(), 6);
+}
+
+#[test]
+fn the_agent_of_a_session_is_shown_by_name_by_its_mark_or_not_at_all() {
+    for (value, expected) in [
+        ("off", schema::SidebarAgent::Off),
+        ("name", schema::SidebarAgent::Name),
+        ("logo", schema::SidebarAgent::Logo),
+    ] {
+        let parsed = parse_config(&format!("[sidebar]\nagent = \"{value}\"\n"), MAC);
+        assert_eq!(parsed.config.unwrap().sidebar.agent, expected, "{value}");
+    }
+    let parsed = parse_config("[sidebar]\nagent = \"icon\"\n", MAC);
+    assert!(parsed.config.is_none());
+    assert!(
+        errors(&parsed)
+            .iter()
+            .any(|d| d.key.as_deref() == Some("sidebar.agent")
+                && d.message.contains("one of \"off\", \"name\", \"logo\"")),
+        "{:#?}",
+        errors(&parsed)
+    );
+    // The schema the settings screen draws from has the three choices.
+    let schema = super::load::config_schema();
+    let choices: Vec<&str> = schema["$defs"]["SidebarAgent"]["oneOf"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|choice| choice["const"].as_str())
+        .collect();
+    assert_eq!(choices, ["off", "name", "logo"]);
+    assert_eq!(
+        schema["$defs"]["Sidebar"]["properties"]["agent"]["default"],
+        "name"
+    );
 }
 
 #[test]

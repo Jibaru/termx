@@ -14,6 +14,7 @@ import { needsUser } from "../attention/agent";
 import type { Session, SessionId, WorkspaceSnapshot } from "../lib/ipc";
 import { isStringArray, readPref, writePref } from "../lib/prefs";
 import {
+  useAgentDisplay,
   useAgentsReported,
   useShortcut,
   useShownWorkspace,
@@ -85,6 +86,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   const hinting = useModifierHold(platform);
   const ui = useUi();
   const agentsShown = useAgentsReported();
+  const agentDisplay = useAgentDisplay();
   const filter = ui.activityFilter;
   const filtering = filter !== "all";
   const sort = useSidebarSort();
@@ -607,6 +609,7 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         dropAt={drop?.target === key ? drop.position : null}
         showProject={showProject}
         agentsShown={agentsShown}
+        agentDisplay={agentDisplay}
         keyEquivalent={keyEquivalents.get(session.id) ?? null}
         actions={rowActions}
       />
