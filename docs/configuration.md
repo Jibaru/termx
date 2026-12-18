@@ -290,6 +290,7 @@ option applies at once.
 | --- | --- | --- |
 | `sidebar.width` | `280` | **Width.** In pixels. Dragging the edge of the sidebar changes it. From 200 to 520. |
 | `sidebar.visible` | `true` | **Shown at start.** Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B) shows or hides it until termx quits. |
+| `sidebar.sort` | `"manual"` | **Sort sessions.** The order of the sessions within each project, and of the projects. `"recent"` puts the sessions you used last (showed, focused or typed in, never what their program did) first, and the projects by their most recent session; background commands stay last. Rows move once the pointer leaves the sidebar. Dragging a session goes back to `"manual"`, keeping the order shown. Also in the menu of the sidebar and the command palette. One of `"manual"`: In the order you gave them, by dragging; `"recent"`: The most recently used first. |
 
 ### Key bindings: `[keybindings]`
 
@@ -325,6 +326,7 @@ option applies at once.
 | `jump_to_waiting_session` | Go to the session waiting longest | `cmd+shift+a` | `ctrl+shift+a` |
 | `next_waiting_session` | Next session that needs you | none | none |
 | `cycle_activity_filter` | Filter the sidebar: all, waiting, working, done or failed | `cmd+period` | `ctrl+shift+period` |
+| `toggle_sidebar_sort` | Sort the sidebar: manual or recently used | none | none |
 | `open_activity` | Open the activity inbox | `cmd+shift+i` | `ctrl+shift+l` |
 | `open_settings` | Open the settings | `cmd+comma` | `ctrl+comma` |
 | `toggle_preview` | Show or hide the preview | `alt+cmd+p` | `ctrl+shift+y` |

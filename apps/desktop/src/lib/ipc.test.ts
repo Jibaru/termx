@@ -39,6 +39,7 @@ import {
   refreshGit,
   renameSession,
   reorderProject,
+  setSessionOrder,
   reorderSession,
   reportSessionCwd,
   reportSessionTitle,
@@ -206,6 +207,7 @@ describe("session commands", () => {
     await reorderSession("s-abc", "s-def");
     await reorderSession("s-abc", null);
     await reorderProject("/work/app", "/work/api");
+    await setSessionOrder(["s-def", "s-abc"], ["/work/api"]);
     await reportSessionTitle("s-abc", "\u2733 Fix the login");
     await reportSessionCwd("s-abc", "file://host/work/app");
     await closeSession("s-abc");
@@ -233,6 +235,10 @@ describe("session commands", () => {
       { command: "session_reorder", args: { id: "s-abc", before: "s-def" } },
       { command: "session_reorder", args: { id: "s-abc", before: null } },
       { command: "project_reorder", args: { key: "/work/app", before: "/work/api" } },
+      {
+        command: "sessions_set_order",
+        args: { sessions: ["s-def", "s-abc"], projects: ["/work/api"] },
+      },
       { command: "session_report_title", args: { id: "s-abc", title: "\u2733 Fix the login" } },
       { command: "session_report_cwd", args: { id: "s-abc", cwd: "file://host/work/app" } },
       { command: "session_close", args: { id: "s-abc" } },

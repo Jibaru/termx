@@ -304,6 +304,22 @@ fn sessions_are_created_named_ordered_and_closed_by_their_id() {
         Value::Null
     );
     assert_eq!(app.ok("session_reopen_closed", json!({})), Value::Null);
+
+    // The order the sidebar shows, kept as the order of the user.
+    app.ok(
+        "sessions_set_order",
+        json!({ "sessions": [shell_id, "s-gone", sibling_id], "projects": [] }),
+    );
+    let order: Vec<Value> = app.ok("workspace_snapshot", json!({}))["sessions"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|session| session["id"].clone())
+        .collect();
+    assert_eq!(
+        order,
+        [json!(shell_id), json!(sibling_id), json!(tunnel_id)]
+    );
 }
 
 #[test]

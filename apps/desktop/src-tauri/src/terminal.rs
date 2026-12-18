@@ -55,7 +55,7 @@ use termx_core::session::{
     OutputFilter, ReplayBuffer, SessionId, SessionManager, SessionOptions, SessionSink,
 };
 use termx_core::workspace::{
-    ActivityHandle, LaunchFailure, LaunchMode, SessionKey, SessionState, Workspace,
+    ActivityHandle, InputOrigin, LaunchFailure, LaunchMode, SessionKey, SessionState, Workspace,
 };
 
 use crate::commands::error::{ErrorKind, Failure};
@@ -492,16 +492,17 @@ impl TerminalState {
         lock(&self.owners).clear();
     }
 
-    /// Tells the workspace what was typed in the terminal `id`, so that an
-    /// answer to a permission prompt of Claude Code ends the wait at once
-    /// (see `termx_core::workspace::agent::is_answer`). Nothing is kept or
-    /// logged.
-    pub fn report_input(&self, id: SessionId, bytes: &[u8]) {
+    /// Tells the workspace what was typed in the terminal `id`, and by
+    /// whom, so that an answer to a permission prompt of Claude Code ends
+    /// the wait at once (see `termx_core::workspace::agent::is_answer`) and
+    /// a key the user pressed counts as a use of the session (see
+    /// `Session::last_used_at`). Nothing is kept or logged.
+    pub fn report_input(&self, id: SessionId, bytes: &[u8], origin: InputOrigin) {
         let link = lock(&self.owners)
             .get(&id)
             .and_then(|owner| owner.session.clone());
         if let Some(link) = link {
-            link.workspace.report_input(&link.key, bytes);
+            link.workspace.report_input(&link.key, bytes, origin);
         }
     }
 
@@ -549,7 +550,8 @@ impl TerminalState {
             return Err("the session does not run any more".to_owned());
         }
         let manager = self.manager()?;
-        self.report_input(id, bytes);
+        // A program types it, on the user's behalf: not the user using it.
+        self.report_input(id, bytes, InputOrigin::Program);
         manager.write(id, bytes).map_err(|error| error.to_string())
     }
 

@@ -1213,3 +1213,42 @@ fn a_send_is_not_typed_when_the_agent_changed_while_the_user_was_asked() {
     assert!(response.error.unwrap().message.contains("changed"));
     assert!(ui.window.typed().is_empty());
 }
+
+#[test]
+fn sessions_are_listed_in_the_order_of_the_sidebar() {
+    let f = fixture();
+    let first = f.running(SessionKind::Shell, 1, STRANGER);
+    let second = f.running(SessionKind::Shell, 2, STRANGER);
+    let ids = |f: &Fixture| -> Vec<String> {
+        let list: termx_protocol::control::Sessions = f
+            .ask(Op::SessionList, Some(&f.reader), Some(me()))
+            .result_as()
+            .unwrap();
+        list.sessions.into_iter().map(|listed| listed.id).collect()
+    };
+    let manual = vec![
+        f.reader.id.to_string(),
+        first.id.to_string(),
+        second.id.to_string(),
+    ];
+    assert_eq!(ids(&f), manual);
+
+    // The user used `second`, then `first`.
+    for session in [&second, &first] {
+        std::thread::sleep(Duration::from_millis(5));
+        let pane = f.workspace.layout().focused();
+        f.workspace
+            .show_session(pane, Some(session.id.clone()))
+            .unwrap();
+    }
+    assert_eq!(ids(&f), manual, "manual unless the user says otherwise");
+    f.user_config("[sidebar]\nsort = \"recent\"\n");
+    assert_eq!(
+        ids(&f),
+        [
+            first.id.to_string(),
+            second.id.to_string(),
+            f.reader.id.to_string()
+        ]
+    );
+}

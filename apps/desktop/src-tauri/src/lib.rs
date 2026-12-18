@@ -79,6 +79,7 @@ macro_rules! command_handlers {
             crate::commands::session::session_rename,
             crate::commands::session::session_reorder,
             crate::commands::session::project_reorder,
+            crate::commands::session::sessions_set_order,
             crate::commands::session::session_start,
             crate::commands::session::session_attach,
             crate::commands::session::session_close,

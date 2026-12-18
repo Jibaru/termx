@@ -21,6 +21,7 @@ export interface WorkspaceBackend {
   renameSession: typeof ipc.renameSession;
   reorderSession: typeof ipc.reorderSession;
   reorderProject: typeof ipc.reorderProject;
+  setSessionOrder: typeof ipc.setSessionOrder;
   closeSession: typeof ipc.closeSession;
   reopenClosedSession: typeof ipc.reopenClosedSession;
   stopSession: typeof ipc.stopSession;
@@ -50,6 +51,7 @@ export const TAURI_WORKSPACE: WorkspaceBackend = {
   renameSession: ipc.renameSession,
   reorderSession: ipc.reorderSession,
   reorderProject: ipc.reorderProject,
+  setSessionOrder: ipc.setSessionOrder,
   closeSession: ipc.closeSession,
   reopenClosedSession: ipc.reopenClosedSession,
   stopSession: ipc.stopSession,

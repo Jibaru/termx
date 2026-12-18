@@ -219,6 +219,11 @@ pub struct StoredSession {
     /// When the session was last active.
     #[serde(default)]
     pub last_activity_at: u64,
+    /// When the user last used the session. Absent from the files of
+    /// termx 0.3.1 and earlier: the session counts as used when it was
+    /// created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_used_at: Option<u64>,
     /// The identifier of the Claude Code conversation, when it is known.
     #[serde(default)]
     pub claude_session_id: Option<String>,
@@ -1404,6 +1409,7 @@ mod tests {
             }),
             created_at: 1_000,
             last_activity_at: 2_000,
+            last_used_at: Some(1_500),
             claude_session_id: (kind == SessionKind::Claude).then(|| "abc-123".to_owned()),
             previous_claude_session_id: None,
             resume_args: if kind == SessionKind::Claude {

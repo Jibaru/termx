@@ -57,6 +57,7 @@ export type CommandId =
   | "jumpToWaitingSession"
   | "nextWaitingSession"
   | "cycleActivityFilter"
+  | "toggleSidebarSort"
   | "openActivity"
   | "openSettings"
   | "togglePreview"
@@ -120,6 +121,7 @@ export const COMMAND_LABELS: Record<CommandId, string> = {
   jumpToWaitingSession: "Go to the session waiting longest",
   nextWaitingSession: "Next session that needs you",
   cycleActivityFilter: "Filter the sidebar: all, waiting, working, done or failed",
+  toggleSidebarSort: "Sort the sidebar: manual or recently used",
   openActivity: "Open the activity inbox",
   openSettings: "Settings",
   togglePreview: "Show or hide the preview",

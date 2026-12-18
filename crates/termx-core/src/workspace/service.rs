@@ -46,6 +46,24 @@ pub const ACTIVITY_COALESCE: Duration = Duration::from_secs(1);
 /// is saved at once instead: see [the module documentation](super#saving).
 pub const SAVE_DEBOUNCE: Duration = Duration::from_secs(1);
 
+/// While the user types in a session, its
+/// [`last_used_at`](Session::last_used_at) moves at most this often: once
+/// a second is plenty to sort by, and spares a change of the workspace for
+/// every key. Showing or focusing a session always moves it.
+pub const USE_COALESCE: Duration = Duration::from_secs(1);
+
+/// Who typed what is reported to [`Workspace::report_input`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputOrigin {
+    /// The user, in the terminal of the window: keys, a click, a paste, an
+    /// answer given from the attention island.
+    User,
+    /// A program, on the user's behalf: a send they allowed
+    /// (`sessionSend`). It answers a prompt like the user would, but is not
+    /// the user using the session.
+    Program,
+}
+
 /// Longest a change waits to be saved, however many changes follow it.
 pub const SAVE_MAX_WAIT: Duration = Duration::from_secs(5);
 
@@ -487,6 +505,22 @@ impl Entry {
         self.agent.reset();
         self.session.agent = None;
     }
+
+    /// The user used the session at `now` ([`Session::last_used_at`]),
+    /// unless they did less than `coalesce` ago. Saved with the next
+    /// debounced save: losing the last second of it to a crash costs
+    /// nothing.
+    fn used(&mut self, now: u64, coalesce: Option<Duration>, mutation: &mut Mutation) {
+        let last = self.session.last_used_at;
+        let recent = coalesce
+            .is_some_and(|coalesce| u128::from(now.saturating_sub(last)) < coalesce.as_millis());
+        if now == last || recent {
+            return;
+        }
+        self.session.last_used_at = now;
+        mutation.changes.session(&self.session.id);
+        mutation.persist = true;
+    }
 }
 
 /// A session closed in this run, kept for a while to be reopened. See
@@ -772,6 +806,7 @@ impl State {
                         git: session.git.clone(),
                         created_at: session.created_at,
                         last_activity_at: session.last_activity_at,
+                        last_used_at: Some(session.last_used_at),
                         claude_session_id: session.claude_session_id.clone(),
                         previous_claude_session_id: session.previous_claude_session_id.clone(),
                         resume_args: session.resume_args.clone(),
@@ -1366,6 +1401,7 @@ impl Workspace {
                     terminal_id: None,
                     created_at: stored.created_at,
                     last_activity_at: stored.last_activity_at,
+                    last_used_at: stored.last_used_at.unwrap_or(stored.created_at),
                     agent: None,
                     warning: None,
                     claude_session_id: stored
@@ -1619,6 +1655,7 @@ impl Workspace {
             terminal_id: None,
             created_at: now,
             last_activity_at: now,
+            last_used_at: now,
             agent: None,
             warning: None,
             claude_session_id: None,
@@ -1892,24 +1929,31 @@ impl Workspace {
         Ok(outcome)
     }
 
-    /// Records what the user typed in the terminal of the session `key`,
-    /// as far as the agent state goes: an answer to a permission prompt
-    /// ([`agent::is_answer`]) ends the wait at once, rather than when the
-    /// approved tool has run, which can be minutes later, and a key the
-    /// user pressed ([`agent::is_user_presence`]) means they have seen a
-    /// `done` or an `error`. Cheap: call it for every write. Unknown
-    /// sessions are ignored.
-    pub fn report_input(&self, key: &SessionKey, input: &[u8]) {
-        if !agent::is_answer(input) && !agent::is_user_presence(input) {
+    /// Records what was typed in the terminal of the session `key`, as far
+    /// as the agent state and the last use go: an answer to a permission
+    /// prompt ([`agent::is_answer`]) ends the wait at once, rather than when
+    /// the approved tool has run, which can be minutes later, and a key
+    /// pressed ([`agent::is_user_presence`]) means a `done` or an `error`
+    /// was seen. A key the [`User`](InputOrigin::User) pressed also uses
+    /// the session ([`Session::last_used_at`], at most once every
+    /// [`USE_COALESCE`]); what the terminal answers on its own never does.
+    /// Cheap: call it for every write. Unknown sessions are ignored.
+    pub fn report_input(&self, key: &SessionKey, input: &[u8], origin: InputOrigin) {
+        let presence = agent::is_user_presence(input);
+        if !agent::is_answer(input) && !presence {
             return;
         }
+        let now = now_ms();
         self.shared.mutate(|state, mutation| {
             let Ok(entry) = state.entry(key) else {
                 return;
             };
-            if entry.agent.user_input(input, now_ms()) {
+            if entry.agent.user_input(input, now) {
                 entry.session.agent = entry.agent.state().cloned();
                 mutation.changes.session(key);
+            }
+            if presence && origin == InputOrigin::User {
+                entry.used(now, Some(USE_COALESCE), mutation);
             }
         });
     }
@@ -1980,6 +2024,48 @@ impl Workspace {
             mutation.persist_now = true;
             Ok(())
         })
+    }
+
+    /// Gives the sessions and the projects a new order at once: those
+    /// named, in the order named, then the others in the order they had.
+    /// Keys that name nothing are ignored. This is how the sidebar keeps
+    /// the order it shows when it stops sorting by use (see
+    /// [`order`](super::order)).
+    pub fn set_order(&self, sessions: &[SessionKey], projects: &[String]) {
+        self.shared.mutate(|state, mutation| {
+            let before: Vec<SessionKey> =
+                state.entries.iter().map(|e| e.session.id.clone()).collect();
+            let rank = |key: &SessionKey| {
+                sessions
+                    .iter()
+                    .position(|named| named == key)
+                    .unwrap_or(usize::MAX)
+            };
+            // Stable: the sessions not named keep their order, after the others.
+            state.entries.sort_by_key(|entry| rank(&entry.session.id));
+            if state
+                .entries
+                .iter()
+                .map(|e| &e.session.id)
+                .ne(before.iter())
+            {
+                mutation.changes.session_order = true;
+                mutation.persist_now = true;
+            }
+            state.rank_new_projects();
+            let project_rank = |key: &String| {
+                projects
+                    .iter()
+                    .position(|named| named == key)
+                    .unwrap_or(usize::MAX)
+            };
+            let projects_before = state.project_order.clone();
+            state.project_order.sort_by_key(project_rank);
+            if state.project_order != projects_before {
+                // `mutate` notices whether the order of the projects changed.
+                mutation.persist_now = true;
+            }
+        });
     }
 
     /// Stops a session without removing it: it becomes
@@ -2203,7 +2289,7 @@ impl Workspace {
         });
         if let Some(session) = &reopened {
             info!(session = %session.id, kind = ?session.kind, "closed session reopened");
-            self.see_focused();
+            self.see_focused(true);
         }
         Ok(reopened)
     }
@@ -2784,9 +2870,24 @@ impl Workspace {
         placement: Placement,
         session: Option<SessionKey>,
     ) -> Result<PaneId, WorkspaceError> {
-        self.change_layout(session.as_ref(), false, |layout| {
+        let pane = self.change_layout(session.as_ref(), false, |layout| {
             layout.split(pane, direction, placement, session.clone())
-        })
+        })?;
+        // The new pane has the focus: a session put in it is used.
+        if session.is_some() {
+            self.shared.mutate(|state, mutation| {
+                let focused = state.layout.focused();
+                if let Ok(Some(key)) = state
+                    .layout
+                    .session_of(focused)
+                    .map(Option::<&SessionKey>::cloned)
+                    && let Ok(entry) = state.entry(&key)
+                {
+                    entry.used(now_ms(), None, mutation);
+                }
+            });
+        }
+        Ok(pane)
     }
 
     /// Closes a pane. See [`Layout::close`].
@@ -2823,14 +2924,19 @@ impl Workspace {
     }
 
     /// Gives the focus to a pane. See [`Layout::focus`]. The session in it
-    /// is seen (see [`agent`](super::agent#lifetime)).
+    /// is seen (see [`agent`](super::agent#lifetime)), and used when the
+    /// focus moved to it ([`Session::last_used_at`]).
     ///
     /// # Errors
     ///
     /// The errors of [`Layout::focus`].
     pub fn focus_pane(&self, pane: PaneId) -> Result<(), WorkspaceError> {
-        self.change_layout(None, true, |layout| layout.focus(pane))?;
-        self.see_focused();
+        let moved = self.change_layout(None, true, |layout| {
+            let before = layout.focused();
+            layout.focus(pane)?;
+            Ok(layout.focused() != before)
+        })?;
+        self.see_focused(moved);
         Ok(())
     }
 
@@ -2850,7 +2956,7 @@ impl Workspace {
         self.change_layout(session.as_ref(), false, |layout| {
             layout.show(pane, session.clone())
         })?;
-        self.see_focused();
+        self.see_focused(true);
         Ok(())
     }
 
@@ -2879,11 +2985,12 @@ impl Workspace {
     }
 
     /// The user focused a pane or picked a session for it: the session in
-    /// the focused pane is seen, running or not, and a `done` or an
-    /// `error` in it is dimmed. Other changes of the layout (a divider
+    /// the focused pane is seen, running or not, and a `done` or an `error`
+    /// in it is dimmed. It is also used ([`Session::last_used_at`]) when
+    /// `used`: the focus came to it, rather than stayed. Other changes of the layout (a divider
     /// dragged, a pane split, closed or moved) say nothing of where the
     /// user looks.
-    fn see_focused(&self) {
+    fn see_focused(&self, used: bool) {
         self.shared.mutate(|state, mutation| {
             let focused = state.layout.focused();
             let Ok(Some(key)) = state
@@ -2893,11 +3000,16 @@ impl Workspace {
             else {
                 return;
             };
-            if let Ok(entry) = state.entry(&key)
-                && entry.agent.seen(now_ms())
-            {
+            let Ok(entry) = state.entry(&key) else {
+                return;
+            };
+            let now = now_ms();
+            if entry.agent.seen(now) {
                 entry.session.agent = entry.agent.state().cloned();
                 mutation.changes.session(&key);
+            }
+            if used {
+                entry.used(now, None, mutation);
             }
         });
     }

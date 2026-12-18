@@ -409,6 +409,16 @@ pub struct Sidebar {
     /// Whether the sidebar is shown when termx starts. Cmd+B (Ctrl+Shift+B)
     /// shows or hides it until termx quits.
     pub visible: bool,
+    /// Sort sessions.
+    ///
+    /// The order of the sessions within each project, and of the projects.
+    /// `"recent"` puts the sessions you used last (showed, focused or typed
+    /// in, never what their program did) first, and the projects by their
+    /// most recent session; background commands stay last. Rows move once
+    /// the pointer leaves the sidebar. Dragging a session goes back to
+    /// `"manual"`, keeping the order shown. Also in the menu of the sidebar
+    /// and the command palette.
+    pub sort: SidebarSort,
 }
 
 impl Default for Sidebar {
@@ -416,8 +426,20 @@ impl Default for Sidebar {
         Self {
             width: 280,
             visible: true,
+            sort: SidebarSort::Manual,
         }
     }
+}
+
+/// How the sidebar sorts the sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+pub enum SidebarSort {
+    /// In the order you gave them, by dragging.
+    #[default]
+    Manual,
+    /// The most recently used first.
+    Recent,
 }
 
 /// The levels of the log.

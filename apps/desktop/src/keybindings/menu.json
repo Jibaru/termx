@@ -120,6 +120,12 @@
     "section": 3
   },
   {
+    "command": "toggleSidebarSort",
+    "label": "Sort Sessions: Manual or Recently Used",
+    "menu": "View",
+    "section": 3
+  },
+  {
     "command": "togglePreview",
     "label": "Show or Hide the Preview",
     "menu": "View",

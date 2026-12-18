@@ -199,6 +199,7 @@
           "program": ""
         },
         "sidebar": {
+          "sort": "manual",
           "visible": true,
           "width": 280
         },
@@ -382,7 +383,8 @@
         "toggleSidebar": {
           "code": "KeyB",
           "meta": true
-        }
+        },
+        "toggleSidebarSort": null
       },
       "themes": {
         "dark": {
@@ -629,6 +631,7 @@
             "program": ""
           },
           "sidebar": {
+            "sort": "manual",
             "visible": true,
             "width": 280
           },
@@ -812,7 +815,8 @@
           "toggleSidebar": {
             "code": "KeyB",
             "meta": true
-          }
+          },
+          "toggleSidebarSort": null
         },
         "themes": {
           "dark": {
@@ -1099,6 +1103,7 @@
           "id": "s-claude",
           "kind": "claude",
           "lastActivityAt": 1795716005340,
+          "lastUsedAt": 1795716004900,
           "liveCwd": "/work/app-review/src",
           "name": "Login work",
           "previousClaudeSessionId": "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
@@ -1632,6 +1637,7 @@
         "id": "s-claude",
         "kind": "claude",
         "lastActivityAt": 1795716005340,
+        "lastUsedAt": 1795716004900,
         "liveCwd": "/work/app-review/src",
         "name": "Login work",
         "previousClaudeSessionId": "5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77",
@@ -1663,6 +1669,7 @@
         "id": "s-shell",
         "kind": "shell",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1698,6 +1705,7 @@
         "id": "s-tunnel",
         "kind": "background",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1732,6 +1740,7 @@
         "id": "s-failed",
         "kind": "claude",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1769,6 +1778,7 @@
         "id": "s-killed",
         "kind": "shell",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1813,6 +1823,7 @@
         "id": "s-brew",
         "kind": "shell",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1844,6 +1855,7 @@
         "id": "s-blocked",
         "kind": "claude",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,
@@ -1878,6 +1890,7 @@
         "id": "s-sudo",
         "kind": "background",
         "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
         "liveCwd": null,
         "name": null,
         "previousClaudeSessionId": null,

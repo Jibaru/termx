@@ -142,7 +142,7 @@ describe("the configuration of the window", () => {
     changed.terminal.cursor_style = "bar";
     changed.terminal.copy_on_select = true;
     changed.terminal.osc52_write = false;
-    changed.sidebar = { width: 900, visible: false };
+    changed.sidebar = { width: 900, visible: false, sort: "recent" };
     const terminal = terminalConfigOf(changed, themes.dark);
     expect(terminal).toMatchObject({
       fontSize: 16,

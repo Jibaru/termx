@@ -426,6 +426,12 @@ export interface Session {
   createdAt: number;
   /** When it last printed something, or was last started. */
   lastActivityAt: number;
+  /**
+   * When the user last used it: showed it in the focused pane, focused its
+   * pane or typed in it. What its program does never counts. `createdAt`
+   * for a session never used. What `sidebar.sort = "recent"` sorts by.
+   */
+  lastUsedAt: number;
   /** What the agent of Claude Code in the session is doing: see `AgentState`. */
   agent: AgentState | null;
   /** The conversation Claude Code resumes, once known. */
@@ -697,6 +703,16 @@ export function reorderSession(id: SessionId, before: SessionId | null): Promise
  */
 export function reorderProject(key: string, before: string | null): Promise<void> {
   return call("project_reorder", { key, before });
+}
+
+/**
+ * Gives the sessions and the projects a new order at once: those named, in
+ * that order, then the others as they were. Keys that name nothing are
+ * ignored. The sidebar keeps the order it shows this way when it stops
+ * sorting by recent use.
+ */
+export function setSessionOrder(sessions: SessionId[], projects: string[]): Promise<void> {
+  return call("sessions_set_order", { sessions, projects });
 }
 
 /**
@@ -1516,7 +1532,7 @@ export interface Config {
   preview: { hover: boolean; hover_delay_ms: number };
   /** How termx tells about sessions, per status (`[alerts]`). */
   alerts: AlertsConfig;
-  sidebar: { width: number; visible: boolean };
+  sidebar: { width: number; visible: boolean; sort: SidebarSort };
   /** Only what the file sets: action → chord, `"none"`, or a chord per platform. */
   keybindings: Record<string, string | { macos?: string; windows?: string; linux?: string }>;
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };
@@ -1525,6 +1541,12 @@ export interface Config {
   claude: { auto_title: boolean };
   mcp: { allow_send: boolean; read_scope: "project" | "all" };
 }
+
+/**
+ * How the sidebar sorts the sessions within their project, and the
+ * projects: as the user gave them, or the most recently used first.
+ */
+export type SidebarSort = "manual" | "recent";
 
 /** `[alerts]` of `config.toml`: what each status of a session sets off. */
 export interface AlertsConfig {
