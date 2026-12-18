@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use termx_core::agent_identity::{AgentId, Foreground};
 use termx_core::session::OutputFilter;
 use termx_core::workspace::{
-    LaunchMode, NewSession, SessionKey, SessionKind, Workspace, WorkspaceConfig,
+    InputOrigin, LaunchMode, NewSession, SessionKey, SessionKind, Workspace, WorkspaceConfig,
 };
 use termx_protocol::HookEvent;
 
@@ -159,7 +159,7 @@ fn the_process_is_only_looked_at_when_something_happens() {
 }
 
 #[test]
-fn an_explicit_app_beats_the_process_and_the_hooks_beat_both() {
+fn a_recognised_process_beats_what_a_program_says_of_itself_and_the_hooks_beat_both() {
     let dir = tempfile::tempdir().unwrap();
     let workspace = workspace();
     let probe = Probe::default();
@@ -168,11 +168,13 @@ fn an_explicit_app_beats_the_process_and_the_hooks_beat_both() {
     let (key, mut filter) = running(&workspace, SessionKind::Shell, dir.path());
     wait_for(&workspace, &key, Some(AgentId::Codex));
 
+    // Codex claims to be Gemini CLI: the process says otherwise.
     filter.filter(b"\x1b]7501;state=working:app=gemini\x07".to_vec());
-    assert_eq!(agent_id(&workspace, &key), Some(AgentId::GeminiCli));
-    output(&workspace, &key);
-    std::thread::sleep(Duration::from_millis(150));
-    assert_eq!(agent_id(&workspace, &key), Some(AgentId::GeminiCli));
+    assert_eq!(agent_id(&workspace, &key), Some(AgentId::Codex));
+
+    // An unknown program in front: the app is all there is.
+    probe.set(Some(Foreground::Other { group: 77 }));
+    wait_for(&workspace, &key, Some(AgentId::GeminiCli));
 
     workspace
         .report_hook(&key, &hook("UserPromptSubmit"))
@@ -180,6 +182,15 @@ fn an_explicit_app_beats_the_process_and_the_hooks_beat_both() {
     assert_eq!(agent_id(&workspace, &key), Some(AgentId::ClaudeCode));
     workspace.report_hook(&key, &hook("SessionEnd")).unwrap();
     assert_eq!(agent_id(&workspace, &key), Some(AgentId::GeminiCli));
+}
+
+#[test]
+fn a_claude_code_session_stays_claude_code_whatever_it_reports() {
+    let dir = tempfile::tempdir().unwrap();
+    let workspace = workspace();
+    let (key, mut filter) = running(&workspace, SessionKind::Claude, dir.path());
+    filter.filter(b"\x1b]7501;state=working:app=codex\x07".to_vec());
+    assert_eq!(agent_id(&workspace, &key), Some(AgentId::ClaudeCode));
 }
 
 #[test]
@@ -208,7 +219,7 @@ fn a_new_prompt_ends_the_run_and_a_result_keeps_its_agent_until_seen() {
     filter.filter(b"\x1b]133;A\x07".to_vec());
     assert_eq!(agent_id(&workspace, &key), Some(AgentId::Codex));
     // A key the user pressed: seen.
-    workspace.report_input(&key, b"l");
+    workspace.report_input(&key, b"l", InputOrigin::User);
     assert_eq!(agent_id(&workspace, &key), None);
 }
 

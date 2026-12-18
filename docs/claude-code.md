@@ -347,19 +347,22 @@ the name otherwise: no mark is bundled today (see
 
 termx takes the first of these that says something, and never guesses:
 
-1. The hooks of the plugin reported in this run: Claude Code.
-2. The program named itself in its status (`app`), with a name termx knows:
-   `claude`, `claude-code`, `codex`, `gemini`, `gemini-cli`, `copilot`,
-   `opencode`, `crush`, `pi`, `amp`, `aider`, `goose`, `cursor-agent` or
-   `agent`. Any other `app` names no agent.
+1. A Claude Code session is always Claude Code.
+2. The hooks of the plugin reported in this run: Claude Code.
 3. On macOS and Linux, the program in the foreground of the terminal of a
    shell session: the leader of its foreground process group, by its
    executable, or for Node.js, Bun, Deno and Python by the script they run
    (`@google/gemini-cli`, `@openai/codex`, `aider-chat`...). termx looks at
-   it only when output resumes after a shell prompt, when you show the
-   session, and at most every two seconds while it prints. Windows has no
-   such detection.
-4. A Claude Code session is Claude Code.
+   it right away when you show the session, on each burst of output while
+   the shell waits at its prompt, and otherwise at most every two seconds
+   while the session prints. Windows has no such detection.
+4. The program named itself in its status (`app`), with a name termx knows:
+   `claude`, `claude-code`, `codex`, `gemini`, `gemini-cli`, `copilot`,
+   `opencode`, `crush`, `pi`, `amp`, `aider`, `goose` or `cursor-agent`.
+   Any other `app` names no agent. The `app` is self-reported: termx only
+   displays it, trusts it with nothing, and uses it only when the process
+   says nothing (an unknown program in front, or Windows), so a program
+   cannot pass itself off as an agent its process contradicts.
 
 The agent of a run lasts until a new shell prompt starts (`OSC 133;A`), the
 shell is back in the foreground, or the process of the terminal exits; a

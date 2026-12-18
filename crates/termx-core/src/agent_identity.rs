@@ -9,17 +9,20 @@
 //! From the most to the least authoritative, the first that says something
 //! wins:
 //!
-//! 1. **The hooks** of the Claude Code plugin of termx reported in this run
+//! 1. **The kind of the session**: a Claude Code session is always Claude
+//!    Code, whatever runs or reports in it.
+//! 2. **The hooks** of the Claude Code plugin of termx reported in this run
 //!    of the agent: Claude Code.
-//! 2. **`OSC 7501`**: the program named itself (`app`), and the name is in
-//!    the [alias table](AgentId::from_app). The `app` is untrusted output:
-//!    only the table maps it to an agent, and a name it does not know says
-//!    nothing (it is never shown).
 //! 3. **The foreground process** of the terminal, on macOS and Linux: the
 //!    leader of its foreground process group, matched by its executable
 //!    and, for an interpreter (Node.js, Bun, Deno, Python), by the script
 //!    it runs ([`identify`]). Windows has no such detection.
-//! 4. **The kind of the session**: a Claude Code session is Claude Code.
+//! 4. **`OSC 7501`**: the program named itself (`app`), and the name is in
+//!    the [alias table](AgentId::from_app). The `app` is self-reported,
+//!    untrusted output, and only ever displayed: it counts only when the
+//!    process says nothing (an unknown program, or Windows), so a program
+//!    cannot pass itself off as an agent that the process contradicts. A
+//!    name the table does not know says nothing (it is never shown).
 //! 5. Nothing. termx never guesses.
 //!
 //! # Lifetime
@@ -37,8 +40,9 @@
 //!
 //! # When the process is looked at
 //!
-//! Never on a timer of its own: only when output resumes after a shell
-//! prompt, when a session is shown, and at most every
+//! Never on a timer of its own: right away when a session is shown, on
+//! each burst of output while the shell waits at its prompt (the user
+//! types, then runs a command), and otherwise at most every
 //! [`SAMPLE_INTERVAL`] while a terminal prints. The workspace decides
 //! (see [`workspace`](crate::workspace)); this module only says what a
 //! process is.
@@ -198,7 +202,6 @@ const APP_ALIASES: &[(&str, AgentId)] = &[
     ("aider", AgentId::Aider),
     ("goose", AgentId::Goose),
     ("cursor-agent", AgentId::Cursor),
-    ("agent", AgentId::Cursor),
 ];
 
 /// The names of the programs of each agent, as an executable or as the
@@ -409,12 +412,12 @@ impl Identity {
     /// Code session (`SessionKind::Claude`).
     #[must_use]
     pub fn current(&self, claude_session: bool) -> Option<AgentId> {
-        if self.hooks {
+        if claude_session || self.hooks {
             return Some(AgentId::ClaudeCode);
         }
-        self.app
-            .or(self.process.map(|(_, agent)| agent))
-            .or(claude_session.then_some(AgentId::ClaudeCode))
+        self.process
+            .map(|(_, agent)| agent)
+            .or(self.app)
             .or(self.held)
     }
 
@@ -701,19 +704,38 @@ mod tests {
         let mut identity = Identity::default();
         assert_eq!(identity.current(false), None);
         assert_eq!(identity.current(true), Some(AgentId::ClaudeCode));
+        // Without a process that says otherwise, the app is believed.
+        identity.app("gemini");
+        assert_eq!(identity.current(false), Some(AgentId::GeminiCli));
+        // A recognised process beats what the program says of itself.
         identity.sampled(Foreground::Agent {
             group: 10,
             agent: AgentId::Codex,
         });
-        assert_eq!(identity.current(true), Some(AgentId::Codex));
-        // An explicit app beats the process.
-        identity.app("gemini");
+        assert_eq!(identity.current(false), Some(AgentId::Codex));
+        // An unknown program in front: the app speaks again.
+        identity.sampled(Foreground::Other { group: 11 });
         assert_eq!(identity.current(false), Some(AgentId::GeminiCli));
-        // The hooks beat everything.
+        // The hooks beat the process and the app.
+        identity.sampled(Foreground::Agent {
+            group: 12,
+            agent: AgentId::Codex,
+        });
         identity.hooks(true);
         assert_eq!(identity.current(false), Some(AgentId::ClaudeCode));
         identity.hooks(false);
-        assert_eq!(identity.current(false), Some(AgentId::GeminiCli));
+        assert_eq!(identity.current(false), Some(AgentId::Codex));
+    }
+
+    #[test]
+    fn a_claude_code_session_is_always_claude_code() {
+        let mut identity = Identity::default();
+        identity.app("codex");
+        identity.sampled(Foreground::Agent {
+            group: 10,
+            agent: AgentId::GeminiCli,
+        });
+        assert_eq!(identity.current(true), Some(AgentId::ClaudeCode));
     }
 
     #[test]
@@ -761,6 +783,11 @@ mod tests {
     #[test]
     fn the_shell_in_front_ends_the_run() {
         let mut identity = Identity::default();
+        assert_eq!(
+            AgentId::from_app("agent"),
+            None,
+            "too generic to name Cursor"
+        );
         identity.hooks(true);
         identity.app("codex");
         identity.sampled(Foreground::Agent {
