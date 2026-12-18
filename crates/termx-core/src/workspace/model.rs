@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::launch::LaunchFailure;
 use super::project::{GitInfo, Project};
 use super::resume::ResumeBlock;
+use crate::agent_identity::AgentId;
 
 /// Longest manual name and automatic title that is kept, in characters. A
 /// longer one is cut.
@@ -214,6 +215,10 @@ pub struct Session {
     /// hooks report it. `None` when nothing reported anything: see
     /// [`AgentState`]. Never saved.
     pub agent: Option<AgentState>,
+    /// Which coding agent runs in the session, when termx knows: see
+    /// [`agent_identity`](crate::agent_identity). Only an id, never a
+    /// command line or a path. Never saved.
+    pub agent_id: Option<AgentId>,
     /// The identifier Claude Code gave its conversation, to resume it with
     /// `claude --resume`. `None` until it is known.
     ///

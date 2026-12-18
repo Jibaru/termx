@@ -156,8 +156,9 @@ use std::time::Duration;
 use termx_protocol::HookEvent;
 
 use super::model::{AgentState, AgentStatus, MAX_AGENT_MESSAGE_CHARS};
+use crate::agent_identity::{AgentId, Foreground, Identity};
 use crate::program_status::parse::display_text;
-use crate::program_status::{BlockKind, Event, Records, State, Summary};
+use crate::program_status::{BlockKind, Event, Records, Sequence, State, Summary};
 
 /// How long an agent may be `working` without a report from its hooks and
 /// without printing anything before termx stops vouching for it, while
@@ -505,53 +506,110 @@ pub(crate) struct Agent {
     records: Records,
     /// What is shown: [`Session::agent`](super::Session::agent).
     shown: Option<AgentState>,
+    /// Which agent runs: [`Session::agent_id`](super::Session::agent_id).
+    identity: Identity,
+    /// The session is a Claude Code session (`SessionKind::Claude`).
+    claude_session: bool,
 }
 
 impl Agent {
+    /// The agent of a session, a Claude Code session or not.
+    pub fn new(claude_session: bool) -> Self {
+        Self {
+            claude_session,
+            ..Self::default()
+        }
+    }
+
     /// The state to show.
     pub fn state(&self) -> Option<&AgentState> {
         self.shown.as_ref()
+    }
+
+    /// Which agent runs in the session, when termx knows: see
+    /// [`agent_identity`](crate::agent_identity).
+    pub fn agent_id(&self) -> Option<AgentId> {
+        self.identity.current(self.claude_session)
     }
 
     /// Forgets everything: the session stopped or starts again. Returns
     /// whether something was shown.
     pub fn reset(&mut self) -> bool {
         let had = self.shown.is_some();
-        *self = Self::default();
+        *self = Self::new(self.claude_session);
         had
+    }
+
+    /// Runs a change, then keeps or lets go of the identity of a finished
+    /// run ([`Identity::settle`]).
+    fn identified<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let before = self.agent_id();
+        let result = change(self);
+        let unseen_result = self.shown.as_ref().is_some_and(|state| {
+            matches!(state.status, AgentStatus::Done | AgentStatus::Error) && !state.seen
+        });
+        self.identity
+            .settle(before, unseen_result, self.claude_session);
+        result
     }
 
     /// Applies a report of a hook that arrived at `now_ms`. `changed` says
     /// whether the state shown changed.
     pub fn apply_hook(&mut self, event: &HookEvent, now_ms: u64) -> Applied {
-        let mut applied = self.hooks.apply(event, now_ms);
-        if applied.stated {
-            self.hooks_seen = false;
-        }
-        applied.changed = self.refresh(now_ms);
-        applied
+        self.identified(|agent| {
+            let mut applied = agent.hooks.apply(event, now_ms);
+            if applied.stated {
+                agent.hooks_seen = false;
+                // Claude Code reports through its hooks: that is who runs,
+                // until its conversation ends.
+                agent.identity.hooks(event.name != "SessionEnd");
+            }
+            applied.changed = agent.refresh(now_ms);
+            applied
+        })
     }
 
     /// Applies what the scanner found in the output, at `now_ms`. Returns
     /// whether the state shown changed. Queries are answered by the filter
     /// of the output, not here.
     pub fn apply_status(&mut self, events: &[Event], now_ms: u64) -> bool {
-        for event in events {
-            match event {
-                Event::Status(Ok(sequence), _) => {
-                    self.records.apply(sequence);
-                }
-                Event::Status(Err(_), _) => {}
-                Event::PromptStart => {
-                    self.records.end_prompt();
-                    self.hooks.prompt_started();
-                }
-                Event::FullReset => {
-                    self.records.reset();
+        self.identified(|agent| {
+            for event in events {
+                match event {
+                    Event::Status(Ok(sequence), _) => {
+                        agent.records.apply(sequence);
+                        match sequence {
+                            Sequence::Report(report) => {
+                                if let Some(app) = &report.app {
+                                    agent.identity.app(app);
+                                }
+                            }
+                            Sequence::Clear { id: None } => agent.identity.app_cleared(),
+                            Sequence::Clear { .. } | Sequence::Query => {}
+                        }
+                    }
+                    Event::Status(Err(_), _) => {}
+                    Event::PromptStart => {
+                        agent.records.end_prompt();
+                        agent.hooks.prompt_started();
+                        agent.identity.run_ended();
+                    }
+                    Event::FullReset => {
+                        agent.records.reset();
+                        agent.identity.app_cleared();
+                    }
                 }
             }
-        }
-        self.refresh(now_ms)
+            agent.refresh(now_ms)
+        })
+    }
+
+    /// What runs in the foreground of the terminal now. Returns whether
+    /// the agent shown changed.
+    pub fn sampled(&mut self, foreground: Foreground) -> bool {
+        let before = self.agent_id();
+        self.identified(|agent| agent.identity.sampled(foreground));
+        self.agent_id() != before
     }
 
     /// What the user typed in the terminal: an answer to a permission
@@ -559,20 +617,24 @@ impl Agent {
     /// the user pressed means they have seen the session
     /// ([`is_user_presence`]). Returns whether the state shown changed.
     pub fn user_input(&mut self, input: &[u8], now_ms: u64) -> bool {
-        if is_answer(input) {
-            self.hooks.user_answered(now_ms);
-        }
-        if is_user_presence(input) {
-            self.mark_seen();
-        }
-        self.refresh(now_ms)
+        self.identified(|agent| {
+            if is_answer(input) {
+                agent.hooks.user_answered(now_ms);
+            }
+            if is_user_presence(input) {
+                agent.mark_seen();
+            }
+            agent.refresh(now_ms)
+        })
     }
 
     /// The user has seen the session: a `done` or an `error` is dimmed.
     /// Returns whether the state shown changed.
     pub fn seen(&mut self, now_ms: u64) -> bool {
-        self.mark_seen();
-        self.refresh(now_ms)
+        self.identified(|agent| {
+            agent.mark_seen();
+            agent.refresh(now_ms)
+        })
     }
 
     fn mark_seen(&mut self) {
@@ -591,10 +653,13 @@ impl Agent {
     /// an `error` stays until the user has seen it. Returns whether the
     /// state shown changed.
     pub fn process_exited(&mut self, now_ms: u64) -> bool {
-        self.hooks.reset();
-        self.hooks_seen = false;
-        self.records.end_process();
-        self.refresh(now_ms)
+        self.identified(|agent| {
+            agent.hooks.reset();
+            agent.hooks_seen = false;
+            agent.records.end_process();
+            agent.identity.run_ended();
+            agent.refresh(now_ms)
+        })
     }
 
     /// Degrades what the hooks said when termx can no longer vouch for it
@@ -619,10 +684,14 @@ impl Agent {
         if !self.hooks.check(now_ms, last_output_ms, limit, running) {
             return false;
         }
-        if watched_process && self.hooks.process.is_none() {
-            self.records.end_activity();
-        }
-        self.refresh(now_ms)
+        self.identified(|agent| {
+            if watched_process && agent.hooks.process.is_none() {
+                agent.records.end_activity();
+                // Its Claude Code is gone.
+                agent.identity.hooks(false);
+            }
+            agent.refresh(now_ms)
+        })
     }
 
     /// Whether [`check`](Self::check) has anything to watch.

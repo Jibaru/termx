@@ -162,6 +162,7 @@ mod tests {
             last_activity_at: 0,
             last_used_at: spec.last_used_at,
             agent: None,
+            agent_id: None,
             claude_session_id: None,
             previous_claude_session_id: None,
             warning: None,
