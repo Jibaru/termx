@@ -57,6 +57,8 @@ regex = { version = "1.13.2", default-features = false, features = ["std", "unic
 
 # The configuration file, re-exported as `config`.
 termx-config = { workspace = true }
+# The plugin of Claude Code, re-exported as `claude`.
+termx-claude = { workspace = true }
 
 # Used on Unix to wait on the PTY and a wake-up pipe at the same time, so the
 # reader thread can always be stopped. Already part of the dependency tree

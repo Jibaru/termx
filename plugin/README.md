@@ -64,5 +64,5 @@ themes and key bindings without asking, during the turn it is used in.
 `bin/termx*` are templates: termx fills in its version (`@VERSION@`) and the
 path or name of its copy of `termx-cli` (`@TERMX_CLI@`, `@TERMX_CLI_NAME@`)
 when it writes the plugin on your machine. See
-`crates/termx-core/src/claude.rs` for where it goes and what changes in
+`crates/termx-claude/src/lib.rs` for where it goes and what changes in
 your Claude Code settings.

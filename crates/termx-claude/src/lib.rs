@@ -90,8 +90,11 @@
 //! Nothing is installed unless the user said yes. Their answer is kept in
 //! [`CONSENT_FILE`], in the state directory of termx.
 
+#![warn(missing_docs)]
+
 pub mod json_edit;
 pub mod plugin;
+pub mod state;
 
 use std::ffi::OsString;
 use std::fs;
@@ -102,8 +105,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use self::json_edit::{Document, EditError};
-use crate::diagnostics::redact;
-use crate::diagnostics::tracing::{info, warn};
+use tracing::{info, warn};
 
 /// The file, in the state directory of termx, that keeps the answer of the
 /// user.
@@ -327,7 +329,7 @@ impl IntegrationError {
             io::ErrorKind::NotFound => IntegrationErrorKind::NotFound,
             _ => IntegrationErrorKind::Io,
         };
-        Self::new(kind, format!("{what} {}: {error}", redact::path(path)))
+        Self::new(kind, format!("{what} {}: {error}", redacted(path)))
     }
 }
 
@@ -860,7 +862,7 @@ impl Integration {
         let Some(file) = &self.paths.consent_file else {
             return Ok(());
         };
-        let content = json!({ "version": 1, "consent": consent, "at": crate::workspace::now_ms() });
+        let content = json!({ "version": 1, "consent": consent, "at": now_ms() });
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)
                 .map_err(|error| IntegrationError::io("could not create", dir, &error))?;
@@ -1441,7 +1443,7 @@ fn temporary_next_to(path: &Path) -> PathBuf {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    dir.join(format!(".{name}.termx-{}", crate::workspace::random_hex()))
+    dir.join(format!(".{name}.termx-{}", random_hex()))
 }
 
 /// Writes `bytes` to `path` through a temporary file in the same directory,
@@ -1489,6 +1491,54 @@ fn make_executable(path: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Shows paths in messages without the home directory or the name of the
+/// user: the application installs its redaction with
+/// [`set_path_redactor`]; until then the home directory is written `~`.
+static PATH_REDACTOR: std::sync::OnceLock<fn(&Path) -> String> = std::sync::OnceLock::new();
+
+/// Makes `redactor` show the paths of the messages of this crate: the
+/// diagnostics of termx install theirs, which also hide the name of the
+/// user. The first one installed stays.
+pub fn set_path_redactor(redactor: fn(&Path) -> String) {
+    let _ = PATH_REDACTOR.set(redactor);
+}
+
+/// `path` as a message shows it.
+fn redacted(path: &Path) -> String {
+    if let Some(redactor) = PATH_REDACTOR.get() {
+        return redactor(path);
+    }
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The current time, in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 64 bits that differ from one call to the next, as hexadecimal digits:
+/// the name of a temporary file.
+fn random_hex() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // `RandomState` is seeded from the operating system.
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    hasher.write_u64(now_ms());
+    hasher.write_u32(std::process::id());
+    format!("{:016x}", hasher.finish())
 }
 
 #[cfg(test)]

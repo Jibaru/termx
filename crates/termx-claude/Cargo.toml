@@ -1,0 +1,24 @@
+[package]
+name = "termx-claude"
+description = "The termx plugin of Claude Code: installing, upgrading and removing it, for the termx window and the termx command"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+# Kept free of system frameworks on purpose: `termx-cli` links this crate
+# (`termx skill setup`, `termx skill status`), and its `hook` must start in
+# a few milliseconds.
+[dependencies]
+serde = { version = "1.0.228", features = ["derive"] }
+serde_json = "1.0.154"
+thiserror = "2.0.21"
+tracing = "0.1.44"
+
+[dev-dependencies]
+tempfile = "3.27.0"
+termx-protocol = { workspace = true }

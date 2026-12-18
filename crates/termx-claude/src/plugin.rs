@@ -46,30 +46,30 @@ pub const NAME: &str = "termx";
 pub const PLUGIN_ID: &str = "termx@termx";
 
 /// The manifest of the plugin, with `@VERSION@` for the version.
-const PLUGIN_JSON: &str = include_str!("../../../../plugin/.claude-plugin/plugin.json");
+const PLUGIN_JSON: &str = include_str!("../../../plugin/.claude-plugin/plugin.json");
 
 /// The hooks, with `@TERMX_CLI@` for the hook sender.
-const HOOKS_JSON: &str = include_str!("../../../../plugin/hooks/hooks.json");
+const HOOKS_JSON: &str = include_str!("../../../plugin/hooks/hooks.json");
 
 /// What the plugin says about itself.
-const README: &str = include_str!("../../../../plugin/README.md");
+const README: &str = include_str!("../../../plugin/README.md");
 
 /// The MCP server, with `@TERMX_CLI_NAME@` for the name of the copy of
 /// termx-cli.
-const MCP_JSON: &str = include_str!("../../../../plugin/.mcp.json");
+const MCP_JSON: &str = include_str!("../../../plugin/.mcp.json");
 
 /// The skill that tells Claude how to configure termx.
-const CONFIG_SKILL: &str = include_str!("../../../../plugin/skills/termx-config/SKILL.md");
+const CONFIG_SKILL: &str = include_str!("../../../plugin/skills/termx-config/SKILL.md");
 
 /// The skill that tells Claude to title its session, and how to watch
 /// other sessions.
-const SESSIONS_SKILL: &str = include_str!("../../../../plugin/skills/termx-sessions/SKILL.md");
+const SESSIONS_SKILL: &str = include_str!("../../../plugin/skills/termx-sessions/SKILL.md");
 
 /// `termx` for the Bash tool, with `@TERMX_CLI_NAME@`.
-const TERMX_SCRIPT: &str = include_str!("../../../../plugin/bin/termx");
+const TERMX_SCRIPT: &str = include_str!("../../../plugin/bin/termx");
 
 /// `termx` for Windows, with `@TERMX_CLI_NAME@`.
-const TERMX_CMD: &str = include_str!("../../../../plugin/bin/termx.cmd");
+const TERMX_CMD: &str = include_str!("../../../plugin/bin/termx.cmd");
 
 /// The name of the MCP server, in `.mcp.json`. Its tools are
 /// `mcp__plugin_termx_termx__<tool>`.
@@ -86,7 +86,7 @@ pub const SESSIONS_SKILL_NAME: &str = "termx-sessions";
 /// version.
 #[must_use]
 pub fn version() -> String {
-    format!("{}+plugin.{}", crate::version(), FORMAT)
+    format!("{}+plugin.{}", env!("CARGO_PKG_VERSION"), FORMAT)
 }
 
 /// Raised whenever what termx writes in the plugin changes.

@@ -5115,6 +5115,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "termx-claude"
+version = "0.3.2"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "termx-protocol",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "termx-cli"
 version = "0.3.2"
 dependencies = [
@@ -5159,6 +5171,7 @@ dependencies = [
  "serde_json",
  "sys-locale",
  "tempfile",
+ "termx-claude",
  "termx-config",
  "termx-protocol",
  "thiserror 2.0.21",
