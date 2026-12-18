@@ -98,7 +98,7 @@ skip the question (there is no `--yes`):
   in the corner shows who asks (the session termx found the program in,
   or "Unverified program"), whether it installs or removes, and every file
   it changes, with **Allow** and **Deny**. It blocks nothing. A no, or no
-  answer within two minutes, changes nothing, and the command exits with
+  answer in the time the prompt shows, changes nothing, and the command exits with
   status 8. One request waits for you at a time, and a session can ask
   twice at once, then once every 30 seconds.
 - **Outside termx**, the command lists the changes on its terminal and

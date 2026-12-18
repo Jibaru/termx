@@ -215,22 +215,23 @@ waitingSince?, stale}`, or `null` when nothing reported it. `source` is
 exactly one session before doing anything. The forms are in
 `TARGET_FORMS` (`control.rs`):
 
-| Target               | Names                                                                                                                                       |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
-| `s-0123456789abcdef` | the session with this identifier                                                                                                            |
-| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                                                             |
-| `Dev server`         | the one session whose name is this (or task title, when no other session shows the same text), compared without case and surrounding blanks |
-| `self`               | the session the asking process runs in, as termx finds it (see above)                                                                       |
-| `focused`            | the session the focused pane shows                                                                                                          |
+| Target               | Names                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `s-0123456789abcdef` | the session with this identifier                                                                                                          |
+| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                                                           |
+| `Dev server`         | the one session whose name or task title is this, when no other session shows the same text, compared without case and surrounding blanks |
+| `self`               | the session the asking process runs in, as termx finds it (see above)                                                                     |
+| `focused`            | the session the focused pane shows                                                                                                        |
 
 - `self` comes from the processes only, never from `caller` or
   `TERMX_SESSION_ID`: an unverified program has no `self`
   (`unknownSession`). `self` and `focused` are keywords, never titles.
-- A title is compared whole: it is not a search. A name the user gave
-  counts. A task title (`sessionRename`, which any program may give its own
-  session) counts only when no other session, in any project, shows the
-  same text; otherwise the target is `ambiguous`. The title a program sets
-  for its terminal (OSC 0 and 2) never counts.
+- A title is compared whole: it is not a search. A name the user typed in
+  the window counts, and so does a task title (`sessionRename`, or the
+  `name` of `sessionNew`, which any program may give). Either counts only
+  when no other session, in any project, shows the same text; otherwise
+  the target is `ambiguous`. The title a program sets for its terminal
+  (OSC 0 and 2) never counts.
 - For `sessionRead`, `sessionWait`, `sessionInspect`, `sessionSend` and
   `eventsSubscribe`, a name or the end of an identifier is only looked for among the sessions of the
   reader's project, unless `mcp.read_scope = "all"` is confirmed. A full
@@ -269,7 +270,10 @@ treats the kind it does not know as a failure.
 - **`sessionNew`** opens a `claude` or `shell` session. `kind: "background"`
   or a `command` is refused with `requiresUser` (`details: {"keys": ["command"]}`):
   termx would run it itself, outside the sandbox and permissions of Claude
-  Code; only the user starts a command, in the window.
+  Code; only the user starts a command, in the window. `name` becomes the
+  task title of the session (as `sessionRename` gives), never a name of
+  the user: a program cannot make a session that outranks another as a
+  target.
 - **`open`** needs a `caller`: the path (with `:line` and `:column`) is
   resolved by the preview backend exactly as a link that session printed
   (`preview_resolve_paths`): in the folders of the session, its working

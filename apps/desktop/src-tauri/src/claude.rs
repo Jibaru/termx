@@ -827,6 +827,7 @@ impl Ui for WindowUi {
             .and_then(serde_json::from_value)
             .map_err(|error| UiError::Failed(error.to_string()))?;
         Ok(termx_protocol::control::SkillStatus {
+            source: Some("window".to_owned()),
             harnesses: vec![termx_protocol::control::Harness {
                 id: "claude-code".to_owned(),
                 detected: integration.status().claude_installed,

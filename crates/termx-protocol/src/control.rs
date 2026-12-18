@@ -672,6 +672,11 @@ pub struct SkillChange {
 /// The answer to `skillStatus`, and what `termx skill status` prints.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SkillStatus {
+    /// Where it was read: `window` (what the termx window sees, through
+    /// `skillStatus`) or `local` (the folders of the environment of
+    /// `termx`, outside termx or with a window too old to answer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
     /// One per coding agent termx knows.
     pub harnesses: Vec<Harness>,
 }

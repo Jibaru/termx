@@ -56,8 +56,13 @@ pub fn paths(env: &dyn Fn(&str) -> Option<String>) -> Option<Paths> {
 pub fn status_of(termx: Option<&Termx>, paths: Option<&Paths>) -> Value {
     if let Some(termx) = termx
         && let Ok(response) = termx.ask(Op::SkillStatus)
-        && let Some(status) = response.result
+        && let Some(mut status) = response.result
     {
+        if let Some(status) = status.as_object_mut() {
+            status
+                .entry("source")
+                .or_insert_with(|| Value::String("window".to_owned()));
+        }
         return status;
     }
     status(paths)
@@ -83,13 +88,16 @@ pub fn status(paths: Option<&Paths>) -> Value {
             }],
         }),
     };
-    json!({ "harnesses": [harness] })
+    json!({ "source": "local", "harnesses": [harness] })
 }
 
 /// `status` as text.
 #[must_use]
 pub fn describe_status(status: &Value) -> String {
-    let mut lines = Vec::new();
+    let mut lines = vec![match status["source"].as_str() {
+        Some("window") => "As the termx window sees it:".to_owned(),
+        _ => "From the folders of this environment (not asked to the termx window):".to_owned(),
+    }];
     for harness in status["harnesses"].as_array().into_iter().flatten() {
         lines.push(format!(
             "{} ({})",

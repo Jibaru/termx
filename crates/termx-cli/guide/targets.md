@@ -6,10 +6,12 @@ resolves it to exactly one session before doing anything:
 <!-- generated:targets -->
 
 - A title is compared exactly, ignoring case and surrounding blanks; it
-  is not a search. Only a name the user gave or a task title an agent gave
-  counts: a title a program sets for its terminal could be copied by any
-  program, so it never names a session. `self` and `focused` are keywords,
-  never titles.
+  is not a search. A name the user typed in the window counts, and so does
+  a task title (what `termx session rename`, or `--name` of
+  `termx session new`, gives). Either counts only when no other session,
+  in any project, shows the same text: a copy makes the target ambiguous,
+  never the copy. The title a program sets for its terminal never counts.
+  `self` and `focused` are keywords, never titles.
 - When a target names no session, or more than one, nothing is done: the
   exit status is {{exit_target}} (`unknownSession` or `ambiguous`) and
   `error.details.candidates` lists the sessions it could mean, each with

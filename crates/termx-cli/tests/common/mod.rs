@@ -113,6 +113,7 @@ impl Ui for Window {
 
     fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
         Ok(termx_protocol::control::SkillStatus {
+            source: None,
             harnesses: vec![termx_protocol::control::Harness {
                 id: "claude-code".to_owned(),
                 detected: true,

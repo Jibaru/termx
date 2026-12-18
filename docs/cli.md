@@ -66,7 +66,7 @@ standard error.
 | `termx keys set ACTION KEY`                                                 | Binds a key to an action.                                                                           |
 | `termx keys reset ACTION`                                                   | Gives an action its default key back.                                                               |
 | `termx session list`                                                        | Lists the sessions: identifier, kind, state and title.                                              |
-| `termx session new [--kind claude\|shell] [--cwd DIR] [--name NAME]`        | Opens a shell or Claude Code session and shows it. Never a command.                                 |
+| `termx session new [--kind claude\|shell] [--cwd DIR] [--name NAME]`        | Opens a shell or Claude Code session and shows it. Never a command. `--name` gives it a task title. |
 | `termx session rename [TITLE]`                                              | Titles this session after its task; without a title, removes it. Never over a name you gave it.     |
 | `termx session inspect TARGET`                                              | Shows a session: what it runs, what its agent does, what its program last reported, how it ended.   |
 | `termx session read TARGET [--lines N]`                                     | Prints what a session shows, as plain text: its screen and up to 500 lines above it (default 50).   |
@@ -90,20 +90,22 @@ The commands that act on a session (`inspect`, `read`, `wait`, `send`,
 `events --session`) name it with a target. termx resolves it to exactly
 one session before doing anything:
 
-| Target               | Names                                                                                            |
-| -------------------- | ------------------------------------------------------------------------------------------------ |
-| `s-0123456789abcdef` | the session with this identifier, as `termx session list` prints it                              |
-| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                  |
-| `"Dev server"`       | the one session with this name (or task title, when unique), compared without case               |
-| `self`               | the session this program runs in, as termx finds it from the processes; never `TERMX_SESSION_ID` |
-| `focused`            | the session the focused pane shows                                                               |
+| Target               | Names                                                                                               |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| `s-0123456789abcdef` | the session with this identifier, as `termx session list` prints it                                 |
+| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                     |
+| `"Dev server"`       | the one session with this name or task title, when no other session shows it, compared without case |
+| `self`               | the session this program runs in, as termx finds it from the processes; never `TERMX_SESSION_ID`    |
+| `focused`            | the session the focused pane shows                                                                  |
 
 - A title is compared whole, ignoring case and surrounding blanks: it is
-  not a search. A name you gave counts. A task title (which any program can
-  give its own session with `termx session rename`) counts only when no
-  other session shows the same text; otherwise the target is ambiguous
-  (exit 7). The title a program sets for its terminal never counts. `self`
-  and `focused` are keywords, never titles.
+  not a search. A name you typed in the termx window counts, and so does a
+  task title (which any program can give a session with
+  `termx session rename`, or with `--name` of `termx session new`, which
+  sets a task title, not a name). Either counts only when no other session, in any project, shows
+  the same text; otherwise the target is ambiguous (exit 7). The title a
+  program sets for its terminal never counts. `self` and `focused` are
+  keywords, never titles.
 - A target that names no session, or several, does nothing: the exit
   status is 7, and `error.details.candidates` lists the sessions it could
   mean, each with `id`, `title` and `project`. An identifier that names no
@@ -168,7 +170,8 @@ The result's `outcome` says why it returned: `state`, `changed`,
 signal ended it, for a nonzero multiple of 256, or when the session was
 closed). That status can collide with termx's own (7 is also a target
 not found): a script passes `--json` and reads `outcome` and `exitCode`. Ctrl+C ends a wait
-with 130. A session may run four waits at once.
+with 130. A session may run only a few waits at once (`termx guide` gives the
+number).
 
 ## Events
 
@@ -226,11 +229,11 @@ plugin holds and what installing changes is described in
   here, for example settings that are not valid JSON). It looks in
   `$CLAUDE_CONFIG_DIR` (else `~/.claude`) and in the state folder of termx
   (`$TERMX_STATE_DIR`, else the place of the platform).
-- `termx skill setup --agent claude` and `termx skill remove --agent
-claude` always ask you first, and have no option to skip that:
+- `termx skill setup --agent claude` and
+  `termx skill remove --agent claude` always ask you first, and have no option to skip that:
   - inside termx, the termx window shows who asks, what would change and
     every file, with **Allow** and **Deny**; termx does it with the
-    installer of its window. A no, or no answer within two minutes, is exit status 8. What would
+    installer of its window. A no, or no answer in the time the prompt shows, is exit status 8. What would
     change is looked at again after your yes, and nothing is done if it is
     not what you were shown.
   - outside termx, the command lists the changes on the terminal and asks you to type the whole word `yes`; anything else (`y` included) is

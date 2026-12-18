@@ -483,6 +483,7 @@ fn skill_status_reads_the_folders_of_the_environment() {
     let output = run(&["--json", "skill", "status"], &env, home.path(), "");
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let status = json(&output);
+    assert_eq!(status["source"], "local");
     let harness = &status["harnesses"][0];
     assert_eq!(harness["id"], "claude-code");
     let items = harness["items"].as_array().unwrap();
@@ -509,6 +510,7 @@ fn inside_termx_skill_status_is_what_the_window_sees() {
     let output = termx.run(&["--json", "skill", "status"]);
     assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
     let status = json(&output);
+    assert_eq!(status["source"], "window");
     assert_eq!(
         status["harnesses"][0]["items"][0]["path"],
         "~/as-the-window-sees-it/settings.json"
