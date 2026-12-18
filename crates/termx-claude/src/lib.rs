@@ -818,6 +818,77 @@ impl Integration {
         Ok(())
     }
 
+    /// What [`uninstall`](Self::uninstall) would change, for the user to
+    /// read before saying yes, matching what it does. Empty when nothing of
+    /// termx is there.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegrationErrorKind::InvalidSettings`] and the kinds of input
+    /// errors.
+    pub fn removal_preview(&self) -> Result<Vec<Change>, IntegrationError> {
+        let record = self.read_record();
+        if let Some(config_dir) = record.as_ref().and_then(|record| record.config_dir.clone())
+            && !same_path(&config_dir, &self.paths.config_dir)
+            && config_dir.is_dir()
+        {
+            let mut paths = self.paths.clone();
+            paths.config_dir = config_dir;
+            return Integration::new(paths).removal_preview();
+        }
+        let mut changes = Vec::new();
+        let text = self.settings_text()?;
+        let document = text
+            .as_deref()
+            .map(Document::parse)
+            .transpose()
+            .map_err(|error| self.settings_error(&error))?;
+        let marketplace = document
+            .as_ref()
+            .map_or(Present::Absent, |document| self.marketplace_in(document));
+        let enabled = document
+            .as_ref()
+            .and_then(|document| document.get(&["enabledPlugins", plugin::PLUGIN_ID]))
+            .and_then(|value| value.as_bool())
+            == Some(true);
+        let ours =
+            marketplace != Present::Other && (record.is_some() || marketplace == Present::Ours);
+        if ours && (marketplace == Present::Ours || enabled) {
+            let untouched = record.as_ref().is_some_and(|record| {
+                record.restorable
+                    && text.as_deref().map(|text| plugin::hash(text.as_bytes()))
+                        == record.after.clone()
+            });
+            let description = if untouched {
+                if record
+                    .as_ref()
+                    .is_some_and(|record| record.before.is_none())
+                {
+                    "Remove this file: termx created it, and nothing else changed it since."
+                        .to_owned()
+                } else {
+                    "Put this file back exactly as it was before termx installed the plugin: nothing else changed it since.".to_owned()
+                }
+            } else {
+                format!(
+                    "Remove the \"termx\" marketplace and \"{}\" from \"enabledPlugins\", where termx added them. Nothing else in the file changes.",
+                    plugin::PLUGIN_ID
+                )
+            };
+            changes.push(Change {
+                path: self.shown(&self.paths.settings()),
+                description,
+            });
+        }
+        if self.paths.plugin_dir.exists() || record.is_some() {
+            changes.push(Change {
+                path: self.shown(&self.paths.plugin_dir),
+                description: "Remove the termx plugin (its hooks, skills, MCP server and copy of termx-cli), and what termx recorded about installing it.".to_owned(),
+            });
+        }
+        Ok(changes)
+    }
+
     /// Removes the plugin directory and the record.
     fn remove_own_files(&self) -> Result<(), IntegrationError> {
         for (path, directory) in [

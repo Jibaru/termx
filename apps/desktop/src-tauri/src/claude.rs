@@ -26,7 +26,8 @@ use tauri::{AppHandle, Emitter, Manager, Runtime};
 use termx_core::claude::{Integration, IntegrationStatus, Paths, PluginStatus};
 use termx_core::control::configure::TermxConfig;
 use termx_core::control::{
-    Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, TerminalOutput, Ui, UiError,
+    Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, SkillAnswer, SkillRequest,
+    TerminalOutput, Ui, UiError,
 };
 use termx_core::diagnostics::tracing::{info, warn};
 use termx_core::preview::Previews;
@@ -34,6 +35,7 @@ use termx_core::session::SessionId;
 use termx_core::socket::Hangup;
 use termx_core::socket::{Server, ServerConfig};
 use termx_core::workspace::{AgentChannel, SessionKey, Workspace};
+use termx_protocol::control::SkillChange;
 
 /// Application state for the Claude Code integration, managed by Tauri.
 pub struct ClaudeState {
@@ -83,6 +85,7 @@ impl ClaudeState {
         let integration = Integration::new(paths);
 
         let ui = Arc::new(WindowUi::new(workspace, Some(previews)));
+        ui.set_integration(integration.clone());
         let config = config.map(|service| {
             Arc::new(TermxConfig::new(service)) as Arc<dyn termx_core::control::ConfigService>
         });
@@ -125,6 +128,7 @@ impl ClaudeState {
     #[must_use]
     pub fn with_integration(integration: Integration, workspace: &Arc<Workspace>) -> Self {
         let ui = Arc::new(WindowUi::new(workspace, None));
+        ui.set_integration(integration.clone());
         // The home directory of the test, never the real one.
         let home = integration.paths().home.clone();
         let status = integration.status();
@@ -145,6 +149,12 @@ impl ClaudeState {
     /// ([`SEND_REQUESTED_EVENT`]). Returns whether it was still waiting.
     pub fn answer_send(&self, id: u64, allow: bool) -> bool {
         self.ui.answer_send(id, allow)
+    }
+
+    /// Gives the answer of the user to the setup `id`
+    /// ([`SKILL_REQUESTED_EVENT`]). Returns whether it was still waiting.
+    pub fn answer_skill(&self, id: u64, allow: bool) -> bool {
+        self.ui.answer_skill(id, allow)
     }
 
     /// What the user confirmed of `mcp.*`.
@@ -354,6 +364,120 @@ pub enum SendEvent {
     Ended(SendEnded),
 }
 
+/// The event the window receives when a program asks to install or remove
+/// the termx plugin of a coding agent (`termx skill setup`, `termx skill
+/// remove`), with [`SkillRequested`]: the window asks the user, without
+/// blocking anything, and answers with the command `skill_setup_answer`.
+pub const SKILL_REQUESTED_EVENT: &str = "skill-setup-requested";
+
+/// The event the window receives when a setup it was asked about no longer
+/// waits for an answer, with [`SkillEnded`]: the window stops asking.
+pub const SKILL_ENDED_EVENT: &str = "skill-setup-ended";
+
+/// The payload of [`SKILL_REQUESTED_EVENT`]: what the user is shown.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRequested {
+    /// What the answer names.
+    pub id: u64,
+    /// The agent: `claude`.
+    pub agent: String,
+    /// `setup` or `remove`.
+    pub action: String,
+    /// The session the program that asks runs in, as termx found it from
+    /// its process; `None` for a program termx could not place.
+    pub caller_id: Option<String>,
+    /// Its title.
+    pub caller_title: Option<String>,
+    /// Every change, as the setup dialog lists them.
+    pub changes: Vec<termx_core::claude::Change>,
+    /// How long the user has to answer, in milliseconds; no answer is a
+    /// no.
+    pub timeout_ms: u64,
+}
+
+/// The payload of [`SKILL_ENDED_EVENT`].
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct SkillEnded {
+    /// The setup that no longer waits.
+    pub id: u64,
+}
+
+/// What the window is sent about setups.
+#[derive(Debug, Clone)]
+pub enum SkillEvent {
+    /// [`SKILL_REQUESTED_EVENT`].
+    Requested(SkillRequested),
+    /// [`SKILL_ENDED_EVENT`].
+    Ended(SkillEnded),
+}
+
+/// Sends [`SKILL_REQUESTED_EVENT`] or [`SKILL_ENDED_EVENT`] to the window;
+/// whether it could.
+type EmitSkill = Box<dyn Fn(&SkillEvent) -> bool + Send + Sync>;
+
+/// What the user answered to a question of the window.
+enum Answer {
+    Allowed,
+    Denied,
+    TimedOut,
+    Cancelled,
+}
+
+/// Waits for the answer to the question `id`, whose answer comes on
+/// `answers`, at most `timeout` and no longer than the client stays; the
+/// question is withdrawn from `pending` after. Returns the answer, and
+/// whether the question still waited when it ended without one (the
+/// window must then be told to stop asking).
+fn await_answer(
+    pending: &Mutex<HashMap<u64, mpsc::Sender<bool>>>,
+    id: u64,
+    answers: &mpsc::Receiver<bool>,
+    timeout: Duration,
+    hangup: &Hangup,
+) -> (Answer, bool) {
+    // In slices, to withdraw the question as soon as the program that
+    // asked goes away.
+    let deadline = std::time::Instant::now() + timeout;
+    let mut answer = None;
+    let mut cancelled = false;
+    loop {
+        let left = deadline.saturating_duration_since(std::time::Instant::now());
+        if left.is_zero() {
+            break;
+        }
+        match answers.recv_timeout(left.min(Duration::from_millis(100))) {
+            Ok(allow) => {
+                answer = Some(allow);
+                break;
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+        }
+        if hangup.is_set() {
+            cancelled = true;
+            break;
+        }
+    }
+    // From here an answer finds nothing to answer; one given just before
+    // is in the channel.
+    let waited = pending
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .remove(&id)
+        .is_some();
+    let answer = answer.or_else(|| answers.try_recv().ok());
+    let withdraw = answer.is_none() && waited;
+    let answer = match answer {
+        // The program is gone: whatever the user said, nothing is done.
+        _ if cancelled || hangup.is_set() => Answer::Cancelled,
+        Some(true) => Answer::Allowed,
+        Some(false) => Answer::Denied,
+        None => Answer::TimedOut,
+    };
+    (answer, withdraw)
+}
+
 /// The terminals of the window, as the operations of the socket reach them.
 pub trait Terminals: Send + Sync {
     /// `TerminalState::output`.
@@ -411,6 +535,13 @@ pub struct WindowUi {
     /// The sends waiting for the user, by id.
     pending: Mutex<HashMap<u64, mpsc::Sender<bool>>>,
     next_send: AtomicU64,
+    emit_skill: OnceLock<EmitSkill>,
+    /// The setups waiting for the user, by id.
+    skills: Mutex<HashMap<u64, mpsc::Sender<bool>>>,
+    /// The installer of the plugin, as the commands of the window use it.
+    integration: OnceLock<Integration>,
+    /// Runs once a setup changed the plugin: the window is told.
+    after_skill: OnceLock<Box<dyn Fn() + Send + Sync>>,
     workspace: Weak<Workspace>,
     previews: Option<Arc<Previews>>,
 }
@@ -436,6 +567,10 @@ impl WindowUi {
             terminals: OnceLock::new(),
             pending: Mutex::new(HashMap::new()),
             next_send: AtomicU64::new(1),
+            emit_skill: OnceLock::new(),
+            skills: Mutex::new(HashMap::new()),
+            integration: OnceLock::new(),
+            after_skill: OnceLock::new(),
             workspace: Arc::downgrade(workspace),
             previews,
         }
@@ -453,6 +588,29 @@ impl WindowUi {
     pub(crate) fn send_to(&self, emit: EmitSend, terminals: Box<dyn Terminals>) {
         let _ = self.emit_send.set(emit);
         let _ = self.terminals.set(terminals);
+    }
+
+    /// Sets the plugin up through `integration`, as the commands of the
+    /// window do.
+    pub fn set_integration(&self, integration: Integration) {
+        let _ = self.integration.set(integration);
+    }
+
+    /// Sends what the window would get about setups to `emit`, and runs
+    /// `after` once one changed the plugin: for tests.
+    #[cfg(test)]
+    pub(crate) fn skill_to(&self, emit: EmitSkill, after: Box<dyn Fn() + Send + Sync>) {
+        let _ = self.emit_skill.set(emit);
+        let _ = self.after_skill.set(after);
+    }
+
+    /// Gives the answer of the user to the setup `id`. Returns whether it
+    /// was still waiting.
+    pub fn answer_skill(&self, id: u64, allow: bool) -> bool {
+        let mut pending = self.skills.lock().unwrap_or_else(PoisonError::into_inner);
+        pending
+            .remove(&id)
+            .is_some_and(|sender| sender.send(allow).is_ok())
     }
 
     /// Gives the answer of the user to the send `id`. Returns whether it
@@ -489,7 +647,45 @@ impl WindowUi {
             SendEvent::Ended(payload) => send_app.emit(SEND_ENDED_EVENT, payload.clone()).is_ok(),
         }));
         let _ = self.terminals.set(Box::new(AppTerminals(app.clone())));
+        let skill_app = app.clone();
+        let _ = self.emit_skill.set(Box::new(move |event| match event {
+            SkillEvent::Requested(payload) => skill_app
+                .emit(SKILL_REQUESTED_EVENT, payload.clone())
+                .is_ok(),
+            SkillEvent::Ended(payload) => {
+                skill_app.emit(SKILL_ENDED_EVENT, payload.clone()).is_ok()
+            }
+        }));
+        let check_app = app.clone();
+        let _ = self.after_skill.set(Box::new(move || {
+            if let Some(state) = check_app.try_state::<ClaudeState>() {
+                state.check(&check_app);
+            }
+        }));
     }
+
+    /// The installer, or why there is none.
+    fn installer(&self, agent: &str) -> Result<&Integration, UiError> {
+        if agent != "claude" {
+            return Err(UiError::NotFound(format!(
+                "termx has no plugin for {agent}"
+            )));
+        }
+        self.integration
+            .get()
+            .ok_or_else(|| UiError::Unavailable("this termx cannot set the plugin up".to_owned()))
+    }
+}
+
+/// `changes` as the protocol carries them.
+fn skill_changes(changes: Vec<termx_core::claude::Change>) -> Vec<SkillChange> {
+    changes
+        .into_iter()
+        .map(|change| SkillChange {
+            path: change.path,
+            description: change.description,
+        })
+        .collect()
 }
 
 impl Ui for WindowUi {
@@ -599,47 +795,100 @@ impl Ui for WindowUi {
                 .remove(&id);
             return Confirmation::Unavailable("the window of termx is not open".to_owned());
         }
-        // In slices, to withdraw the question as soon as the program that
-        // asked goes away.
-        let deadline = std::time::Instant::now() + timeout;
-        let mut answer = None;
-        let mut cancelled = false;
-        loop {
-            let left = deadline.saturating_duration_since(std::time::Instant::now());
-            if left.is_zero() {
-                break;
-            }
-            match answers.recv_timeout(left.min(Duration::from_millis(100))) {
-                Ok(allow) => {
-                    answer = Some(allow);
-                    break;
-                }
-                Err(mpsc::RecvTimeoutError::Disconnected) => break,
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
-            }
-            if hangup.is_set() {
-                cancelled = true;
-                break;
-            }
-        }
-        // From here an answer finds nothing to answer; one given just
-        // before is in the channel.
-        let waited = self
-            .pending
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&id)
-            .is_some();
-        let answer = answer.or_else(|| answers.try_recv().ok());
-        if answer.is_none() && waited {
+        let (answer, withdraw) = await_answer(&self.pending, id, &answers, timeout, hangup);
+        if withdraw {
             emit(&SendEvent::Ended(SendEnded { id }));
         }
         match answer {
-            // The program is gone: whatever the user said, nothing is typed.
-            _ if cancelled || hangup.is_set() => Confirmation::Cancelled,
-            Some(true) => Confirmation::Allowed,
-            Some(false) => Confirmation::Denied,
-            None => Confirmation::TimedOut,
+            Answer::Cancelled => Confirmation::Cancelled,
+            Answer::Allowed => Confirmation::Allowed,
+            Answer::Denied => Confirmation::Denied,
+            Answer::TimedOut => Confirmation::TimedOut,
+        }
+    }
+
+    fn skill_changes(&self, agent: &str, remove: bool) -> Result<Vec<SkillChange>, UiError> {
+        let integration = self.installer(agent)?;
+        let changes = if remove {
+            integration.removal_preview()
+        } else {
+            integration.preview()
+        };
+        changes
+            .map(skill_changes)
+            .map_err(|error| UiError::Failed(error.message))
+    }
+
+    fn setup_skill(
+        &self,
+        request: &SkillRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> SkillAnswer {
+        let integration = match self.installer(&request.agent) {
+            Ok(integration) => integration,
+            Err(error) => return SkillAnswer::Unavailable(error.to_string()),
+        };
+        let Some(emit) = self.emit_skill.get() else {
+            return SkillAnswer::Unavailable("the window of termx is not open".to_owned());
+        };
+        let id = self.next_send.fetch_add(1, Ordering::Relaxed);
+        let (sender, answers) = mpsc::channel();
+        self.skills
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id, sender);
+        let payload = SkillRequested {
+            id,
+            agent: request.agent.clone(),
+            action: if request.remove { "remove" } else { "setup" }.to_owned(),
+            caller_id: request.caller.as_ref().map(ToString::to_string),
+            caller_title: request.caller_title.clone(),
+            changes: request
+                .changes
+                .iter()
+                .map(|change| termx_core::claude::Change {
+                    path: change.path.clone(),
+                    description: change.description.clone(),
+                })
+                .collect(),
+            timeout_ms: u64::try_from(timeout.as_millis()).unwrap_or(u64::MAX),
+        };
+        if !emit(&SkillEvent::Requested(payload)) {
+            self.skills
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(&id);
+            return SkillAnswer::Unavailable("the window of termx is not open".to_owned());
+        }
+        let (answer, withdraw) = await_answer(&self.skills, id, &answers, timeout, hangup);
+        if withdraw {
+            emit(&SkillEvent::Ended(SkillEnded { id }));
+        }
+        match answer {
+            Answer::Allowed => {}
+            Answer::Denied => return SkillAnswer::Denied,
+            Answer::TimedOut => return SkillAnswer::TimedOut,
+            Answer::Cancelled => return SkillAnswer::Cancelled,
+        }
+        // What the user saw, before it changes; then the code of the
+        // window's own Install and Remove, the answer recorded with it.
+        let done = if request.remove {
+            integration
+                .uninstall()
+                .and_then(|()| integration.set_consent(termx_core::claude::Consent::Declined))
+        } else {
+            integration
+                .install()
+                .and_then(|()| integration.set_consent(termx_core::claude::Consent::Accepted))
+        };
+        // Also after a failure: half of it may have been done.
+        if let Some(after) = self.after_skill.get() {
+            after();
+        }
+        match done {
+            Ok(()) => SkillAnswer::Done(request.changes.clone()),
+            Err(error) => SkillAnswer::Failed(error.message),
         }
     }
 }
@@ -878,6 +1127,172 @@ mod tests {
         assert_eq!(asked.id, ended.id);
         // Allow clicked after: nothing waits for it.
         assert!(!ui.answer_send(asked.id, true));
+    }
+
+    /// What a test of setups holds: the window, what it was sent, and how
+    /// many times it was told the plugin changed.
+    type SkillWindow = (
+        Arc<Workspace>,
+        Arc<WindowUi>,
+        Arc<Mutex<Vec<SkillEvent>>>,
+        Arc<std::sync::atomic::AtomicUsize>,
+    );
+
+    /// An installer that only writes in `home`.
+    fn skill_ui(home: &Path) -> SkillWindow {
+        let sender = home.join("app").join(termx_core::claude::SENDER);
+        std::fs::create_dir_all(sender.parent().unwrap()).unwrap();
+        std::fs::write(&sender, b"sender").unwrap();
+        let integration = Integration::new(Paths {
+            config_dir: home.join("claude-config"),
+            plugin_dir: home.join("state").join("claude-plugin"),
+            consent_file: Some(home.join("state").join("claude-integration.json")),
+            sender,
+            home: Some(home.to_owned()),
+            search_path: None,
+            managed_settings: Vec::new(),
+        });
+        let workspace = Arc::new(Workspace::open(WorkspaceConfig::in_memory()));
+        let ui = Arc::new(WindowUi::new(&workspace, None));
+        ui.set_integration(integration);
+        let events = Arc::new(Mutex::new(Vec::<SkillEvent>::new()));
+        let checks = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let record = Arc::clone(&events);
+        let counted = Arc::clone(&checks);
+        ui.skill_to(
+            Box::new(move |event| {
+                record.lock().unwrap().push(event.clone());
+                true
+            }),
+            Box::new(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+            }),
+        );
+        (workspace, ui, events, checks)
+    }
+
+    /// Answers the first setup the window is asked about with `allow`.
+    fn answer_setup(
+        ui: &Arc<WindowUi>,
+        events: &Arc<Mutex<Vec<SkillEvent>>>,
+        allow: bool,
+    ) -> std::thread::JoinHandle<()> {
+        let ui = Arc::clone(ui);
+        let events = Arc::clone(events);
+        std::thread::spawn(move || {
+            loop {
+                let id = events.lock().unwrap().iter().find_map(|event| match event {
+                    SkillEvent::Requested(payload) => Some(payload.id),
+                    SkillEvent::Ended(_) => None,
+                });
+                if let Some(id) = id {
+                    assert!(ui.answer_skill(id, allow));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        })
+    }
+
+    #[test]
+    fn a_setup_is_shown_to_the_user_and_only_done_once_they_allow_it() {
+        let home = tempfile::tempdir().unwrap();
+        let (_workspace, ui, events, checks) = skill_ui(home.path());
+        let settings = home.path().join("claude-config").join("settings.json");
+        std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+        let before = "{\n  \"model\": \"opus\"\n}\n";
+        std::fs::write(&settings, before).unwrap();
+        let changes = ui.skill_changes("claude", false).unwrap();
+        assert!(!changes.is_empty());
+        let request = SkillRequest {
+            agent: "claude".to_owned(),
+            remove: false,
+            caller: None,
+            caller_title: None,
+            changes,
+        };
+
+        // Denied: nothing changes.
+        let answering = answer_setup(&ui, &events, false);
+        let answer = ui.setup_skill(&request, Duration::from_secs(10), &Hangup::new());
+        answering.join().unwrap();
+        assert_eq!(answer, SkillAnswer::Denied);
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        let SkillEvent::Requested(asked) = events.lock().unwrap()[0].clone() else {
+            panic!("not asked");
+        };
+        assert_eq!(asked.action, "setup");
+        assert_eq!(asked.changes.len(), request.changes.len());
+        assert_eq!(
+            serde_json::to_value(&asked).unwrap()["callerId"],
+            serde_json::Value::Null
+        );
+
+        // Allowed: installed as the window's Install does, the answer kept.
+        events.lock().unwrap().clear();
+        let answering = answer_setup(&ui, &events, true);
+        let answer = ui.setup_skill(&request, Duration::from_secs(10), &Hangup::new());
+        answering.join().unwrap();
+        assert!(matches!(answer, SkillAnswer::Done(_)), "{answer:?}");
+        assert!(
+            std::fs::read_to_string(&settings)
+                .unwrap()
+                .contains("termx@termx")
+        );
+        assert_eq!(checks.load(Ordering::SeqCst), 1);
+        let integration = ui.integration.get().unwrap();
+        assert_eq!(integration.consent(), termx_core::claude::Consent::Accepted);
+
+        // Removed the same way: the settings come back byte for byte.
+        let removal = SkillRequest {
+            remove: true,
+            changes: ui.skill_changes("claude", true).unwrap(),
+            ..request
+        };
+        assert!(!removal.changes.is_empty());
+        events.lock().unwrap().clear();
+        let answering = answer_setup(&ui, &events, true);
+        let answer = ui.setup_skill(&removal, Duration::from_secs(10), &Hangup::new());
+        answering.join().unwrap();
+        assert!(matches!(answer, SkillAnswer::Done(_)), "{answer:?}");
+        assert_eq!(std::fs::read_to_string(&settings).unwrap(), before);
+        assert_eq!(integration.consent(), termx_core::claude::Consent::Declined);
+        assert!(ui.skill_changes("claude", true).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_setup_nobody_answers_is_withdrawn_and_changes_nothing() {
+        let home = tempfile::tempdir().unwrap();
+        let (_workspace, ui, events, checks) = skill_ui(home.path());
+        let request = SkillRequest {
+            agent: "claude".to_owned(),
+            remove: false,
+            caller: None,
+            caller_title: None,
+            changes: ui.skill_changes("claude", false).unwrap(),
+        };
+        let answer = ui.setup_skill(&request, Duration::from_millis(30), &Hangup::new());
+        assert_eq!(answer, SkillAnswer::TimedOut);
+        let events = events.lock().unwrap().clone();
+        let [SkillEvent::Requested(asked), SkillEvent::Ended(ended)] = events.as_slice() else {
+            panic!("{events:?}");
+        };
+        assert_eq!(asked.id, ended.id);
+        assert!(!ui.answer_skill(asked.id, true));
+        assert!(
+            !home
+                .path()
+                .join("claude-config")
+                .join("settings.json")
+                .exists()
+        );
+        assert_eq!(checks.load(Ordering::SeqCst), 0);
+        // Another agent is not known.
+        assert!(matches!(
+            ui.skill_changes("cursor", false),
+            Err(UiError::NotFound(_))
+        ));
     }
 
     #[test]

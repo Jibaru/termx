@@ -710,6 +710,21 @@ fn an_answer_to_a_send_that_no_longer_waits_does_nothing() {
 }
 
 #[test]
+fn an_answer_to_a_setup_that_no_longer_waits_does_nothing() {
+    let home = tempfile::tempdir().unwrap();
+    let app = Harness::new(home.path());
+
+    assert_eq!(
+        app.ok("skill_setup_answer", json!({ "id": 7, "allow": true })),
+        false
+    );
+    assert!(
+        app.invoke("skill_setup_answer", json!({ "id": 7 }))
+            .is_err()
+    );
+}
+
+#[test]
 fn the_attention_badge_takes_a_count() {
     let home = tempfile::tempdir().unwrap();
     let app = Harness::new(home.path());

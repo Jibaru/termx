@@ -46,6 +46,7 @@ macro_rules! command_handlers {
             crate::commands::claude::request_notification_permission,
             crate::commands::claude::open_notification_settings,
             crate::commands::claude::session_send_answer,
+            crate::commands::claude::skill_setup_answer,
             crate::commands::claude::mcp_approval,
             crate::commands::claude::mcp_confirm,
             crate::commands::config::config_get,
