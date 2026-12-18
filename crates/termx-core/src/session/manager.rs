@@ -436,6 +436,20 @@ impl SessionManager {
         self.ptys.get(id)?.process_id()
     }
 
+    /// What runs in the foreground of the terminal of a session, as far as
+    /// its agent goes (see [`agent_identity`](crate::agent_identity)).
+    /// `None` when the session does not run, and on Windows.
+    #[must_use]
+    pub fn foreground(&self, id: SessionId) -> Option<crate::agent_identity::Foreground> {
+        let pty = self.ptys.get(id)?;
+        let group = pty.foreground_group()?;
+        Some(crate::agent_identity::foreground(
+            group,
+            pty.process_id(),
+            &crate::agent_identity::SystemProc,
+        ))
+    }
+
     /// The identifiers of the running sessions, in creation order.
     #[must_use]
     pub fn ids(&self) -> Vec<SessionId> {

@@ -15,6 +15,7 @@
 //!   read-only preview: reading, Git diffs, the external editor, watching.
 //! - [`program_status`]: what programs say they are doing, in their output
 //!   (the Program Status Protocol, `OSC 7501`).
+//! - [`agent_identity`]: which coding agent runs in a session, by name.
 //! - [`claude`]: the termx plugin of Claude Code: installing and removing it.
 //! - [`socket`]: the local socket that the hooks of Claude Code, the `termx`
 //!   command and its MCP server talk to.
@@ -24,6 +25,7 @@
 
 #![warn(missing_docs)]
 
+pub mod agent_identity;
 pub mod claude;
 pub use termx_config as config;
 pub mod control;

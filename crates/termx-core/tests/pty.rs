@@ -1510,3 +1510,26 @@ fn dropping_the_manager_kills_its_sessions() {
         assert_eq!(std::fs::read_to_string(&file).unwrap(), after_drop);
     });
 }
+
+#[test]
+fn the_foreground_group_is_the_process_while_it_runs_alone() {
+    guarded(|| {
+        let (pty, mut output) = Pty::spawn(&helper(&["sleep"]), PtySize::default()).unwrap();
+        read_until(&mut output, "ready");
+        if cfg!(unix) {
+            // The process leads the session of the terminal and its
+            // foreground group: no job of a shell in front.
+            assert_eq!(pty.foreground_group(), pty.process_id());
+            let foreground = termx_core::agent_identity::foreground(
+                pty.foreground_group().unwrap(),
+                pty.process_id(),
+                &termx_core::agent_identity::SystemProc,
+            );
+            assert_eq!(foreground, termx_core::agent_identity::Foreground::Shell);
+        } else {
+            // Agents are not detected by their process on Windows.
+            assert_eq!(pty.foreground_group(), None);
+        }
+        pty.kill().unwrap();
+    });
+}
