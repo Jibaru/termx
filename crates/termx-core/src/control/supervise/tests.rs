@@ -1400,7 +1400,31 @@ fn reading_by_title_only_looks_in_the_project() {
     let same = f.running(SessionKind::Shell, 2, STRANGER);
     f.workspace.rename_session(&same.id, Some("tests")).unwrap();
 
-    // Two sessions are named so, one in this project: it is the one.
+    // Two sessions are named so, one in this project: a copy anywhere makes
+    // the name ambiguous, and the identifier settles it.
+    let response = f.ask(
+        Op::SessionRead {
+            session: "tests".to_owned(),
+            lines: None,
+        },
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&response), ErrorKind::Ambiguous);
+    let read: SessionCapture = f
+        .ask(
+            Op::SessionRead {
+                session: same.id.to_string(),
+                lines: None,
+            },
+            Some(&f.reader),
+            Some(me()),
+        )
+        .result_as()
+        .unwrap();
+    assert_eq!(read.session.id, same.id.to_string());
+    // Gone from the other project: the name names it again.
+    f.workspace.rename_session(&other.id, Some("else")).unwrap();
     let read: SessionCapture = f
         .ask(
             Op::SessionRead {
@@ -1971,14 +1995,86 @@ fn an_impostor_cannot_take_the_title_of_another_session() {
     let response = f.ask(inspect("tests"), Some(&f.reader), Some(me()));
     assert_eq!(kind(&response), ErrorKind::Ambiguous);
 
-    // A name the user gave is what names a session: the impostor's task
-    // title does not compete with it.
+    // Even a name the user gave does not win over a copy: still ambiguous,
+    // and never the impostor alone.
     f.workspace.rename_session(&real.id, Some("Tests")).unwrap();
+    let response = f.ask(inspect("tests"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Ambiguous);
+    // Once the copy is gone, the name names it.
+    f.workspace.set_task_title(&impostor.id, None).unwrap();
     let inspected: termx_protocol::control::SessionInspected = f
         .ask(inspect("tests"), Some(&f.reader), Some(me()))
         .result_as()
         .unwrap();
     assert_eq!(inspected.session.id, real.id.to_string());
+}
+
+#[test]
+fn a_name_asked_for_a_new_session_is_a_task_title_and_never_an_impostor() {
+    let f = fixture();
+    let real = f.running(SessionKind::Shell, 2, STRANGER);
+    f.workspace.set_task_title(&real.id, Some("Tests")).unwrap();
+    for (caller, peer) in [(None, None), (Some(&f.reader), Some(me()))] {
+        let created: termx_protocol::control::SessionCreated = f
+            .ask(
+                Op::SessionNew {
+                    kind: termx_protocol::control::SessionKind::Shell,
+                    cwd: Some(f.dir.path().to_string_lossy().into_owned()),
+                    command: None,
+                    name: Some("Tests".to_owned()),
+                },
+                caller,
+                peer,
+            )
+            .result_as()
+            .unwrap();
+        let made = f
+            .workspace
+            .session(&SessionKey::from_raw(created.session.id.clone()).unwrap())
+            .unwrap();
+        // Not a name of the user: a task title.
+        assert_eq!(made.name, None);
+        assert_eq!(made.task_title.as_deref(), Some("Tests"));
+        assert!(!created.session.user_named);
+        for op in [
+            inspect("Tests"),
+            Op::SessionRead {
+                session: "Tests".to_owned(),
+                lines: None,
+            },
+        ] {
+            let response = f.ask(op, Some(&f.reader), Some(me()));
+            assert_eq!(kind(&response), ErrorKind::Ambiguous);
+            let listed = candidates(&response);
+            assert!(listed.contains(&real.id.to_string()), "{listed:?}");
+        }
+    }
+}
+
+#[test]
+fn an_unverified_program_types_only_into_a_session_named_by_its_identifier() {
+    let f = fixture();
+    f.allow_sends();
+    *f.window.answer.lock().unwrap() = Some(Confirmation::Allowed);
+    let shell = f.running(SessionKind::Shell, 2, STRANGER);
+    let pane = f.workspace.layout().focused();
+    f.workspace
+        .show_session(pane, Some(shell.id.clone()))
+        .unwrap();
+    let id = shell.id.to_string();
+    for target in ["focused", "self", &id[id.len() - 6..]] {
+        let response = f.ask(
+            Op::SessionSend {
+                session: target.to_owned(),
+                text: Some("y".to_owned()),
+                keys: Vec::new(),
+            },
+            None,
+            None,
+        );
+        assert_eq!(kind(&response), ErrorKind::Unauthorized, "{target}");
+    }
+    assert!(f.window.typed().is_empty());
 }
 
 #[test]

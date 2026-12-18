@@ -999,16 +999,25 @@ impl Controller {
                 .or_else(|| self.home.clone())
                 .ok_or_else(|| Refusal::new(ErrorKind::Invalid, "say which folder"))?,
         };
-        let session = workspace.create_session(NewSession {
+        let mut session = workspace.create_session(NewSession {
             kind,
             cwd,
             command,
-            name,
+            // A name is the user's, typed in the window: it outranks every
+            // title and names the session as a target. What a program asks
+            // for is a task title, which any program could give any of its
+            // sessions, so that it can never pass for another session.
+            name: None,
             show: true,
             // Flags are only given from the window: one that skips the
             // permission prompts must come from the user.
             claude_args: Vec::new(),
         })?;
+        if let Some(title) = name.as_deref().filter(|title| !title.trim().is_empty())
+            && self.setting("claude.auto_title") != Some(Value::Bool(false))
+        {
+            session = workspace.set_task_title(&session.id, Some(title))?.0;
+        }
         let shown = vec![session.id.clone()];
         Ok(Response::with_result(&SessionCreated {
             session: self.info(&session, &shown, caller),

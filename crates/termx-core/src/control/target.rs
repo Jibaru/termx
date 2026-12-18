@@ -10,9 +10,11 @@
 //! unverified program has no `self`. The operations that read keep their
 //! project scope: a title or a part of an identifier is only looked for
 //! among the sessions of the reader's project, and so for typing into one.
-//! A title is a name the user gave. A task title (which any program can give
-//! its own session) names a session only when no other session shows the
-//! same text; the title a program sets for its terminal never does.
+//! A title is a name the user gave in the window, or a task title (which
+//! any program can give a session, and which is what a name asked through
+//! the protocol becomes); either names a session only when no other session
+//! shows the same text. The title a program sets for its terminal never
+//! does.
 
 use termx_protocol::ErrorKind;
 use termx_protocol::control::{Candidate, Candidates, MAX_CANDIDATES, MIN_TARGET_SUFFIX};
@@ -100,53 +102,35 @@ impl Controller {
                     .ends_with(suffix.as_str())
             })
         };
-        let named = |session: &Session| {
-            session
-                .name
+        // What names a session: the end of its identifier, a name the user
+        // gave in the window, or a task title (which any program can give a
+        // session) when it has no name. A title a program sets for its
+        // terminal (OSC 0 and 2) never does. And a name or a task title only
+        // names it when no other session, in any project, shows the same
+        // text: a copy anywhere makes the target ambiguous, never the copy.
+        let titled = |session: &Session| match session.name.as_deref() {
+            Some(name) => folded(name) == wanted,
+            None => session
+                .task_title
                 .as_deref()
-                .is_some_and(|name| folded(name) == wanted)
+                .is_some_and(|title| folded(title) == wanted),
         };
-        // A name only the user gives, or the end of an identifier: these
-        // name a session. A title a program sets for its terminal (OSC 0 and
-        // 2) never does, and a task title (which any program gives its own
-        // session) only when no other session shows the same text: an
-        // impostor could otherwise take the name of the one meant.
         let mut matches: Vec<Session> = sessions
             .iter()
-            .filter(|session| (ends_with(session) || named(session)) && in_scope(session))
+            .filter(|session| (ends_with(session) || titled(session)) && in_scope(session))
             .cloned()
             .collect();
-        if matches.is_empty() {
-            let tasks: Vec<&Session> = sessions
+        if sessions
+            .iter()
+            .any(|session| titled(session) && in_scope(session))
+        {
+            for session in sessions
                 .iter()
-                .filter(|session| {
-                    session.name.is_none()
-                        && session
-                            .task_title
-                            .as_deref()
-                            .is_some_and(|title| folded(title) == wanted)
-                        && in_scope(session)
-                })
-                .collect();
-            if !tasks.is_empty() {
-                // Every session that shows this text, wherever it comes
-                // from, and in any project: a copy elsewhere is a copy.
-                let showing: Vec<Session> = sessions
-                    .iter()
-                    .filter(|session| folded(&self.info(session, &[], None).title) == wanted)
-                    .cloned()
-                    .collect();
-                matches = if tasks.len() == 1 && showing.len() <= 1 {
-                    tasks.into_iter().cloned().collect()
-                } else {
-                    let mut all: Vec<Session> = tasks.into_iter().cloned().collect();
-                    for session in showing {
-                        if !all.iter().any(|known| known.id == session.id) {
-                            all.push(session);
-                        }
-                    }
-                    all
-                };
+                .filter(|session| folded(&self.info(session, &[], None).title) == wanted)
+            {
+                if !matches.iter().any(|known| known.id == session.id) {
+                    matches.push(session.clone());
+                }
             }
         }
         match matches.len() {

@@ -888,6 +888,19 @@ impl Controller {
         // project of the program that asks (every project when the user
         // allows reading all); an unverified program names a session by its
         // identifier only.
+        // An unverified program names the session by its full identifier
+        // only: not by name, the end of one, `focused` or `self`.
+        if matches!(who, Who::Unverified)
+            && SessionKey::from_raw(id.trim())
+                .ok()
+                .and_then(|key| workspace.session(&key))
+                .is_none()
+        {
+            return Err(Refusal::new(
+                ErrorKind::Unauthorized,
+                "termx cannot tell which session this program runs in: it may only name the session to type into by its full identifier (termx session list)",
+            ));
+        }
         let project = match &who {
             Who::Session(_) if self.reads_all() => None,
             Who::Session(session) => Some(workspace.project_of(&session.cwd).key),
