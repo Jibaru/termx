@@ -5,8 +5,11 @@
 # the entitlements of termx), and checks that `verify` accepts what it
 # should and rejects the rest. Deletes the keychain whatever happens.
 #
-# Touches no other keychain, nor the keychain search list: codesign is told
-# where the keychain is.
+# Touches no other keychain. Outside CI, it leaves the keychain search list
+# alone too, and tells codesign where the keychain is; that is enough on
+# recent macOS, but older codesign (the CI runners') only finds an identity
+# in a keychain on the search list, so on CI (CI=true) the keychain is put
+# there, as in a release, and `cleanup` takes it off.
 #
 # Usage: test-macos-signing.sh
 set -euo pipefail
@@ -15,6 +18,8 @@ root="$(cd "$(dirname "$0")/../.." && pwd)"
 signing="$root/.github/scripts/macos-signing.sh"
 entitlements="$root/apps/desktop/src-tauri/Entitlements.plist"
 work="$(mktemp -d)"
+no_search_list=1
+if [[ "${CI:-}" == "true" ]]; then no_search_list=0; fi
 keychain="$work/test.keychain-db"
 cleanup() {
   "$signing" cleanup "$keychain" >/dev/null
@@ -84,7 +89,7 @@ sign() {
 identity="$(
   MACOS_CERTIFICATE_P12="$(cat "$work/cert/signing.p12.base64")" \
     MACOS_CERTIFICATE_PASSWORD="$(cat "$work/cert/signing.password")" \
-    TERMX_SIGNING_NO_SEARCH_LIST=1 \
+    TERMX_SIGNING_NO_SEARCH_LIST="$no_search_list" \
     "$signing" setup "$keychain"
 )"
 echo "identity: $identity"
@@ -95,7 +100,7 @@ echo "identity: $identity"
 
 expect_fail "setup refuses a wrong password" env \
   MACOS_CERTIFICATE_P12="$(cat "$work/cert/signing.p12.base64")" MACOS_CERTIFICATE_PASSWORD=wrong \
-  TERMX_SIGNING_NO_SEARCH_LIST=1 "$signing" setup "$work/wrong.keychain-db"
+  TERMX_SIGNING_NO_SEARCH_LIST="$no_search_list" "$signing" setup "$work/wrong.keychain-db"
 "$signing" cleanup "$work/wrong.keychain-db" >/dev/null
 
 app="$work/certificate/termx.app"
