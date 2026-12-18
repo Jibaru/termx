@@ -24,9 +24,10 @@ belongs to its owner and is used under the terms its owner gave.
   pictures at the top of the README.
 - **No ™ on Anthropic names**, and no endorsement implied anywhere. termx is
   an independent project and is not affiliated with or endorsed by
-  Anthropic, OpenAI, Google, GitHub, Anomaly, Charm, Earendil, Sourcegraph,
-  Block or the Linux Foundation. Product names are used only to identify
-  compatible software. All trademarks belong to their owners.
+  Anthropic, OpenAI, Google, GitHub, Microsoft, Anomaly, Charm, Earendil,
+  Amp Inc., Anysphere, Block or the Linux Foundation. Product names are used
+  only to identify compatible software. All trademarks belong to their
+  owners.
 
 ## Adding a mark
 

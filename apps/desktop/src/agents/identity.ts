@@ -21,7 +21,7 @@ import type { AgentId, Session } from "../lib/ipc";
  * README (`README.md` must hold the same text: a test checks it).
  */
 export const TRADEMARK_NOTICE =
-  "termx is an independent project and is not affiliated with or endorsed by Anthropic, OpenAI, Google, GitHub, Anomaly, Charm, Earendil, Sourcegraph, Block or the Linux Foundation. Product names are used only to identify compatible software. All trademarks belong to their owners.";
+  "termx is an independent project and is not affiliated with or endorsed by Anthropic, OpenAI, Google, GitHub, Microsoft, Anomaly, Charm, Earendil, Amp Inc., Anysphere, Block or the Linux Foundation. Product names are used only to identify compatible software. All trademarks belong to their owners.";
 
 /** How `sidebar.agent` shows the agent of a session. */
 export type AgentDisplay = "off" | "name" | "logo";
