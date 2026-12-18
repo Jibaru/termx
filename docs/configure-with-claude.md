@@ -86,15 +86,18 @@ Inside a terminal of termx (and in Claude's Bash tool):
 `--json` prints JSON for programs (errors as `{"error": {"kind",
 "message", "details"}}`), and `--help` works on every command.
 
-| Exit status | Meaning                                                             |
-| ----------- | ------------------------------------------------------------------- |
-| 0           | Done.                                                               |
-| 1           | termx refused it or it failed (a theme that does not exist).        |
-| 2           | Wrong arguments.                                                    |
-| 3           | Not inside termx, or termx cannot be reached.                       |
-| 4           | The configuration would not be valid: nothing was written.          |
-| 5           | Asked too often (notifications, titles, sends).                     |
-| 6           | A setting only you can change, in Settings, or a session you named. |
+| Exit status | Meaning                                                                 |
+| ----------- | ----------------------------------------------------------------------- |
+| 0           | Done.                                                                   |
+| 1           | termx refused it or it failed (a theme that does not exist).            |
+| 2           | Wrong arguments.                                                        |
+| 3           | Not inside termx, or termx cannot be reached.                           |
+| 4           | The configuration would not be valid: nothing was written.              |
+| 5           | Asked too often (notifications, titles, sends).                         |
+| 6           | A setting only you can change, in Settings, or a session you named.     |
+| 7           | The session named matches none, or several (the candidates are listed). |
+| 8           | You were asked, and said no or did not answer.                          |
+| 130         | Interrupted with Ctrl+C.                                                |
 
 **Outside termx** there is no window to talk to, and nothing outside termx
 may drive it. The configuration commands then work on `config.toml` (in
@@ -115,25 +118,28 @@ the plugin's `bin/termx` runs its copy of it.
 
 ## The MCP tools
 
-| Tool                | What it does                                                                                  |
-| ------------------- | --------------------------------------------------------------------------------------------- |
-| `get_config`        | The configuration in effect, or a key or table, and the file's problems.                      |
-| `get_config_schema` | The JSON Schema of `config.toml`.                                                             |
-| `set_config`        | Changes keys, all or none, after validation; returns before and after. `dry_run` checks only. |
-| `list_themes`       | The themes, their appearance, the current one.                                                |
-| `preview_theme`     | Shows a theme for up to 120 s without saving it.                                              |
-| `end_theme_preview` | Saves the previewed theme (`keep: true`) or goes back.                                        |
-| `set_theme`         | Saves a theme.                                                                                |
-| `list_keybindings`  | Actions, keys, defaults and reserved keys.                                                    |
-| `set_keybinding`    | Binds a key to an action, or the default back (`key: null`).                                  |
-| `list_sessions`     | The sessions, without anything they printed; `userNamed` says which ones you named.           |
-| `rename_session`    | Titles this session after its task (3 to 7 words); never another, never over your name.       |
-| `read_session`      | What another session of the project shows, as plain text: screen and up to 500 lines above.   |
-| `wait_for_session`  | Waits (at most 10 min) for an agent state, any change, or a new line matching a pattern.      |
-| `send_to_session`   | Types into another session; off by default, and each send waits for your Allow.               |
-| `open_session`      | Opens a Claude Code or shell session in a folder; never a command (that needs you, in termx). |
-| `open_preview`      | Shows a file in the preview pane; nothing of it is returned.                                  |
-| `notify`            | A notification of the system, rate limited.                                                   |
+| Tool                | What it does                                                                                       |
+| ------------------- | -------------------------------------------------------------------------------------------------- |
+| `get_config`        | The configuration in effect, or a key or table, and the file's problems.                           |
+| `get_config_schema` | The JSON Schema of `config.toml`.                                                                  |
+| `set_config`        | Changes keys, all or none, after validation; returns before and after. `dry_run` checks only.      |
+| `list_themes`       | The themes, their appearance, the current one.                                                     |
+| `preview_theme`     | Shows a theme for up to 120 s without saving it.                                                   |
+| `end_theme_preview` | Saves the previewed theme (`keep: true`) or goes back.                                             |
+| `set_theme`         | Saves a theme.                                                                                     |
+| `list_keybindings`  | Actions, keys, defaults and reserved keys.                                                         |
+| `set_keybinding`    | Binds a key to an action, or the default back (`key: null`).                                       |
+| `list_sessions`     | The sessions, without anything they printed; `userNamed` says which ones you named.                |
+| `rename_session`    | Titles this session after its task (3 to 7 words); never another, never over your name.            |
+| `read_session`      | What another session of the project shows, as plain text: screen and up to 500 lines above.        |
+| `whoami`            | Says which session Claude runs in, as termx finds it, and what you allow tools to do.              |
+| `inspect_session`   | Shows one session without what it printed: its agent, its program's status, its exit code.         |
+| `wait_for_session`  | Waits (at most 10 min) for an agent state, any change, a new line matching a pattern, or the exit. |
+| `send_to_session`   | Types into another session; off by default, and each send waits for your Allow.                    |
+| `skill_status`      | Says whether the termx plugin of Claude Code is installed and current; changes nothing.            |
+| `open_session`      | Opens a Claude Code or shell session in a folder; never a command (that needs you, in termx).      |
+| `open_preview`      | Shows a file in the preview pane; nothing of it is returned.                                       |
+| `notify`            | A notification of the system, rate limited.                                                        |
 
 The server speaks MCP over standard input and output, with the
 `initialize` handshake (versions 2024-11-05 to 2025-11-25) and with
@@ -145,4 +151,6 @@ each answers that it only works inside termx. Only `read_session` and
 `wait_for_session` return what a terminal printed, marked as data for
 Claude; no tool returns the content of a file or a secret.
 
-They all use the [socket protocol](protocol.md), version 2.
+They all use the [socket protocol](protocol.md), version 3 (version 2
+for what it already had). The `termx` command is described in
+[cli.md](cli.md).

@@ -134,6 +134,7 @@ termx is a [Tauri 2](https://v2.tauri.app) application.
 | `plugin`                 | The Claude Code plugin termx installs, as a template.          |
 | `crates/termx-protocol`  | The wire protocol of the local socket of termx.                |
 | `crates/termx-cli`       | `termx-cli`: the hook sender, the `termx` command, MCP server. |
+| `crates/termx-claude`    | Installing, checking and removing the Claude Code plugin.      |
 
 ### Testing notifications on macOS
 
@@ -237,6 +238,12 @@ crates/
   termx-protocol/          Wire protocol of the local socket; kept small
   termx-cli/               `termx-cli`: the hook sender of the plugin (`hook`), the
                            `termx` command and its MCP server (`mcp`)
+    guide/                 The guide for coding agents (`termx guide`), by hand; the
+                           skills of the plugin are made from it
+  termx-claude/            The Claude Code plugin: installing, upgrading, checking
+                           and removing it, for the window and `termx skill`.
+                           termx-core re-exports it as `termx_core::claude`; kept
+                           free of system frameworks, since `termx-cli` links it
   termx-config/            config.toml: its schema and themes, checks with line and
                            column, format-preserving changes, hot reload. Small on
                            purpose, so that the CLI can use it alone
@@ -284,7 +291,8 @@ e2e/                       End-to-end tests, which drive the real application
   src/                     The harness: starting the application, typing, reading the terminal
   helpers/                 The programs the tests run inside the terminal
 docs/                      User documentation
-plugin/                    The Claude Code plugin, as termx writes it (templates)
+plugin/                    The Claude Code plugin, as termx writes it (templates);
+                           its skills/*/SKILL.md are generated (see Where things go)
 ```
 
 ### Where things go
@@ -315,6 +323,22 @@ plugin/                    The Claude Code plugin, as termx writes it (templates
   settings screen and the commented default file are drawn from. Then apply it
   where it is used (`apps/desktop/src/config/apply.ts` for the window,
   `src-tauri/src/config.rs` for the Rust side).
+- **The guide for coding agents and the skills of the plugin** are written
+  in `crates/termx-cli/guide/*.md`, which `crates/termx-cli/src/guide.rs`
+  compiles into `termx-cli` (`termx guide`), adding the tables of commands,
+  targets and exit statuses from the program itself. The skills in
+  `plugin/skills/*/SKILL.md` are made from the same sections: do not edit
+  them by hand. After changing the guide, a command or an exit status,
+  write them again with
+  `TERMX_UPDATE_SKILLS=1 cargo test -p termx-cli skills`; a test fails while
+  they differ from what the program makes. The installer
+  (`crates/termx-claude`) embeds them, so an upgrade of termx rewrites the
+  installed copies.
+- **A new operation of the socket** is added to `Op` in
+  `crates/termx-protocol/src/lib.rs`, with the version that has it in
+  `Op::version` and `Op::names`, its result in `control.rs`, and its rules
+  in [docs/protocol.md](docs/protocol.md). Clients send each request in the
+  oldest version that has it.
 - **A new crate** goes in `crates/`. It is picked up by the workspace
   automatically. Inherit the shared metadata and lints with
   `version.workspace = true` (and so on) and `[lints] workspace = true`.

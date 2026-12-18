@@ -456,6 +456,29 @@ updates can only be changed by you. See
 [Configuring termx with Claude](docs/configure-with-claude.md) and the
 [socket protocol](docs/protocol.md).
 
+## The termx command
+
+`termx` also lets a coding agent, or a script of yours, work with the other
+sessions of termx: find the session it runs in, look at a session without
+reading its output, wait for it to finish, and follow what happens in a
+project.
+
+```sh
+termx whoami --json
+termx session inspect "Dev server"
+termx session wait Tests --exit --timeout 600
+termx events --json
+termx skill status
+```
+
+Sessions are named by identifier, the end of one, their exact title, `self`
+or `focused`; `--json` gives one JSON document for programs, and exit statuses
+say what happened. Reading other projects and typing into other sessions are
+off unless you allow them, every send and every install of the plugin waits
+for your yes, and nothing ever runs a command for an agent. `termx guide`
+prints the guide written for coding agents; [The termx command](docs/cli.md)
+is the reference.
+
 ## Privacy
 
 termx runs entirely on your machine. There is **no account, no telemetry and
