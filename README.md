@@ -210,6 +210,14 @@ command, through the Program Status Protocol (`OSC 7501`): termx shows its
 state, its progress and its one-line message, with or without the Claude Code
 plugin. See [Claude Code in termx](docs/claude-code.md#programs-that-report-their-own-status).
 
+Each row also names the coding agent that runs in it, in small text at the
+end of its title: Claude Code, Codex, Gemini CLI, Copilot, OpenCode, Crush,
+Pi, Amp, Aider, Goose or Cursor. termx knows it from the hooks of Claude Code,
+from what the program says of itself (`OSC 7501`), and on macOS and Linux from
+the program in the foreground of the terminal; it never guesses, and a shell
+where no agent runs shows nothing. The name is also in the header of the pane
+and in the activity inbox. `sidebar.agent` turns it off.
+
 Drag rows and groups to reorder them, double-click a row or press
 <kbd>F2</kbd> to rename it, and split the main area into panes to watch several
 sessions at once. Or let the sidebar sort itself: **Sort: Recently Used**, in
