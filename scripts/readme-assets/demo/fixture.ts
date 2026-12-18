@@ -2,6 +2,7 @@
 // sessions and terminal output. Nothing here is read from a real machine.
 
 import type {
+  AgentId,
   AgentStatus,
   GitFileDiff,
   GitRepoChanges,
@@ -31,6 +32,8 @@ interface SessionSpec {
   branch: string | null;
   worktree?: string;
   agent?: AgentStatus;
+  /** The coding agent that runs in it: Claude Code for a Claude Code session. */
+  agentId?: AgentId;
   /** How far along its work is, 0 to 100, when it says. */
   progress?: number;
   /** The user has already looked at this `done`: shown quietly. */
@@ -69,10 +72,13 @@ function session(spec: SessionSpec, index: number): Session {
     agent: spec.agent
       ? {
           ...agentState(spec.agent, lastActivityAt),
+          // Another agent than Claude Code reports itself (OSC 7501).
+          ...(spec.kind === "claude" ? {} : { source: "programStatus" as const }),
           progress: spec.progress ?? null,
           seen: spec.seen ?? false,
         }
       : null,
+    agentId: spec.agentId ?? (spec.kind === "claude" ? "claude-code" : null),
     claudeSessionId: spec.kind === "claude" ? `5f0c${String(index)}a1e-demo` : null,
     previousClaudeSessionId: null,
     warning: null,
@@ -152,7 +158,8 @@ const SPECS: SessionSpec[] = [
   },
   {
     id: "pg",
-    kind: "claude",
+    kind: "shell",
+    agentId: "codex",
     title: "Migrate the billing tables to Postgres 17",
     project: PROJECTS.api,
     branch: "chore/postgres-17",
@@ -171,7 +178,8 @@ const SPECS: SessionSpec[] = [
   },
   {
     id: "notes",
-    kind: "claude",
+    kind: "shell",
+    agentId: "gemini-cli",
     title: "Draft the 2.4 release notes",
     project: PROJECTS.site,
     branch: "docs/release-2-4",
