@@ -104,10 +104,12 @@ mod imp {
         file.take(super::MAX_ARGS_BYTES as u64)
             .read_to_end(&mut bytes)
             .ok()?;
+        // Each argument ends with a NUL, the last one too.
+        let bytes = bytes.strip_suffix(b"\0").unwrap_or(&bytes);
         if bytes.is_empty() {
             return None;
         }
-        Some(super::split_args(&bytes, usize::MAX))
+        Some(super::split_args(bytes, usize::MAX))
     }
 }
 
@@ -171,14 +173,22 @@ mod imp {
         parse_procargs2(&buffer)
     }
 
-    /// `argc`, the path of the executable, NUL padding, then `argc`
+    /// `argc`, the path of the executable and its NUL, NUL padding to a
+    /// multiple of 8 bytes from the start of the path, then `argc`
     /// arguments, each ended by a NUL (then the environment, not read).
+    /// The padding is counted, not skipped: an empty `argv[0]` is a NUL
+    /// too, and must stay the first argument.
     pub(super) fn parse_procargs2(buffer: &[u8]) -> Option<Vec<String>> {
         let (count, rest) = buffer.split_first_chunk::<4>()?;
         let count = usize::try_from(i32::from_ne_bytes(*count)).ok()?;
         let path_end = rest.iter().position(|&b| b == 0)?;
-        let rest = &rest[path_end..];
-        let start = rest.iter().position(|&b| b != 0)?;
+        let start = (path_end + 1).next_multiple_of(8);
+        let padding = rest.get(path_end..start)?;
+        if padding.iter().any(|&b| b != 0) {
+            // Not the layout this was written for: read nothing rather than
+            // arguments shifted by one.
+            return None;
+        }
         Some(super::split_args(&rest[start..], count))
     }
 }
@@ -296,13 +306,46 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn the_arguments_of_kern_procargs2_are_parsed() {
+        // As macOS lays it out (seen with /bin/sleep and
+        // /usr/bin/caffeinate): the path, padded to 8 bytes.
         let mut buffer = 2i32.to_ne_bytes().to_vec();
-        buffer.extend_from_slice(b"/usr/local/bin/node\0\0\0\0node\0/x/codex\0HOME=/secret\0");
+        buffer.extend_from_slice(b"/usr/local/bin/node\0\0\0\0\0node\0/x/codex\0HOME=/secret\0");
         assert_eq!(imp::parse_procargs2(&buffer).unwrap(), ["node", "/x/codex"]);
+        // An empty argv[0] is kept, not taken for padding.
+        let mut empty = 2i32.to_ne_bytes().to_vec();
+        empty.extend_from_slice(b"/bin/sleep\0\0\0\0\0\0\x003\0COLORTERM=x\0");
+        assert_eq!(imp::parse_procargs2(&empty).unwrap(), ["", "3"]);
         assert_eq!(imp::parse_procargs2(b"\x01\x00"), None);
         let mut negative = (-1i32).to_ne_bytes().to_vec();
         negative.extend_from_slice(b"/x\0a\0");
         assert_eq!(imp::parse_procargs2(&negative), None);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_empty_argv0_of_a_real_process_stays_first() {
+        use std::os::unix::process::CommandExt;
+        let mut child = std::process::Command::new("/bin/sleep")
+            .arg0("")
+            .arg("5")
+            .spawn()
+            .unwrap();
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        let args = loop {
+            let args = SystemProc.args(child.id());
+            // Until it has replaced the test process's image.
+            if args
+                .as_ref()
+                .is_some_and(|args| args.last().map(String::as_str) == Some("5"))
+            {
+                break args.unwrap();
+            }
+            assert!(std::time::Instant::now() < deadline, "{args:?}");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        };
+        let _ = child.kill();
+        let _ = child.wait();
+        assert_eq!(args, ["", "5"]);
     }
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
