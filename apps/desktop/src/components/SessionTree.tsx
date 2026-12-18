@@ -153,10 +153,17 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
   }, [sections, collapsed]);
 
   // Sorted by recent use, rows and groups spring to a new order; moved by
-  // hand, they are simply there.
-  const order = sections
-    .map((section) => `${section.key}:${section.sessions.map((each) => each.id).join(",")}`)
-    .join("\n");
+  // hand, they are simply there. The order is that of every session, so
+  // that a filter that hides rows, or a group closed, moves nothing.
+  const order = useMemo(() => {
+    const full = buildSidebar(shown);
+    return [
+      ...full.groups.map((group) => [group.project.key, ...group.sessions.map((each) => each.id)]),
+      full.background.map((each) => each.id),
+    ]
+      .map((list) => list.join(","))
+      .join("\n");
+  }, [shown]);
   useFlip(tree, order, { animate: sort === "recent", mode: sort });
 
   // The item that takes Tab: the one last moved to, else the active session.

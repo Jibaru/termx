@@ -5,7 +5,7 @@ import type { Project, Session, SessionId, WorkspaceSnapshot } from "./lib/ipc";
 import { defaultView, fakeConfig } from "./test/fakeConfig";
 import { flush, renderApp } from "./test/fakeWorkspace";
 import { openFooterMenu } from "./test/footer";
-import { session, workspace } from "./test/workspaceFixtures";
+import { agentState, session, workspace } from "./test/workspaceFixtures";
 
 /**
  * Sorting the sidebar by recent use (`sidebar.sort = "recent"`): the menu
@@ -408,6 +408,26 @@ describe("the move of the rows", () => {
     view.update(used("s-1", 10_000));
 
     expect(order()).toEqual(["s-1", "s-2", "s-3", "s-x", "s-bg"]);
+    expect(moves()).toEqual(new Map());
+  });
+
+  it("is not played when a filter hides rows", async () => {
+    // s-1 waits for the user: the filter of waiting sessions shows it alone.
+    const waiting = workspace(
+      sessions().map((each) =>
+        each.id === "s-1"
+          ? { ...each, agent: agentState({ status: "waitingForInput", waitingSince: 1_000 }) }
+          : each,
+      ),
+    );
+    const view = await renderApp(waiting, { config: sortedBy("recent") });
+    animate.mockClear();
+
+    act(() => {
+      view.workbench.cycleActivityFilter();
+    });
+
+    expect(order()).toEqual(["s-1"]);
     expect(moves()).toEqual(new Map());
   });
 
