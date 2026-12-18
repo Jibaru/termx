@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Merged by the Tauri bundler into the Info.plist of termx.app.
+
+  macOS attributes the microphone use of every program run in a terminal
+  to the terminal app (its "responsible process"). Without a usage
+  description here, macOS refuses those programs the microphone without
+  ever asking, and voice input such as Claude Code's "hold Space to talk"
+  finds no recording device. termx records nothing itself.
+-->
+<plist version="1.0">
+<dict>
+  <key>NSMicrophoneUsageDescription</key>
+  <string>termx does not record anything itself. Programs you run in termx, such as the voice input of a coding agent, ask for the microphone through it.</string>
+</dict>
+</plist>

@@ -385,3 +385,35 @@ program reports through the protocol is never guessed about: a program
 that reports says _idle_ when it is interrupted. Whatever the source, when
 the Claude Code process the hooks named is gone without saying goodbye,
 what the hooks said becomes _unknown_.
+
+## Voice input
+
+Claude Code's voice input (`/voice`, then hold Space to talk) records from
+the microphone of your Mac. Two things must work for it in termx.
+
+**The microphone permission.** macOS counts the microphone use of every
+program you run in a terminal as the terminal's own, so it is termx that
+needs the permission, not Claude Code. termx records nothing itself; it
+only passes the request on. The first time a program asks, macOS asks you
+whether termx may use the microphone. If you said no, or Claude Code says
+the microphone is denied or that it found no recording device, open
+**System Settings › Privacy & Security › Microphone**, turn **termx** on,
+then quit termx (Cmd+Q) and open it again.
+
+termx 0.3.1 and earlier did not declare that programs in it may ask for
+the microphone, so macOS refused them without asking and termx was never
+listed there. Update termx, quit it and open it again, then run `/voice`
+in Claude Code: macOS now asks.
+
+termx is not signed with a paid certificate, and macOS ties the permission
+to the exact build it was given to. After an update, macOS may ask again,
+or keep the switch on while refusing the new build. If voice input stops
+working after an update, turn **termx** off and on again in the same
+settings, or remove it with the **−** button so that macOS asks again.
+
+**Holding Space.** A terminal never reports that a key was released, so
+Claude Code knows Space is held only from the spaces the key repeat of the
+system keeps typing. termx passes every repeat on as it comes. If only one
+or two spaces appear and recording never starts, check that key repeat is
+on (System Settings › Keyboard › Key repeat rate), or switch Claude Code to
+tap mode with `/voice tap`.
