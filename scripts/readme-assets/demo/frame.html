@@ -195,7 +195,11 @@
           height: `${frame.height}px`,
         });
       });
-      const inner = new URLSearchParams({ theme, layout: params.get("layout") ?? "single" });
+      const inner = new URLSearchParams({
+        theme,
+        layout: params.get("layout") ?? "single",
+        sort: params.get("sort") ?? "manual",
+      });
       document.querySelector("iframe").src = `demo.html?${inner.toString()}`;
     </script>
   </body>
