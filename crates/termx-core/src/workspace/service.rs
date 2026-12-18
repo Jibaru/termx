@@ -430,6 +430,9 @@ struct Signals {
     /// A save is due now. See [`Mutation::persist_now`].
     urgent: AtomicBool,
     ticker: OnceLock<Thread>,
+    /// How many times the ticker thread went round its loop: a thread
+    /// that does not sleep shows here.
+    turns: AtomicU64,
 }
 
 impl Signals {
@@ -544,14 +547,32 @@ impl Entry {
         changed
     }
 
+    /// Whether its terminal can be looked at at all: a shell session that
+    /// runs. A Claude Code session is Claude Code, and background commands
+    /// show no agent.
+    fn samplable(&self) -> bool {
+        self.session.kind == SessionKind::Shell
+            && self.session.state == SessionState::Running
+            && self.session.terminal_id.is_some()
+    }
+
+    /// When its terminal is next to be looked at, if it printed something
+    /// since it was last: never for one that cannot be ([`Self::samplable`]).
+    fn sample_deadline(&self, interval: Duration) -> Option<Instant> {
+        if !self.samplable() || !self.sampling.output {
+            return None;
+        }
+        Some(
+            self.sampling
+                .last
+                .map_or_else(Instant::now, |last| after(last, interval)),
+        )
+    }
+
     /// Whether the foreground process of its terminal is to be looked at
-    /// now. Only for a shell session that runs: a Claude Code session is
-    /// Claude Code, and background commands show no agent.
+    /// now: see [`Self::samplable`].
     fn sample_due(&self, now: Instant, interval: Duration) -> bool {
-        if self.session.kind != SessionKind::Shell
-            || self.session.state != SessionState::Running
-            || self.session.terminal_id.is_none()
-        {
+        if !self.samplable() {
             return false;
         }
         let sampling = &self.sampling;
@@ -1299,12 +1320,15 @@ impl Shared {
                     mutation.changes.session(&key);
                 }
             }
+            // Never in the past: a deadline that is gone already would keep
+            // the thread from sleeping.
+            let soonest = after(Instant::now(), Duration::from_millis(10));
             state
                 .entries
                 .iter()
-                .filter(|entry| entry.session.kind == SessionKind::Shell && entry.sampling.output)
-                .filter_map(|entry| entry.sampling.last.map(|last| after(last, interval)))
+                .filter_map(|entry| entry.sample_deadline(interval))
                 .min()
+                .map(|deadline| deadline.max(soonest))
         })
     }
 
@@ -1388,6 +1412,7 @@ fn run_ticker(shared: &Arc<Shared>) {
     };
 
     while !signals.stop.load(Ordering::Acquire) {
+        signals.turns.fetch_add(1, Ordering::Relaxed);
         let now = Instant::now();
 
         let mut active = Vec::new();
@@ -2802,6 +2827,7 @@ impl Workspace {
             // What finished stays until the user has seen it; nothing
             // works or waits any more.
             entry.agent.process_exited(now_ms());
+            entry.sampling = Sampling::default();
             entry.sync_agent();
             entry.session.state = SessionState::Exited {
                 code: status.code(),
@@ -3782,6 +3808,40 @@ mod tests {
             .unwrap();
         assert!(workspace.terminal_started(&session.id, launch.generation, 1));
         (workspace, session.id, dir)
+    }
+
+    #[test]
+    fn the_thread_sleeps_once_a_shell_that_printed_has_exited() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut config = WorkspaceConfig::in_memory();
+        config.activity_coalesce = Duration::from_millis(5);
+        config.identity_sample_interval = Duration::from_millis(20);
+        let workspace = Workspace::open(config);
+        workspace.set_foreground_probe(Some(Arc::new(|_| Some(Foreground::Shell))));
+        let session = workspace
+            .create_session(NewSession::new(SessionKind::Shell, dir.path()))
+            .unwrap();
+        let launch = workspace
+            .begin_launch(&session.id, LaunchMode::Fresh)
+            .unwrap();
+        assert!(workspace.terminal_started(&session.id, launch.generation, 1));
+        let activity = workspace.activity_handle(&session.id).unwrap();
+        // It prints, is looked at, and prints again: a deadline is pending.
+        for _ in 0..5 {
+            activity.touch();
+            thread::sleep(Duration::from_millis(15));
+        }
+        activity.touch();
+        thread::sleep(Duration::from_millis(10));
+        workspace.terminal_exited(&session.id, launch.generation, &ExitStatus::from_code(0));
+        thread::sleep(Duration::from_millis(100));
+
+        let turns = || workspace.shared.signals.turns.load(Ordering::Relaxed);
+        let before = turns();
+        thread::sleep(Duration::from_millis(500));
+        let spent = turns() - before;
+        // Asleep but for its own timers (Git, every 10 s by default).
+        assert!(spent < 20, "the thread went round {spent} times in 500 ms");
     }
 
     fn hook(name: &str, pid: Option<u32>) -> HookEvent {
