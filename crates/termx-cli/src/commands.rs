@@ -733,7 +733,13 @@ fn describe_inspected(inspected: &SessionInspected) -> String {
     let session = &inspected.session;
     let mut lines = vec![
         format!("{}  {}", session.id, session.title),
-        format!("kind      {}", session.kind.as_str()),
+        format!(
+            "kind      {}{}",
+            session.kind.as_str(),
+            termx_protocol::control::agent_id_text(session.agent_id.as_deref())
+                .map(|id| format!(" ({id})"))
+                .unwrap_or_default()
+        ),
         format!("status    {}", session.status),
         format!("project   {}", session.project),
         format!("folder    {}", session.folder),

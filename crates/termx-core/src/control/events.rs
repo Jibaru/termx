@@ -54,6 +54,8 @@ struct Seen {
     project: String,
     exited: bool,
     agent: Option<String>,
+    /// Which coding agent runs in it, as `SessionInfo::agent_id` says.
+    agent_id: Value,
     program: Option<ProgramStatus>,
     name: Option<String>,
     task_title: Option<String>,
@@ -65,6 +67,11 @@ impl Seen {
             project,
             exited: matches!(session.state, SessionState::Exited { .. }),
             agent: super::supervise::agent_of(session),
+            // As `sessionList` tells it: a background command shows none.
+            agent_id: (session.kind != crate::workspace::SessionKind::Background)
+                .then_some(session.agent_id)
+                .flatten()
+                .map_or(Value::Null, |id| Value::String(id.as_str().to_owned())),
             program: program_status(session),
             name: session.name.clone(),
             task_title: session.task_title.clone(),
@@ -143,7 +150,10 @@ impl Stream {
                         events.push(event(
                             "session_created",
                             Some(key),
-                            json!({ "kind": crate::control::supervise::kind_name(session.kind) }),
+                            json!({
+                                "kind": crate::control::supervise::kind_name(session.kind),
+                                "agentId": seen.agent_id,
+                            }),
                         ));
                         // Created and ended between two looks.
                         if seen.exited {
@@ -162,11 +172,11 @@ impl Stream {
                                 json!({ "exitCode": exit_code_of(session) }),
                             ));
                         }
-                        if seen.agent != before.agent {
+                        if seen.agent != before.agent || seen.agent_id != before.agent_id {
                             events.push(event(
                                 "agent_state_changed",
                                 Some(key),
-                                json!({ "state": seen.agent }),
+                                json!({ "state": seen.agent, "agentId": seen.agent_id }),
                             ));
                         }
                         if seen.program != before.program {

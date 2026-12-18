@@ -394,7 +394,7 @@ more than one line. On success:
 2. one line per event, as it happens:
 
    ```text
-   {"v":3,"ok":true,"event":{"type":"agent_state_changed","at":1765000000000,"session":"s-0123456789abcdef","payload":{"state":"done"}}}
+   {"v":3,"ok":true,"event":{"type":"agent_state_changed","at":1765000000000,"session":"s-0123456789abcdef","payload":{"state":"done","agentId":"claude-code"}}}
    ```
 
 3. when termx ends the stream, a last response with `result: {ended}`:
@@ -406,15 +406,15 @@ more than one line. On success:
 
 A refusal comes instead of the first response, as for any operation.
 
-| `type`                   | `payload`                                                                |
-| ------------------------ | ------------------------------------------------------------------------ |
-| `session_created`        | `{kind}`: `claude`, `shell` or `background`                              |
-| `session_closed`         | `{}`                                                                     |
-| `session_exited`         | `{exitCode}`, `null` when a signal ended it                              |
-| `agent_state_changed`    | `{state}`, as `SessionInfo.agent` names it, `null` when there is none    |
-| `program_status_changed` | `{state, kind, progress}` as in `programStatus`, all `null` when cleared |
-| `title_changed`          | `{source}`: `user` (its name) or `task` (its task title); never a title  |
-| `focus_changed`          | `{}`; `session` is the newly focused session, or `null`                  |
+| `type`                   | `payload`                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_created`        | `{kind, agentId}`: `claude`, `shell` or `background`, and the coding agent (`SessionInfo.agentId`)                                               |
+| `session_closed`         | `{}`                                                                                                                                             |
+| `session_exited`         | `{exitCode}`, `null` when a signal ended it                                                                                                      |
+| `agent_state_changed`    | `{state, agentId}`: as `SessionInfo.agent` and `SessionInfo.agentId` name them, `null` when there is none; also sent when only `agentId` changes |
+| `program_status_changed` | `{state, kind, progress}` as in `programStatus`, all `null` when cleared                                                                         |
+| `title_changed`          | `{source}`: `user` (its name) or `task` (its task title); never a title                                                                          |
+| `focus_changed`          | `{}`; `session` is the newly focused session, or `null`                                                                                          |
 
 `at` is when termx saw it, in milliseconds since 1970. The list of types
 is `EVENT_TYPES` (`control.rs`); a client ignores a type it does not know.

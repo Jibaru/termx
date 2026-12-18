@@ -179,13 +179,16 @@ type, the session (`-` for none) and the payload.
 
 | `type`                   | `payload`                                               |
 | ------------------------ | ------------------------------------------------------- |
-| `session_created`        | `{"kind"}`                                              |
+| `session_created`        | `{"kind", "agentId"}`                                   |
 | `session_closed`         | `{}`                                                    |
 | `session_exited`         | `{"exitCode"}`, `null` when a signal ended it           |
-| `agent_state_changed`    | `{"state"}`                                             |
+| `agent_state_changed`    | `{"state", "agentId"}`                                  |
 | `program_status_changed` | `{"state", "kind", "progress"}`                         |
 | `title_changed`          | `{"source"}`: `user` or `task`, never the title         |
 | `focus_changed`          | `{}`; `session` is the newly focused session, or `null` |
+
+`agentId` is the coding agent termx found running in the session
+(`claude-code`, `codex`...), as `session list` says it, or `null`.
 
 Events are metadata only: never what a session printed, never a title or
 message a program chose, the clipboard or a link. Only a verified program

@@ -616,8 +616,9 @@ pub struct Event {
     /// The session it is about; `None` for `focus_changed` to a session
     /// the subscriber may not follow, or to no session.
     pub session: Option<String>,
-    /// What changed: `{exitCode}` for `session_exited`, `{state}` for
-    /// `agent_state_changed`, `{state, kind, progress}` for
+    /// What changed: `{kind, agentId}` for `session_created`, `{exitCode}`
+    /// for `session_exited`, `{state, agentId}` for `agent_state_changed`
+    /// (`agentId`: which coding agent runs in it, when termx knows), `{state, kind, progress}` for
     /// `program_status_changed`, `{source}` (`user` or `task`) for
     /// `title_changed`, `{}` otherwise.
     pub payload: Value,
@@ -925,6 +926,7 @@ mod tests {
                 shown: false,
                 caller: false,
                 user_named: false,
+                agent_id: Some("codex".to_owned()),
             },
             agent_state: None,
             program_status: Some(ProgramStatus {
@@ -938,6 +940,7 @@ mod tests {
         assert_eq!(value["id"], "s-1");
         assert_eq!(value["programStatus"]["kind"], "auth");
         assert_eq!(value["exitCode"], 3);
+        assert_eq!(value["agentId"], "codex");
         assert_eq!(
             serde_json::from_value::<SessionInspected>(value).unwrap(),
             inspected

@@ -1352,6 +1352,7 @@ fn self_is_only_what_termx_finds_from_the_process() {
         .unwrap();
     assert_eq!(inspected.session.id, f.reader.id.to_string());
     assert!(inspected.session.caller);
+    assert_eq!(inspected.session.agent_id.as_deref(), Some("claude-code"));
 
     // Without a process termx can place, TERMX_SESSION_ID is not enough.
     let response = f.ask(inspect("self"), Some(&f.reader), None);
@@ -1658,7 +1659,20 @@ fn events_tell_what_happens_to_the_sessions_of_the_project_and_nothing_more() {
         .unwrap();
     let created = following.next_of("session_created");
     assert_eq!(created.session.as_deref(), Some(session.id.as_str()));
-    assert_eq!(created.payload, serde_json::json!({"kind": "shell"}));
+    assert_eq!(
+        created.payload,
+        serde_json::json!({"kind": "shell", "agentId": null})
+    );
+    let claude = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Claude, f.dir.path()))
+        .unwrap();
+    let created = following.next_of("session_created");
+    assert_eq!(created.session.as_deref(), Some(claude.id.as_str()));
+    assert_eq!(
+        created.payload,
+        serde_json::json!({"kind": "claude", "agentId": "claude-code"})
+    );
 
     // Its program reports, with a message and a title: only the state.
     let launch = f
@@ -1674,7 +1688,10 @@ fn events_tell_what_happens_to_the_sessions_of_the_project_and_nothing_more() {
         b"\x1b]7501;state=working:progress=10:title=U2VjcmV0:msg=U2VjcmV0IG1lc3NhZ2U=\x07".to_vec(),
     );
     let agent = following.next_of("agent_state_changed");
-    assert_eq!(agent.payload, serde_json::json!({"state": "working"}));
+    assert_eq!(
+        agent.payload,
+        serde_json::json!({"state": "working", "agentId": null})
+    );
     let program = following.next_of("program_status_changed");
     assert_eq!(
         program.payload,
