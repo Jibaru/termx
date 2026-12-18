@@ -23,6 +23,8 @@ import {
   type McpApproved,
   type SessionSendEnded,
   type SessionSendRequested,
+  type SkillSetupEnded,
+  type SkillSetupRequested,
   type NotificationPermission,
   type WindowAppearance,
   type RestartAnswer,
@@ -362,6 +364,21 @@ const SEND_REQUESTED_KEYS = {
 const SEND_ENDED_KEYS = {
   id: true,
 } satisfies Record<keyof SessionSendEnded, true>;
+
+const SKILL_REQUESTED_KEYS = {
+  id: true,
+  agent: true,
+  action: true,
+  callerId: true,
+  callerTitle: true,
+  callerKind: true,
+  changes: true,
+  timeoutMs: true,
+} satisfies Record<keyof SkillSetupRequested, true>;
+
+const SKILL_ENDED_KEYS = {
+  id: true,
+} satisfies Record<keyof SkillSetupEnded, true>;
 
 const MCP_APPROVED_KEYS = {
   allowSend: true,
@@ -736,6 +753,11 @@ describe("the contract with the Rust side", () => {
     expectKeys(contract.notificationClicked, NOTIFICATION_CLICKED_KEYS);
     expectKeys(contract.sendRequested, SEND_REQUESTED_KEYS);
     expectKeys(contract.sendEnded, SEND_ENDED_KEYS);
+    expectKeys(contract.skillRequested, SKILL_REQUESTED_KEYS);
+    for (const change of contract.skillRequested.changes) expectKeys(change, CLAUDE_CHANGE_KEYS);
+    expect(["setup", "remove"]).toContain(contract.skillRequested.action);
+    expect(contract.skillRequested.agent).toBe("claude");
+    expectKeys(contract.skillEnded, SKILL_ENDED_KEYS);
     expectKeys(contract.mcpApproved, MCP_APPROVED_KEYS);
     expect(contract.notificationPermission).toEqual(NOTIFICATION_PERMISSIONS);
   });

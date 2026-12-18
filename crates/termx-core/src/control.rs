@@ -55,8 +55,12 @@
 //! configuration system implements; what the window does (notifications,
 //! the preview pane) is behind [`Ui`], which the application implements.
 
+mod events;
+mod inspect;
 pub mod rate;
+pub mod skill;
 pub mod supervise;
+pub mod target;
 
 pub use termx_protocol::configure;
 
@@ -74,11 +78,11 @@ use termx_protocol::control::{
 use termx_protocol::{ErrorKind, Op, Response};
 
 pub use self::rate::RateLimiter;
+pub use self::skill::{SkillAnswer, SkillRequest};
 pub use self::supervise::{Confirmation, McpApproval, McpApproved, SendRequest, TerminalOutput};
 use crate::diagnostics::tracing::{debug, info};
 use crate::pty::lock;
-use crate::socket::Hangup;
-use crate::socket::{Handler, Incoming};
+use crate::socket::{EventSink, Handler, Hangup, Incoming};
 use crate::workspace::order::{SortMode, sidebar_order};
 use crate::workspace::{
     NewSession, Session, SessionKey, SessionKind, SessionState, Workspace, WorkspaceError,
@@ -177,6 +181,51 @@ pub trait Ui: Send + Sync + 'static {
         let _ = (request, timeout, hangup);
         Confirmation::Unavailable("this termx has no window to ask the user in".to_owned())
     }
+
+    /// What installing (or, with `remove`, removing) the termx plugin of
+    /// `agent` would change, for the user to read before saying yes.
+    ///
+    /// # Errors
+    ///
+    /// When it cannot be told: this termx cannot set the plugin up, or its
+    /// files cannot be read.
+    fn skill_changes(
+        &self,
+        agent: &str,
+        remove: bool,
+    ) -> Result<Vec<termx_protocol::control::SkillChange>, UiError> {
+        let _ = (agent, remove);
+        Err(UiError::Unavailable(
+            "this termx cannot set the plugin up".to_owned(),
+        ))
+    }
+
+    /// What of the termx plugin of each coding agent is installed, as the
+    /// window sees it. Reads files only.
+    ///
+    /// # Errors
+    ///
+    /// When this termx cannot tell.
+    fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
+        Err(UiError::Unavailable(
+            "this termx cannot tell what is installed".to_owned(),
+        ))
+    }
+
+    /// Asks the user, in the window, whether to do `request`, waits for the
+    /// answer at most `timeout` and no longer than the client stays
+    /// (`hangup`), and does it when the user says yes, the way the window
+    /// does when the user sets the integration up there. Must not block
+    /// the window.
+    fn setup_skill(
+        &self,
+        request: &SkillRequest,
+        timeout: std::time::Duration,
+        hangup: &Hangup,
+    ) -> SkillAnswer {
+        let _ = (request, timeout, hangup);
+        SkillAnswer::Unavailable("this termx has no window to ask the user in".to_owned())
+    }
 }
 
 /// What the preview pane was asked to show.
@@ -241,6 +290,12 @@ pub struct Controller {
     waits: std::sync::atomic::AtomicUsize,
     /// The sends waiting for the user.
     pending_sends: std::sync::atomic::AtomicUsize,
+    /// The setups of a plugin waiting for the user.
+    pending_skills: std::sync::atomic::AtomicUsize,
+    /// The event streams running.
+    event_streams: std::sync::atomic::AtomicUsize,
+    /// How long the user has to answer a setup; shorter in tests.
+    skill_timeout: Duration,
     /// How often a wait looks; shorter in tests.
     wait_poll: Duration,
     /// One second of a wait; shorter in tests.
@@ -281,6 +336,11 @@ impl Controller {
             approval: Arc::default(),
             waits: std::sync::atomic::AtomicUsize::new(0),
             pending_sends: std::sync::atomic::AtomicUsize::new(0),
+            pending_skills: std::sync::atomic::AtomicUsize::new(0),
+            event_streams: std::sync::atomic::AtomicUsize::new(0),
+            skill_timeout: Duration::from_secs(u64::from(
+                termx_protocol::control::SKILL_CONFIRM_SECONDS,
+            )),
             wait_poll: supervise::WAIT_POLL,
             wait_second: Duration::from_secs(1),
             confirm_timeout: Duration::from_secs(u64::from(
@@ -291,7 +351,7 @@ impl Controller {
 
     /// The same, with `poll` as how often a wait looks, `second` as one
     /// second of a wait, and `confirm` as how long the user has to allow a
-    /// send: for tests.
+    /// send or a setup: for tests.
     #[must_use]
     pub fn with_supervision_timing(
         mut self,
@@ -302,6 +362,7 @@ impl Controller {
         self.wait_poll = poll;
         self.wait_second = second;
         self.confirm_timeout = confirm;
+        self.skill_timeout = confirm;
         self
     }
 
@@ -352,7 +413,7 @@ impl Controller {
     /// ([`Incoming::peer`]).
     #[must_use]
     pub fn answer_from(&self, op: Op, caller: Option<&str>, peer: Option<u32>) -> Response {
-        self.answer_until(op, caller, peer, &Hangup::new())
+        self.answer_until(op, caller, peer, &Hangup::new(), &EventSink::default())
     }
 
     /// Answers `request`, as long as its client stays.
@@ -363,6 +424,7 @@ impl Controller {
             request.caller.as_deref(),
             request.peer,
             &request.hangup,
+            &request.stream,
         )
     }
 
@@ -372,6 +434,7 @@ impl Controller {
         caller: Option<&str>,
         peer: Option<u32>,
         hangup: &Hangup,
+        stream: &EventSink,
     ) -> Response {
         let Some(workspace) = self.workspace.upgrade() else {
             return Response::error(ErrorKind::Internal, "termx is quitting");
@@ -381,7 +444,13 @@ impl Controller {
             .and_then(|caller| SessionKey::from_raw(caller).ok())
             .and_then(|key| workspace.session(&key));
         // The operations that wait do not hold the workspace meanwhile.
-        let waits = matches!(op, Op::SessionWait { .. } | Op::SessionSend { .. });
+        let waits = matches!(
+            op,
+            Op::SessionWait { .. }
+                | Op::SessionSend { .. }
+                | Op::EventsSubscribe { .. }
+                | Op::SkillSetup { .. }
+        );
         let workspace = if waits {
             drop(workspace);
             None
@@ -395,6 +464,7 @@ impl Controller {
                     state,
                     pattern,
                     timeout_seconds,
+                    exit,
                 },
                 _,
             ) => self.wait(
@@ -402,10 +472,22 @@ impl Controller {
                 state.as_deref(),
                 pattern.as_deref(),
                 timeout_seconds,
+                exit,
                 caller.as_ref(),
                 peer,
                 hangup,
             ),
+            (Op::EventsSubscribe { session }, _) => {
+                self.subscribe_events(session.as_deref(), caller.as_ref(), peer, hangup, stream)
+            }
+            (
+                Op::SkillSetup {
+                    agent,
+                    remove,
+                    dry_run,
+                },
+                _,
+            ) => self.setup_skill(&agent, remove, dry_run, caller.as_ref(), peer, hangup),
             (
                 Op::SessionSend {
                     session,
@@ -592,15 +674,40 @@ impl Controller {
                 state,
                 pattern,
                 timeout_seconds,
+                exit,
             } => self.wait(
                 &session,
                 state.as_deref(),
                 pattern.as_deref(),
                 timeout_seconds,
+                exit,
                 caller,
                 peer,
                 &Hangup::new(),
             ),
+            Op::Whoami => self.whoami(workspace, peer),
+            Op::SkillStatus => self
+                .ui
+                .skill_status()
+                .map(|status| Response::with_result(&status))
+                .map_err(|error| match error {
+                    UiError::NotFound(message) => Refusal::new(ErrorKind::NotFound, message),
+                    UiError::Unavailable(message) => Refusal::new(ErrorKind::Unavailable, message),
+                    UiError::Failed(message) => Refusal::new(ErrorKind::Internal, message),
+                }),
+            Op::SessionInspect { session } => self.inspect(workspace, &session, caller, peer),
+            Op::EventsSubscribe { session } => self.subscribe_events(
+                session.as_deref(),
+                caller,
+                peer,
+                &Hangup::new(),
+                &EventSink::default(),
+            ),
+            Op::SkillSetup {
+                agent,
+                remove,
+                dry_run,
+            } => self.setup_skill(&agent, remove, dry_run, caller, peer, &Hangup::new()),
             Op::SessionSend {
                 session,
                 text,
@@ -892,16 +999,25 @@ impl Controller {
                 .or_else(|| self.home.clone())
                 .ok_or_else(|| Refusal::new(ErrorKind::Invalid, "say which folder"))?,
         };
-        let session = workspace.create_session(NewSession {
+        let mut session = workspace.create_session(NewSession {
             kind,
             cwd,
             command,
-            name,
+            // A name is the user's, typed in the window: it outranks every
+            // title and names the session as a target. What a program asks
+            // for is a task title, which any program could give any of its
+            // sessions, so that it can never pass for another session.
+            name: None,
             show: true,
             // Flags are only given from the window: one that skips the
             // permission prompts must come from the user.
             claude_args: Vec::new(),
         })?;
+        if let Some(title) = name.as_deref().filter(|title| !title.trim().is_empty())
+            && self.setting("claude.auto_title") != Some(Value::Bool(false))
+        {
+            session = workspace.set_task_title(&session.id, Some(title))?.0;
+        }
         let shown = vec![session.id.clone()];
         Ok(Response::with_result(&SessionCreated {
             session: self.info(&session, &shown, caller),

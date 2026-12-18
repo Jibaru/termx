@@ -184,6 +184,15 @@ pub fn session_send_answer(state: State<'_, ClaudeState>, id: u64, allow: bool) 
     state.answer_send(id, allow)
 }
 
+/// Gives the answer of the user to the setup `id` a program asked for
+/// (`skill-setup-requested`, from `termx skill setup` or `termx skill
+/// remove`): `allow` installs or removes the plugin as Install and Remove
+/// do, else nothing changes. Resolves with whether it was still waiting.
+#[tauri::command]
+pub fn skill_setup_answer(state: State<'_, ClaudeState>, id: u64, allow: bool) -> bool {
+    state.answer_skill(id, allow)
+}
+
 /// What the user confirmed of `mcp.*` in the window: a value `config.toml`
 /// has that is not confirmed does not count, and the window asks.
 #[tauri::command]

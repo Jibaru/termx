@@ -245,6 +245,8 @@ impl Diagnostics {
         // Fails only when another `log` logger exists, which then keeps
         // receiving those records.
         let _ = tracing_log::LogTracer::init();
+        // The messages of the plugin installer hide the user as the log does.
+        termx_claude::set_path_redactor(|path| redact::path(path));
         diagnostics.install_panic_hook();
         diagnostics.log_startup();
         Ok(diagnostics)

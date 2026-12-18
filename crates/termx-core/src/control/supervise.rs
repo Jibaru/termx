@@ -87,7 +87,7 @@ pub const READ_INTERVAL: Duration = Duration::from_millis(500);
 pub const MAX_WAITS: usize = 16;
 
 /// The most waits of one session at once.
-pub const MAX_WAITS_PER_CALLER: usize = 4;
+pub const MAX_WAITS_PER_CALLER: usize = termx_protocol::control::MAX_WAITS_PER_CALLER;
 
 /// How often a wait looks at the session.
 pub const WAIT_POLL: Duration = Duration::from_millis(200);
@@ -231,7 +231,10 @@ pub(super) struct Limits {
     renames: HashMap<String, RateLimiter>,
     sends: HashMap<String, RateLimiter>,
     reads: HashMap<String, RateLimiter>,
+    pub(super) skills: HashMap<String, RateLimiter>,
     waits: HashMap<String, usize>,
+    /// The event streams of each session.
+    pub(super) streams: HashMap<String, usize>,
 }
 
 /// Who asks, as termx found it from the process that connected.
@@ -262,29 +265,55 @@ impl Who {
     }
 }
 
-/// One wait of one caller, given back when dropped.
-struct CallerWait<'a> {
+/// One of something a caller may only run a few of at once (waits, event
+/// streams), given back when dropped.
+pub(super) struct CallerCount<'a> {
     limits: &'a Mutex<Limits>,
+    which: fn(&mut Limits) -> &mut HashMap<String, usize>,
     who: String,
 }
 
-impl Drop for CallerWait<'_> {
+impl<'a> CallerCount<'a> {
+    /// One more for `who` in the counts `which` picks, unless it runs `max`
+    /// already.
+    pub(super) fn take(
+        limits: &'a Mutex<Limits>,
+        which: fn(&mut Limits) -> &mut HashMap<String, usize>,
+        who: &str,
+        max: usize,
+    ) -> Option<Self> {
+        let mut counts = lock(limits);
+        let count = which(&mut counts).entry(who.to_owned()).or_insert(0);
+        if *count >= max {
+            return None;
+        }
+        *count += 1;
+        Some(Self {
+            limits,
+            which,
+            who: who.to_owned(),
+        })
+    }
+}
+
+impl Drop for CallerCount<'_> {
     fn drop(&mut self) {
         let mut limits = lock(self.limits);
-        if let Some(count) = limits.waits.get_mut(&self.who) {
+        let counts = (self.which)(&mut limits);
+        if let Some(count) = counts.get_mut(&self.who) {
             *count = count.saturating_sub(1);
             if *count == 0 {
-                limits.waits.remove(&self.who);
+                counts.remove(&self.who);
             }
         }
     }
 }
 
 /// One more of something counted at once, given back when dropped.
-struct Slot<'a>(&'a std::sync::atomic::AtomicUsize);
+pub(super) struct Slot<'a>(&'a std::sync::atomic::AtomicUsize);
 
 impl<'a> Slot<'a> {
-    fn take(counter: &'a std::sync::atomic::AtomicUsize, max: usize) -> Option<Self> {
+    pub(super) fn take(counter: &'a std::sync::atomic::AtomicUsize, max: usize) -> Option<Self> {
         counter
             .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
                 (n < max).then_some(n + 1)
@@ -300,7 +329,7 @@ impl Drop for Slot<'_> {
     }
 }
 
-fn rate_limited(what: &str, wait: Duration) -> Refusal {
+pub(super) fn rate_limited(what: &str, wait: Duration) -> Refusal {
     let seconds = u32::try_from(wait.as_secs()).unwrap_or(u32::MAX).max(1);
     Refusal {
         kind: ErrorKind::RateLimited,
@@ -313,7 +342,7 @@ fn rate_limited(what: &str, wait: Duration) -> Refusal {
 }
 
 /// Takes one from the limiter of `who` in `limits`.
-fn take(
+pub(super) fn take(
     limits: &mut HashMap<String, RateLimiter>,
     who: &str,
     burst: u32,
@@ -339,7 +368,7 @@ fn normalized(status: &str) -> String {
 }
 
 /// What the agent of `session` does, as `sessionList` names it.
-fn agent_of(session: &Session) -> Option<String> {
+pub(super) fn agent_of(session: &Session) -> Option<String> {
     session.agent.as_ref().and_then(|agent| {
         serde_json::to_value(agent.status)
             .ok()
@@ -361,15 +390,16 @@ fn life_of(session: &Session) -> (u8, Option<u64>) {
     (stage, session.terminal_id)
 }
 
-impl Controller {
-    /// The session `id` names, or `unknownSession`.
-    fn target(workspace: &Workspace, id: &str) -> Result<Session, Refusal> {
-        SessionKey::from_raw(id)
-            .ok()
-            .and_then(|key| workspace.session(&key))
-            .ok_or_else(|| Refusal::new(ErrorKind::UnknownSession, format!("no session {id}")))
+/// The status the program of `session` ended with, once it ended; `None`
+/// when a signal ended it.
+pub(super) fn exit_code_of(session: &Session) -> Option<u32> {
+    match &session.state {
+        SessionState::Exited { code, .. } => *code,
+        _ => None,
     }
+}
 
+impl Controller {
     /// Who asks: the session the process `peer` runs in, the one whose
     /// terminal process is its nearest ancestor (the session it names when
     /// several are as near). Refused when it names another session as its
@@ -502,41 +532,47 @@ impl Controller {
         }))
     }
 
-    /// The session `id`, if the program that asks may read it: it runs in
-    /// a session, and `id` was started in the same project (the projects of
-    /// the folders both were started in, not where they went since) unless
-    /// the user allows every session (`mcp.read_scope`).
-    fn readable(
+    /// The session `target` names ([`resolve`](Self::resolve)), if the
+    /// program that asks may read it: it runs in a session, and the target
+    /// was started in the same project (the projects of the folders both
+    /// were started in, not where they went since) unless the user allows
+    /// every session (`mcp.read_scope`).
+    pub(super) fn readable(
         &self,
         workspace: &Workspace,
         id: &str,
         caller: Option<&Session>,
         peer: Option<u32>,
     ) -> Result<(Session, Session), Refusal> {
-        let Who::Session(reader) = self.who(workspace, caller, peer)? else {
+        let who = self.who(workspace, caller, peer)?;
+        // `self` of an unverified program: there is none to speak of.
+        if matches!(who, Who::Unverified) && id.trim() == super::target::SELF_TARGET {
+            self.resolve_target(workspace, id, &who, None)?;
+        }
+        let Who::Session(reader) = &who else {
             return Err(Refusal::new(
                 ErrorKind::Unauthorized,
-                "only a program that runs in a session of termx may read or wait on sessions, and termx cannot tell which session this one runs in",
+                "only a program that runs in a session of termx may read, inspect, wait on or follow sessions, and termx cannot tell which session this one runs in",
             ));
         };
-        let target = Self::target(workspace, id)?;
-        let all = self
-            .setting("mcp.read_scope")
-            .as_ref()
-            .and_then(Value::as_str)
-            == Some("all")
-            && self.approval.get().read_all;
+        let all = self.reads_all();
         // By the folders the sessions were started in, which a program
         // cannot change: the folder it reports (OSC 7, `cd`) moves what the
         // sidebar shows, not what it may read.
         let reader_project = workspace.project_of(&reader.cwd);
+        let target = self.resolve_target(
+            workspace,
+            id,
+            &who,
+            (!all).then_some(reader_project.key.as_str()),
+        )?;
         let target_project = workspace.project_of(&target.cwd);
         if !all && target_project.key != reader_project.key {
             return Err(Refusal {
                 kind: ErrorKind::RequiresUser,
                 message: format!(
-                    "{id} was started in another project ({}) than this session ({}): only sessions of the same project may be read. The user can allow every session in termx Settings (Tools for Claude > Sessions Claude may read, mcp.read_scope)",
-                    target_project.name, reader_project.name
+                    "{} was started in another project ({}) than this session ({}): only sessions of the same project may be read. The user can allow every session in termx Settings (Tools for Claude > Sessions Claude may read, mcp.read_scope)",
+                    target.id, target_project.name, reader_project.name
                 ),
                 details: serde_json::to_value(RequiresUserKeys {
                     keys: vec!["mcp.read_scope".to_owned()],
@@ -544,7 +580,17 @@ impl Controller {
                 .ok(),
             });
         }
-        Ok((reader, target))
+        Ok((reader.clone(), target))
+    }
+
+    /// Whether the user allows reading every session: `mcp.read_scope =
+    /// "all"` in the file, and confirmed in the window.
+    pub(super) fn reads_all(&self) -> bool {
+        self.setting("mcp.read_scope")
+            .as_ref()
+            .and_then(Value::as_str)
+            == Some("all")
+            && self.approval.get().read_all
     }
 
     /// `sessionRead`: the screen of a session, and lines above it.
@@ -601,6 +647,7 @@ impl Controller {
         state: Option<&str>,
         pattern: Option<&str>,
         timeout_seconds: Option<u32>,
+        exit: bool,
         caller: Option<&Session>,
         peer: Option<u32>,
         hangup: &Hangup,
@@ -608,7 +655,15 @@ impl Controller {
         let workspace = self.workspace()?;
         let (reader, start) = self.readable(&workspace, id, caller, peer)?;
         let state = state.map(str::trim).filter(|state| !state.is_empty());
+        if exit && (state.is_some() || pattern.is_some()) {
+            return Err(Refusal::new(
+                ErrorKind::Invalid,
+                "a wait for the exit takes no state and no pattern",
+            ));
+        }
         let target = match state {
+            // Only the end of the program: no state, no change.
+            None if exit => None,
             None if pattern.is_some() => None,
             None => Some(None),
             Some(state) if normalized(state) == "any" => Some(None),
@@ -655,36 +710,40 @@ impl Controller {
                 format!("{MAX_WAITS} waits already run: try again when one ends"),
             ));
         };
-        let _own = {
-            let mut limits = lock(&self.limits);
-            let count = limits.waits.entry(reader.id.to_string()).or_insert(0);
-            if *count >= MAX_WAITS_PER_CALLER {
-                return Err(Refusal::new(
-                    ErrorKind::RateLimited,
-                    format!(
-                        "this session already runs {MAX_WAITS_PER_CALLER} waits: try again when one ends"
-                    ),
-                ));
-            }
-            *count += 1;
-            CallerWait {
-                limits: &self.limits,
-                who: reader.id.to_string(),
-            }
+        let Some(_own) = CallerCount::take(
+            &self.limits,
+            |limits| &mut limits.waits,
+            reader.id.as_str(),
+            MAX_WAITS_PER_CALLER,
+        ) else {
+            return Err(Refusal::new(
+                ErrorKind::RateLimited,
+                format!(
+                    "this session already runs {MAX_WAITS_PER_CALLER} waits: try again when one ends"
+                ),
+            ));
         };
         let started = Instant::now();
         let deadline = started + self.wait_second * seconds;
         let initial_agent = agent_of(&start);
         let initial_life = life_of(&start);
         let done = |outcome: WaitOutcome, session: Option<&Session>, matched: Option<String>| {
+            let exit_code = session
+                .filter(|_| outcome == WaitOutcome::Exited)
+                .and_then(exit_code_of);
             let session = session.map(|session| self.info(session, &[], Some(&reader)));
             Response::with_result(&SessionWaited {
                 outcome,
                 session,
                 matched,
                 waited_ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
+                exit_code,
             })
         };
+        // A program that has ended already.
+        if exit && matches!(start.state, SessionState::Exited { .. }) {
+            return Ok(done(WaitOutcome::Exited, Some(&start), None));
+        }
         if let Some(Some(target)) = &target
             && initial_agent.as_deref() == Some(target.as_str())
         {
@@ -747,7 +806,7 @@ impl Controller {
                 }
             }
             let ended = matches!(session.state, SessionState::Exited { .. })
-                && !matches!(initial_life.0, 3);
+                && (exit || !matches!(initial_life.0, 3));
             if ended {
                 return Ok(done(WaitOutcome::Exited, Some(&session), None));
             }
@@ -825,7 +884,30 @@ impl Controller {
         }
         let workspace = self.workspace()?;
         let who = self.who(&workspace, caller, peer)?;
-        let target = Self::target(&workspace, id)?;
+        // A name or the end of an identifier is only looked for in the
+        // project of the program that asks (every project when the user
+        // allows reading all); an unverified program names a session by its
+        // identifier only.
+        // An unverified program names the session by its full identifier
+        // only: not by name, the end of one, `focused` or `self`.
+        if matches!(who, Who::Unverified)
+            && SessionKey::from_raw(id.trim())
+                .ok()
+                .and_then(|key| workspace.session(&key))
+                .is_none()
+        {
+            return Err(Refusal::new(
+                ErrorKind::Unauthorized,
+                "termx cannot tell which session this program runs in: it may only name the session to type into by its full identifier (termx session list)",
+            ));
+        }
+        let project = match &who {
+            Who::Session(_) if self.reads_all() => None,
+            Who::Session(session) => Some(workspace.project_of(&session.cwd).key),
+            Who::Unverified => Some(String::new()),
+        };
+        let target = self.resolve_target(&workspace, id, &who, project.as_deref())?;
+        let id = target.id.as_str();
         let terminal = match (&target.state, target.terminal_id) {
             (SessionState::Running | SessionState::Starting, Some(terminal)) => terminal,
             _ => {
@@ -999,12 +1081,12 @@ impl Controller {
 }
 
 /// What the client of a request that went away is told (nobody reads it).
-fn gone_away() -> Refusal {
+pub(super) fn gone_away() -> Refusal {
     Refusal::new(ErrorKind::Unavailable, "the client went away")
 }
 
 /// `kind` as the protocol names it.
-fn kind_name(kind: SessionKind) -> &'static str {
+pub(super) fn kind_name(kind: SessionKind) -> &'static str {
     match kind {
         SessionKind::Claude => "claude",
         SessionKind::Shell => "shell",

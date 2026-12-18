@@ -26,7 +26,7 @@
 #![warn(missing_docs)]
 
 pub mod agent_identity;
-pub mod claude;
+pub use termx_claude as claude;
 pub use termx_config as config;
 pub mod control;
 pub mod diagnostics;

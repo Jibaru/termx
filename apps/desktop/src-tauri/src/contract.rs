@@ -42,7 +42,7 @@ use termx_core::preview::{
 };
 
 use crate::appearance::{self, Accessibility, Appearance, Conditions};
-use crate::claude::{SendEnded, SendRequested};
+use crate::claude::{SendEnded, SendRequested, SkillEnded, SkillRequested};
 use crate::commands::claude::ClaudePreview;
 use crate::commands::config::{ConfigChange, ImportedPrefs};
 use crate::commands::error::{CommandError, ErrorKind};
@@ -767,6 +767,20 @@ fn contract() -> Value {
             timeout_ms: 60_000,
         },
         "sendEnded": SendEnded { id: 3 },
+        "skillRequested": SkillRequested {
+            id: 4,
+            agent: "claude".to_owned(),
+            action: "setup".to_owned(),
+            caller_id: Some("s-claude".to_owned()),
+            caller_title: Some("Login work".to_owned()),
+            caller_kind: Some("claude".to_owned()),
+            changes: vec![Change {
+                path: "~/.claude/settings.json".to_owned(),
+                description: "Set \"termx@termx\" to true in \"enabledPlugins\".".to_owned(),
+            }],
+            timeout_ms: 120_000,
+        },
+        "skillEnded": SkillEnded { id: 4 },
         "mcpApproved": McpApproved { allow_send: true, read_all: false },
         "notificationPermission": [
             NotificationPermission::Granted,

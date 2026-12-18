@@ -83,6 +83,37 @@ function groupByPath(changes: readonly ClaudeChange[]) {
   return [...groups].map(([path, descriptions]) => ({ path, descriptions }));
 }
 
+/** Every change, one entry per file, as text (never as markup). */
+export function ClaudeChanges({
+  changes,
+  testId,
+}: {
+  changes: readonly ClaudeChange[];
+  testId: string;
+}) {
+  return (
+    <ul className="claude-changes" data-testid={testId}>
+      {groupByPath(changes).map(({ path, descriptions }) => (
+        <li key={path} className="claude-change">
+          <code className="claude-change-path">{path}</code>
+          {descriptions.length === 1 ? (
+            <span className="claude-change-description">{descriptions[0]}</span>
+          ) : (
+            <ul className="claude-change-descriptions">
+              {descriptions.map((description, index) => (
+                // Two changes to one file may read alike: the position tells them apart.
+                <li key={index} className="claude-change-description">
+                  {description}
+                </li>
+              ))}
+            </ul>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 /** What the plugin does and changes, with Install and Not now. */
 export function ClaudeSetupDialog() {
   const workbench = useWorkbench();
@@ -140,25 +171,7 @@ export function ClaudeSetupDialog() {
         </p>
       )}
       {preview.status === "ready" && (
-        <ul className="claude-changes" data-testid="claude-changes">
-          {groupByPath(preview.preview.changes).map(({ path, descriptions }) => (
-            <li key={path} className="claude-change">
-              <code className="claude-change-path">{path}</code>
-              {descriptions.length === 1 ? (
-                <span className="claude-change-description">{descriptions[0]}</span>
-              ) : (
-                <ul className="claude-change-descriptions">
-                  {descriptions.map((description, index) => (
-                    // Two changes to one file may read alike: the position tells them apart.
-                    <li key={index} className="claude-change-description">
-                      {description}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </li>
-          ))}
-        </ul>
+        <ClaudeChanges changes={preview.preview.changes} testId="claude-changes" />
       )}
       {preview.status === "ready" && (
         <p className="modal-text claude-note" data-testid="claude-note">

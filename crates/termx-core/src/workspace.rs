@@ -139,7 +139,7 @@ pub use model::{
     MAX_CLAUDE_SESSION_ID_BYTES, MAX_COMMAND_BYTES, MAX_TASK_TITLE_CHARS, MAX_TITLE_CHARS, Session,
     SessionKey, SessionKind, SessionState, clean_task_title, clean_title, default_title, now_ms,
 };
-pub use notify::{ChangeSet, Subscription};
+pub use notify::{ChangeSet, RecvError, Subscription};
 pub use project::{GitInfo, Project, ProjectKind};
 pub use resume::{FilteredArgs, InvalidArguments, ResumeBlock};
 pub use service::{

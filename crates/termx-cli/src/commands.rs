@@ -10,6 +10,8 @@
 //!   (`Caller::Tool`) like through the socket, so the settings only the user
 //!   changes are refused there too; a running termx picks the change up
 //!   with its hot reload;
+//! - `skill` works on the files of the user, asking on the terminal;
+//! - `guide` needs nothing;
 //! - the others say they need termx, with exit status 3.
 
 use std::io::Write;
@@ -18,26 +20,20 @@ use std::sync::Arc;
 
 use serde_json::{Value, json};
 use termx_protocol::control::{
-    ConfigChange, ConfigPatch, ConfigValue, Keybindings, Problem, Schema, SessionCapture,
-    SessionCreated, SessionRenamed, SessionSent, SessionWaited, Sessions, Severity, ThemePreview,
-    Themes, Validation, WaitOutcome,
+    ConfigChange, ConfigPatch, ConfigValue, Event, EventsEnded, Keybindings, Problem, Schema,
+    SessionCapture, SessionCreated, SessionInspected, SessionRenamed, SessionSent, SessionWaited,
+    Sessions, Severity, ThemePreview, Themes, Validation, WaitOutcome, Whoami, WhoamiSettings,
 };
 use termx_protocol::service::{ConfigError, ConfigService};
 use termx_protocol::{ErrorKind, Op, Response, WireError};
 
-use crate::cli::{Cli, Command, ConfigCommand, KeysCommand, Kind, SessionCommand, ThemeCommand};
+use crate::cli::{
+    Agent, Cli, Command, ConfigCommand, KeysCommand, Kind, SessionCommand, SkillCommand,
+    ThemeCommand,
+};
 use crate::connect::{Failure, Termx};
 
-/// Exit status: refused or failed.
-pub const EXIT_FAILED: u8 = 1;
-/// Exit status: not inside termx, or termx cannot be reached.
-pub const EXIT_OUTSIDE: u8 = 3;
-/// Exit status: the configuration would not be valid.
-pub const EXIT_INVALID: u8 = 4;
-/// Exit status: asked too often.
-pub const EXIT_RATE_LIMITED: u8 = 5;
-/// Exit status: only the user may change it, in the settings of termx.
-pub const EXIT_REQUIRES_USER: u8 = 6;
+use crate::exit::{FAILED as EXIT_FAILED, INVALID as EXIT_INVALID, OUTSIDE as EXIT_OUTSIDE};
 
 /// What a command printed, and its exit status.
 pub struct Outcome {
@@ -52,6 +48,12 @@ pub struct Io<'a> {
     pub cwd: Option<PathBuf>,
     /// The configuration outside termx, when this build has one.
     pub direct: Option<Arc<dyn ConfigService>>,
+    /// What the user types, for a setup outside termx.
+    pub input: &'a mut dyn std::io::BufRead,
+    /// Whether the standard input is a terminal a person types on.
+    pub interactive: bool,
+    /// Set when the user presses Ctrl+C, for the commands that wait.
+    pub cancel: &'a std::sync::atomic::AtomicBool,
 }
 
 /// The answer of a command: a result to print, or why not.
@@ -84,7 +86,14 @@ pub fn run(cli: Cli, io: &mut Io<'_>) -> Outcome {
         Command::Config(command) => config(command, termx.as_ref(), io),
         Command::Theme(command) => theme(command, termx.as_ref(), io),
         Command::Keys(command) => keys(command, termx.as_ref(), io),
-        Command::Session(command) => session(command, termx.as_ref()),
+        Command::Session(command) => session(command, termx.as_ref(), io.cancel),
+        Command::Whoami => return whoami(termx.as_ref(), cli.json, io),
+        Command::Events { session } => return events(session, termx.as_ref(), cli.json, io),
+        Command::Guide => Ok(Printed::new(
+            json!({ "guide": crate::guide::guide() }),
+            crate::guide::guide(),
+        )),
+        Command::Skill(command) => skill(command, termx.as_ref(), io),
         Command::Open { path } => open(&path, termx.as_ref()),
         Command::Notify { title, body } => {
             ask(termx.as_ref(), Op::Notify { title, body }).map(|_| Printed::new(json!({}), ""))
@@ -127,12 +136,8 @@ fn print(answer: Answer, json: bool, io: &mut Io<'_>) -> Outcome {
         Err(failure) => {
             let status = match &failure {
                 Failure::OutsideTermx | Failure::Unreachable(_) => EXIT_OUTSIDE,
-                Failure::Refused(error) => match error.kind {
-                    ErrorKind::Invalid => EXIT_INVALID,
-                    ErrorKind::RateLimited => EXIT_RATE_LIMITED,
-                    ErrorKind::RequiresUser => EXIT_REQUIRES_USER,
-                    _ => EXIT_FAILED,
-                },
+                Failure::Refused(error) => crate::exit::of(error.kind),
+                Failure::Interrupted => crate::exit::INTERRUPTED,
             };
             if json {
                 let details = match &failure {
@@ -150,10 +155,20 @@ fn print(answer: Answer, json: bool, io: &mut Io<'_>) -> Outcome {
                     details: Some(details),
                     ..
                 }) = &failure
-                    && let Ok(problems) = serde_json::from_value::<Vec<Problem>>(details.clone())
                 {
-                    for problem in problems {
-                        let _ = writeln!(io.err, "  {}", describe_problem(&problem));
+                    if let Ok(problems) = serde_json::from_value::<Vec<Problem>>(details.clone()) {
+                        for problem in problems {
+                            let _ = writeln!(io.err, "  {}", describe_problem(&problem));
+                        }
+                    }
+                    for candidate in details["candidates"].as_array().into_iter().flatten() {
+                        let _ = writeln!(
+                            io.err,
+                            "  {}  {}  ({})",
+                            candidate["id"].as_str().unwrap_or_default(),
+                            candidate["title"].as_str().unwrap_or_default(),
+                            candidate["project"].as_str().unwrap_or_default()
+                        );
                     }
                 }
             }
@@ -550,7 +565,11 @@ fn keys(command: KeysCommand, termx: Option<&Termx>, io: &Io<'_>) -> Answer {
     }
 }
 
-fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
+fn session(
+    command: SessionCommand,
+    termx: Option<&Termx>,
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Answer {
     match command {
         SessionCommand::List => {
             let (sessions, json) = result::<Sessions>(&ask(termx, Op::SessionList)?)?;
@@ -615,25 +634,39 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
             text.push_str(&read.screen);
             Ok(Printed::new(json, text))
         }
+        SessionCommand::Inspect { session } => {
+            let (inspected, json) =
+                result::<SessionInspected>(&ask(termx, Op::SessionInspect { session })?)?;
+            Ok(Printed::new(json, describe_inspected(&inspected)))
+        }
         SessionCommand::Wait {
             session,
             state,
             pattern,
             timeout,
+            exit,
         } => {
-            let (waited, json) = result::<SessionWaited>(&ask(
-                termx,
+            let termx = termx.ok_or(Failure::OutsideTermx)?;
+            crate::interrupt::catch();
+            let response = termx.ask_until(
                 Op::SessionWait {
                     session,
                     state,
                     pattern,
                     timeout_seconds: Some(timeout),
+                    exit,
                 },
-            )?)?;
+                cancel,
+            )?;
+            let (waited, json) = result::<SessionWaited>(&response)?;
             let mut printed = Printed::new(json, describe_wait(&waited));
-            if waited.outcome == WaitOutcome::TimedOut {
-                printed.status = EXIT_FAILED;
-            }
+            printed.status = match waited.outcome {
+                WaitOutcome::TimedOut => EXIT_FAILED,
+                // The status of the program, as a shell gives it.
+                WaitOutcome::Exited if exit => waited.exit_code.map_or(EXIT_FAILED, exit_status),
+                WaitOutcome::Closed if exit => EXIT_FAILED,
+                _ => 0,
+            };
             Ok(printed)
         }
         SessionCommand::Send {
@@ -682,12 +715,226 @@ pub fn describe_wait(waited: &SessionWaited) -> String {
         WaitOutcome::Matched => {
             format!("matched: {}", waited.matched.as_deref().unwrap_or_default())
         }
-        WaitOutcome::Exited => "the program of the session ended".to_owned(),
+        WaitOutcome::Exited => match waited.exit_code {
+            Some(code) => format!("the program of the session ended with status {code}"),
+            None => "the program of the session ended".to_owned(),
+        },
         WaitOutcome::Closed => "the session was closed".to_owned(),
         WaitOutcome::TimedOut => {
             format!("nothing happened in {} s", waited.waited_ms.div_ceil(1000))
         }
     }
+}
+
+/// The exit status for a program that ended with `code`, as a shell gives
+/// it (modulo 256), except that a failure is never 0: a code that is a
+/// multiple of 256 (and not 0) is 1.
+#[must_use]
+pub fn exit_status(code: u32) -> u8 {
+    match u8::try_from(code % 256) {
+        Ok(0) if code != 0 => EXIT_FAILED,
+        Ok(status) => status,
+        Err(_) => EXIT_FAILED,
+    }
+}
+
+/// What `inspect` found, as lines.
+fn describe_inspected(inspected: &SessionInspected) -> String {
+    let session = &inspected.session;
+    let mut lines = vec![
+        format!("{}  {}", session.id, session.title),
+        format!(
+            "kind      {}{}",
+            session.kind.as_str(),
+            termx_protocol::control::agent_id_text(session.agent_id.as_deref())
+                .map(|id| format!(" ({id})"))
+                .unwrap_or_default()
+        ),
+        format!("status    {}", session.status),
+        format!("project   {}", session.project),
+        format!("folder    {}", session.folder),
+    ];
+    if let Some(agent) = &inspected.agent_state {
+        lines.push(format!(
+            "agent     {} (from {}{})",
+            agent.status,
+            agent.source,
+            if agent.stale { ", stale" } else { "" }
+        ));
+    }
+    if let Some(status) = &inspected.program_status {
+        let mut line = format!("program   {}", status.state);
+        if let Some(kind) = &status.kind {
+            line.push_str(&format!(" ({kind})"));
+        }
+        if let Some(progress) = status.progress {
+            line.push_str(&format!(" {progress}%"));
+        }
+        lines.push(line);
+    }
+    if let Some(code) = inspected.exit_code {
+        lines.push(format!("exit code {code}"));
+    }
+    lines.join("\n")
+}
+
+/// `termx whoami`: printed even when termx cannot be reached
+/// (`socketReachable: false`, exit status 3).
+fn whoami(termx: Option<&Termx>, json: bool, io: &mut Io<'_>) -> Outcome {
+    let answer = termx
+        .ok_or(Failure::OutsideTermx)
+        .and_then(|termx| termx.ask(Op::Whoami))
+        .and_then(|response| result::<Whoami>(&response));
+    let (whoami, status) = match answer {
+        Ok((whoami, _)) => (whoami, 0),
+        Err(failure @ Failure::Refused(_)) => return print(Err(failure), json, io),
+        Err(failure) => {
+            if !json {
+                let _ = writeln!(io.err, "termx: {}", failure.message());
+            }
+            (
+                Whoami {
+                    session: None,
+                    verified: false,
+                    project: None,
+                    folder: None,
+                    termx_version: env!("CARGO_PKG_VERSION").to_owned(),
+                    protocols: termx_protocol::SUPPORTED_VERSIONS.to_vec(),
+                    socket_reachable: false,
+                    settings: WhoamiSettings {
+                        allow_send: false,
+                        read_scope: "project".to_owned(),
+                        auto_title: true,
+                    },
+                },
+                EXIT_OUTSIDE,
+            )
+        }
+    };
+    let text = match &whoami.session {
+        Some(session) => format!(
+            "{}  {}\nproject   {}\nfolder    {}\nsend      {}\nread      {}",
+            session.id,
+            session.title,
+            whoami.project.as_deref().unwrap_or_default(),
+            whoami.folder.as_deref().unwrap_or_default(),
+            if whoami.settings.allow_send {
+                "allowed, asked each time"
+            } else {
+                "off"
+            },
+            whoami.settings.read_scope
+        ),
+        None if whoami.socket_reachable => {
+            "unverified: termx cannot tell which session runs this program (no `self`)".to_owned()
+        }
+        None => String::new(),
+    };
+    let mut printed = Printed::new(serde_json::to_value(&whoami).unwrap_or_default(), text);
+    printed.status = status;
+    print(Ok(printed), json, io)
+}
+
+/// `termx events`: one line per event until Ctrl+C or the end of the
+/// stream.
+fn events(session: Option<String>, termx: Option<&Termx>, json: bool, io: &mut Io<'_>) -> Outcome {
+    let Some(termx) = termx else {
+        return print(Err(Failure::OutsideTermx), json, io);
+    };
+    crate::interrupt::catch();
+    let mut ended: Option<String> = None;
+    let mut first = true;
+    let out = &mut *io.out;
+    let streamed = termx.stream(Op::EventsSubscribe { session }, io.cancel, |line| {
+        if first {
+            first = false;
+            return true;
+        }
+        if let Some(event) = &line.event {
+            if json {
+                let _ = writeln!(out, "{event}");
+            } else if let Ok(event) = serde_json::from_value::<Event>(event.clone()) {
+                let _ = writeln!(
+                    out,
+                    "{}  {}  {}",
+                    event.kind,
+                    event.session.as_deref().unwrap_or("-"),
+                    event.payload
+                );
+            }
+            let _ = out.flush();
+            return true;
+        }
+        if let Ok(end) = line.result_as::<EventsEnded>() {
+            ended = Some(end.ended);
+        }
+        false
+    });
+    match streamed {
+        Err(failure) => print(Err(failure), json, io),
+        Ok(()) => Outcome {
+            status: match ended.as_deref() {
+                Some("sessionClosed") => 0,
+                // The user narrowed what may be read.
+                Some("scopeChanged") => crate::exit::REQUIRES_USER,
+                // termx quit, closed the connection, or the client was slow.
+                _ => EXIT_FAILED,
+            },
+        },
+    }
+}
+
+/// `termx skill ...`.
+fn skill(command: SkillCommand, termx: Option<&Termx>, io: &mut Io<'_>) -> Answer {
+    let paths = crate::skill::paths(io.env);
+    match command {
+        SkillCommand::Show => Ok(Printed::new(
+            json!({ "guide": crate::guide::guide() }),
+            crate::guide::guide(),
+        )),
+        SkillCommand::Status => {
+            let status = crate::skill::status_of(termx, paths.as_ref());
+            let text = crate::skill::describe_status(&status);
+            Ok(Printed::new(status, text))
+        }
+        SkillCommand::Setup(target) => skill_setup(termx, paths.as_ref(), target, false, io),
+        SkillCommand::Remove(target) => skill_setup(termx, paths.as_ref(), target, true, io),
+    }
+}
+
+fn skill_setup(
+    termx: Option<&Termx>,
+    paths: Option<&termx_claude::Paths>,
+    target: crate::cli::SkillTarget,
+    remove: bool,
+    io: &mut Io<'_>,
+) -> Answer {
+    let agent = match target.agent {
+        Agent::Claude => "claude",
+    };
+    // Only while the window is asked: on a terminal, Ctrl+C must still end
+    // the prompt at once.
+    if !target.dry_run && termx.is_some() {
+        crate::interrupt::catch();
+    }
+    let mut terminal = crate::skill::Terminal {
+        interactive: io.interactive,
+        input: &mut *io.input,
+        prompt: &mut *io.err,
+    };
+    let changed = crate::skill::setup(
+        termx,
+        paths,
+        agent,
+        remove,
+        target.dry_run,
+        &mut terminal,
+        io.cancel,
+    )?;
+    Ok(Printed::new(
+        serde_json::to_value(&changed).unwrap_or_default(),
+        crate::skill::describe_change(&changed),
+    ))
 }
 
 fn open(path: &str, termx: Option<&Termx>) -> Answer {
@@ -813,6 +1060,16 @@ fn expand_home(shown: &str, env: &dyn Fn(&str) -> Option<String>) -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failure_of_the_program_never_exits_0() {
+        assert_eq!(exit_status(0), 0);
+        assert_eq!(exit_status(3), 3);
+        assert_eq!(exit_status(300), 44);
+        assert_eq!(exit_status(256), 1);
+        assert_eq!(exit_status(512), 1);
+        assert_eq!(exit_status(0xC000_0005), 5);
+    }
 
     #[test]
     fn positions_are_taken_off_paths() {

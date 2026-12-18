@@ -121,7 +121,7 @@ fn a_request_with_the_ticket_is_handed_on() {
     assert_eq!(response, Response::ok());
     assert_eq!(*recorded.ops.lock().unwrap(), vec![hook("s-1", "Stop")]);
     let pong = send(server, Request::new(server.ticket(), Op::Ping).to_line());
-    assert_eq!(pong.protocol, Some(2));
+    assert_eq!(pong.protocol, Some(3));
     assert_eq!(pong.app.as_deref(), Some("termx"));
 }
 

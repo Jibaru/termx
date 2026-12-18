@@ -7,17 +7,9 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 /// Inside a terminal of termx, every command talks to its window. Outside
 /// termx, the configuration commands work on the file directly (when this
 /// build has a configuration), and the others explain that they need termx.
+/// `termx guide` explains how a coding agent uses it.
 #[derive(Debug, Parser)]
-#[command(
-    name = "termx",
-    bin_name = "termx",
-    version,
-    propagate_version = true,
-    after_help = "Exit status: 0 done, 1 refused or failed, 2 wrong arguments, 3 not inside termx \
-(or termx unreachable), 4 the configuration would not be valid, 5 asked too often, 6 a setting only \
-you can change, in Settings (shell.*, editor.*, version, log.*, updates.*, mcp.*), or a session you \
-named."
-)]
+#[command(name = "termx", bin_name = "termx", version, propagate_version = true)]
 pub struct Cli {
     /// Print JSON instead of text, for programs.
     #[arg(long, global = true)]
@@ -38,9 +30,28 @@ pub enum Command {
     /// List and change key bindings.
     #[command(subcommand)]
     Keys(KeysCommand),
-    /// List, open, title, read, wait on and type into sessions.
+    /// List, open, title, inspect, read, wait on and type into sessions.
     #[command(subcommand)]
     Session(SessionCommand),
+    /// Say which session this program runs in, as termx finds it from its
+    /// processes, and what the user allows tools to do.
+    Whoami,
+    /// Follow what happens to the sessions of this project, as it happens:
+    /// one line per event, metadata only (never what a session prints).
+    #[command(
+        after_help = "Events: session_created, session_closed, session_exited, agent_state_changed, program_status_changed, title_changed, focus_changed.\n\nExamples:\n  termx events --json\n  termx events --session 'Dev server' --json"
+    )]
+    Events {
+        /// Only this session (a target: see `termx guide`).
+        #[arg(long, value_name = "TARGET")]
+        session: Option<String>,
+    },
+    /// Print the guide for coding agents: what termx lets them do, and how.
+    Guide,
+    /// Show, check, install or remove the termx skill and plugin of a coding
+    /// agent.
+    #[command(subcommand)]
+    Skill(SkillCommand),
     /// Show a file in the preview pane, next to this session.
     #[command(
         after_help = "Examples:\n  termx open README.md\n  termx open src/main.rs:42\n  termx open src/main.rs:42:7"
@@ -166,33 +177,52 @@ pub enum SessionCommand {
         /// At most 60 characters, on one line.
         title: Option<String>,
     },
+    /// Show a session: what it runs, what its agent does and what its
+    /// program last reported, never what it printed.
+    #[command(
+        after_help = "Examples:\n  termx session inspect self --json\n  termx session inspect 'Dev server'"
+    )]
+    Inspect {
+        /// The session: its identifier, the end of it (4 or more hexadecimal
+        /// digits), its title or name, self or focused.
+        #[arg(value_name = "TARGET")]
+        session: String,
+    },
     /// Print what a session shows, as plain text: its screen, and lines
     /// above it.
     #[command(after_help = "Example:\n  termx session read s-0123456789abcdef --lines 100")]
     Read {
-        /// The session, as `termx session list` names it.
+        /// The session: its identifier, the end of it (4 or more hexadecimal
+        /// digits), its title or name, self or focused.
+        #[arg(value_name = "TARGET")]
         session: String,
         /// Lines of scrollback above the screen (at most 500).
         #[arg(long, default_value_t = termx_protocol::control::DEFAULT_READ_LINES)]
         lines: u32,
     },
     /// Wait until the agent of a session reaches a state, changes, or until
-    /// a line it prints matches a pattern. Exit status 1 when the time runs
-    /// out.
+    /// a line it prints matches a pattern, or (--exit) until its program
+    /// ends. Exit status 1 when the time runs out.
     #[command(
-        after_help = "Examples:\n  termx session wait s-0123456789abcdef --state done\n  termx session wait s-0123456789abcdef --pattern 'listening on port \\d+' --timeout 300"
+        after_help = "With --exit, the exit status is that of the program of the session (modulo 256; 1 when a signal ended it or for a nonzero multiple of 256). It can collide with termx's own statuses: use --json and read outcome and exitCode.\n\nExamples:\n  termx session wait s-0123456789abcdef --state done\n  termx session wait s-0123456789abcdef --pattern 'listening on port \\d+' --timeout 300\n  termx session wait 'Tests' --exit --timeout 600 --json"
     )]
     Wait {
-        /// The session.
+        /// The session: its identifier, the end of it (4 or more hexadecimal
+        /// digits), its title or name, self or focused.
+        #[arg(value_name = "TARGET")]
         session: String,
         /// working, waitingForPermission, waitingForInput, waitingForAuth,
         /// done, error, idle, or any
         /// (any change; the default without --pattern).
-        #[arg(long)]
+        #[arg(long, conflicts_with = "exit")]
         state: Option<String>,
         /// A regular expression, matched against each new line.
-        #[arg(long)]
+        #[arg(long, conflicts_with = "exit")]
         pattern: Option<String>,
+        /// Wait for the program of the session to end, and exit with its
+        /// status.
+        #[arg(long)]
+        exit: bool,
         /// Seconds, at most 600.
         #[arg(long, default_value_t = termx_protocol::control::DEFAULT_WAIT_SECONDS)]
         timeout: u32,
@@ -203,7 +233,9 @@ pub enum SessionCommand {
         after_help = "Keys: enter, tab, shift+tab, escape, backspace, up, down, right, left, ctrl+c, ctrl+d.\n\nExample:\n  termx session send s-0123456789abcdef 'npm test' --key enter"
     )]
     Send {
-        /// The session.
+        /// The session: its identifier, the end of it (4 or more hexadecimal
+        /// digits), its title or name, or focused (never this one).
+        #[arg(value_name = "TARGET")]
         session: String,
         /// The text, on one line.
         text: Option<String>,
@@ -211,6 +243,39 @@ pub enum SessionCommand {
         #[arg(long = "key")]
         keys: Vec<String>,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum SkillCommand {
+    /// Print the guide for coding agents (the same as `termx guide`).
+    Show,
+    /// Say what is installed for each coding agent termx knows, and whether
+    /// it is up to date. Changes nothing.
+    Status,
+    /// Install the termx plugin (skills, hooks, MCP server) of a coding
+    /// agent, once you say yes: in the termx window when run inside termx,
+    /// else on this terminal.
+    #[command(after_help = "Example:\n  termx skill setup --agent claude --dry-run")]
+    Setup(SkillTarget),
+    /// Remove the termx plugin of a coding agent, once you say yes, putting
+    /// its settings back as they were when nothing else changed them.
+    Remove(SkillTarget),
+}
+
+#[derive(Debug, Args)]
+pub struct SkillTarget {
+    /// The coding agent.
+    #[arg(long, value_enum)]
+    pub agent: Agent,
+    /// Only print what would change.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Agent {
+    /// Claude Code.
+    Claude,
 }
 
 #[derive(Debug, Args)]
@@ -232,4 +297,14 @@ pub enum Kind {
     Claude,
     /// Your shell.
     Shell,
+}
+
+/// The command line, with the exit statuses in its help.
+#[must_use]
+pub fn command() -> clap::Command {
+    use clap::CommandFactory;
+    let statuses = crate::exit::help();
+    Cli::command()
+        .after_help(statuses.clone())
+        .after_long_help(statuses)
 }

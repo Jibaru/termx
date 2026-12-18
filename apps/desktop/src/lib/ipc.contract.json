@@ -1684,6 +1684,24 @@
     "text": "npm test",
     "timeoutMs": 60000
   },
+  "skillEnded": {
+    "id": 4
+  },
+  "skillRequested": {
+    "action": "setup",
+    "agent": "claude",
+    "callerId": "s-claude",
+    "callerKind": "claude",
+    "callerTitle": "Login work",
+    "changes": [
+      {
+        "description": "Set \"termx@termx\" to true in \"enabledPlugins\".",
+        "path": "~/.claude/settings.json"
+      }
+    ],
+    "id": 4,
+    "timeoutMs": 120000
+  },
   "snapshot": {
     "layout": {
       "focused": 2,

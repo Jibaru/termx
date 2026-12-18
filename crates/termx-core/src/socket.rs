@@ -2,9 +2,10 @@
 //! command and its MCP server talk to.
 //!
 //! The protocol is that of [`termx_protocol`]: one JSON request per line,
-//! one response line for each. This module only listens, authenticates and
-//! frames: what a request does is up to the [`Handler`] given to
-//! [`Server::start`].
+//! one response line for each, except for a stream (`eventsSubscribe`),
+//! whose handler writes lines through the [`EventSink`] of its request
+//! until it answers. This module only listens, authenticates and frames:
+//! what a request does is up to the [`Handler`] given to [`Server::start`].
 //!
 //! # Who can connect
 //!
@@ -110,6 +111,68 @@ pub struct Incoming {
     /// Set when the client goes away before it is answered: an operation
     /// that waits stops then.
     pub hangup: Hangup,
+    /// Where an operation that streams (`eventsSubscribe`) writes the lines
+    /// that come before its response.
+    pub stream: EventSink,
+}
+
+/// How many lines of a stream may wait to be written before the client is
+/// taken for one that does not read.
+pub const STREAM_BUFFER: usize = 256;
+
+/// Where a handler writes the lines of a stream, before its response: each
+/// goes to the client as soon as it can be written. A sink that leads
+/// nowhere (no connection streams there) takes nothing.
+#[derive(Debug, Clone, Default)]
+pub struct EventSink(Option<tokio::sync::mpsc::Sender<Response>>);
+
+/// What became of a line given to an [`EventSink`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Emitted {
+    /// It is on its way.
+    Sent,
+    /// Too many lines wait already: the client does not read.
+    Full,
+    /// Nobody reads any more, or nobody ever did.
+    Closed,
+}
+
+/// Every sink is the same to a request that is compared: what it carries
+/// is not.
+impl PartialEq for EventSink {
+    fn eq(&self, _: &Self) -> bool {
+        true
+    }
+}
+
+impl EventSink {
+    /// A sink and what reads it, `capacity` lines deep: for the connection,
+    /// and for tests of handlers, which read with
+    /// [`try_recv`](tokio::sync::mpsc::Receiver::try_recv).
+    #[must_use]
+    pub fn channel(capacity: usize) -> (Self, tokio::sync::mpsc::Receiver<Response>) {
+        let (sender, receiver) = tokio::sync::mpsc::channel(capacity.max(1));
+        (Self(Some(sender)), receiver)
+    }
+
+    /// Whether lines given here reach a client.
+    #[must_use]
+    pub fn streams(&self) -> bool {
+        self.0.as_ref().is_some_and(|sender| !sender.is_closed())
+    }
+
+    /// Sends `line` on its way, without waiting.
+    pub fn emit(&self, line: Response) -> Emitted {
+        use tokio::sync::mpsc::error::TrySendError;
+        let Some(sender) = &self.0 else {
+            return Emitted::Closed;
+        };
+        match sender.try_send(line) {
+            Ok(()) => Emitted::Sent,
+            Err(TrySendError::Full(_)) => Emitted::Full,
+            Err(TrySendError::Closed(_)) => Emitted::Closed,
+        }
+    }
 }
 
 /// Whether the client of a request went away: it closed the connection, or
@@ -154,6 +217,7 @@ impl Incoming {
             caller: caller.map(str::to_owned),
             peer: None,
             hangup: Hangup::new(),
+            stream: EventSink::default(),
         }
     }
 
@@ -162,6 +226,14 @@ impl Incoming {
     #[must_use]
     pub fn from_peer(mut self, peer: Option<u32>) -> Self {
         self.peer = peer;
+        self
+    }
+
+    /// The same request, streaming its lines to `stream`: for handlers and
+    /// their tests.
+    #[must_use]
+    pub fn streaming_to(mut self, stream: EventSink) -> Self {
+        self.stream = stream;
         self
     }
 }
@@ -356,25 +428,68 @@ async fn serve_connection(
                 let request = std::mem::take(&mut line);
                 let shared = Arc::clone(shared);
                 let hangup = Hangup::new();
+                // The lines a stream writes before its response.
+                let (sink, mut lines) = EventSink::channel(STREAM_BUFFER);
                 let task = {
                     let hangup = hangup.clone();
-                    tokio::task::spawn_blocking(move || answer(&request, &shared, peer, &hangup))
+                    let shared = Arc::clone(&shared);
+                    tokio::task::spawn_blocking(move || {
+                        answer(&request, &shared, peer, &hangup, sink)
+                    })
                 };
                 tokio::pin!(task);
                 // Meanwhile, the end of the connection means the client went
                 // away; more input (a next request) means it is still there.
                 let mut watching = true;
+                // Whether the lines of a stream can still be written.
+                let mut writing = true;
+                // Whether the request streams: it wrote a line before its
+                // response.
+                let mut streaming = false;
                 let answered = loop {
                     tokio::select! {
                         answered = &mut task => break answered,
                         more = reader.fill_buf(), if watching => {
-                            watching = false;
-                            if more.map_or(true, |more| more.is_empty()) {
+                            match more {
+                                Err(_) => {
+                                    watching = false;
+                                    hangup.set();
+                                }
+                                Ok([]) => {
+                                    watching = false;
+                                    hangup.set();
+                                }
+                                // A stream reads nothing more: what comes is
+                                // dropped, and its end still seen.
+                                Ok(more) if streaming => {
+                                    let taken = more.len();
+                                    reader.consume(taken);
+                                }
+                                Ok(_) => watching = false,
+                            }
+                        }
+                        Some(line) = lines.recv(), if writing => {
+                            if !streaming {
+                                streaming = true;
+                                watching = true;
+                            }
+                            if !write_line(&mut writer, &line, shared.idle_timeout).await {
+                                // It does not read: the stream ends.
+                                writing = false;
+                                lines.close();
                                 hangup.set();
                             }
                         }
                     }
                 };
+                // The lines written just before the response go first.
+                while writing && let Ok(line) = lines.try_recv() {
+                    writing = write_line(&mut writer, &line, shared.idle_timeout).await;
+                }
+                // A line of the stream may have been cut: nothing more.
+                if !writing {
+                    return;
+                }
                 match answered {
                     Ok(answered) => answered,
                     Err(_) => (
@@ -384,15 +499,25 @@ async fn serve_connection(
                 }
             }
         };
-        let written = tokio::time::timeout(shared.idle_timeout, async {
-            writer.write_all(&response.to_line()).await?;
-            writer.flush().await
-        })
-        .await;
-        if close || !matches!(written, Ok(Ok(()))) {
+        let written = write_line(&mut writer, &response, shared.idle_timeout).await;
+        if close || !written {
             return;
         }
     }
+}
+
+/// Writes `response` as one line, within `timeout`; whether it was.
+async fn write_line(
+    writer: &mut (impl AsyncWrite + Unpin),
+    response: &Response,
+    timeout: Duration,
+) -> bool {
+    let written = tokio::time::timeout(timeout, async {
+        writer.write_all(&response.to_line()).await?;
+        writer.flush().await
+    })
+    .await;
+    matches!(written, Ok(Ok(())))
 }
 
 /// What [`read_line`] read.
@@ -469,7 +594,13 @@ fn is_power_of_ten(mut n: u64) -> bool {
 
 /// The response to one line, and whether to close the connection after
 /// it.
-fn answer(line: &[u8], shared: &Shared, peer: Option<u32>, hangup: &Hangup) -> (Response, bool) {
+fn answer(
+    line: &[u8],
+    shared: &Shared,
+    peer: Option<u32>,
+    hangup: &Hangup,
+    stream: EventSink,
+) -> (Response, bool) {
     let refuse = |kind, message: &str| (Response::error(kind, message), true);
     let Ok(serde_json::Value::Object(mut request)) = serde_json::from_slice(line) else {
         debug!(
@@ -486,7 +617,7 @@ fn answer(line: &[u8], shared: &Shared, peer: Option<u32>, hangup: &Hangup) -> (
     else {
         return refuse(
             ErrorKind::UnsupportedVersion,
-            "this termx speaks versions 1 and 2 of the protocol",
+            "this termx speaks versions 1, 2 and 3 of the protocol",
         );
     };
     let refuse = |kind, message: &str| (Response::error(kind, message).in_version(version), true);
@@ -538,6 +669,7 @@ fn answer(line: &[u8], shared: &Shared, peer: Option<u32>, hangup: &Hangup) -> (
                 caller,
                 peer,
                 hangup: hangup.clone(),
+                stream,
             };
             // A panic in the handler is a bug; it must not take the
             // server down with it.
@@ -572,7 +704,13 @@ mod tests {
 
     fn answer_to(line: &str) -> (serde_json::Value, bool) {
         let shared = shared(|_| Response::ok());
-        let (response, close) = answer(line.as_bytes(), &shared, None, &Hangup::new());
+        let (response, close) = answer(
+            line.as_bytes(),
+            &shared,
+            None,
+            &Hangup::new(),
+            EventSink::default(),
+        );
         (serde_json::to_value(response).unwrap(), close)
     }
 
@@ -585,7 +723,7 @@ mod tests {
         assert_eq!(kind("not json"), "malformed");
         assert_eq!(kind("[1]"), "malformed");
         assert_eq!(
-            kind(r#"{"v":3,"ticket":"x","op":"ping"}"#),
+            kind(r#"{"v":4,"ticket":"x","op":"ping"}"#),
             "unsupportedVersion"
         );
         assert_eq!(kind(r#"{"ticket":"x","op":"ping"}"#), "unsupportedVersion");
@@ -602,6 +740,21 @@ mod tests {
             )),
             "malformed"
         );
+        // An operation of version 3 in a request of version 2: a client of
+        // version 2 never sends one, and gets what it always got.
+        for op in [
+            "whoami",
+            "eventsSubscribe",
+            "sessionInspect",
+            "skillSetup",
+            "skillStatus",
+        ] {
+            assert_eq!(
+                kind(&format!(r#"{{"v":2,"ticket":"{TICKET}","op":"{op}"}}"#)),
+                "unknownOp",
+                "{op}"
+            );
+        }
         assert_eq!(kind(r#"{"v":1,"op":"ping"}"#), "unauthorized");
         assert_eq!(
             kind(r#"{"v":1,"ticket":"0123456789abcdef0123456789abcdee","op":"ping"}"#),
@@ -620,8 +773,8 @@ mod tests {
         assert!(!close);
         assert_eq!(pong["ok"], true);
         assert_eq!(pong["v"], 1);
-        assert_eq!(pong["protocol"], 2);
-        assert_eq!(pong["protocols"], serde_json::json!([1, 2]));
+        assert_eq!(pong["protocol"], 3);
+        assert_eq!(pong["protocols"], serde_json::json!([1, 2, 3]));
 
         let (ok, close) = answer_to(&format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
@@ -646,7 +799,13 @@ mod tests {
         let shared = shared(Recorder(Arc::clone(&seen)));
         let line = format!(r#"{{"v":2,"ticket":"{TICKET}","caller":"s-1","op":"sessionList"}}"#);
 
-        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
+        let (response, close) = answer(
+            line.as_bytes(),
+            &shared,
+            Some(7),
+            &Hangup::new(),
+            EventSink::default(),
+        );
 
         assert!(!close);
         assert_eq!(response.v, 2);
@@ -664,7 +823,13 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, _) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
+        let (response, _) = answer(
+            line.as_bytes(),
+            &shared,
+            Some(7),
+            &Hangup::new(),
+            EventSink::default(),
+        );
         assert_eq!(response.v, 1);
     }
 
@@ -681,7 +846,13 @@ mod tests {
         let line = format!(
             r#"{{"v":1,"ticket":"{TICKET}","op":"hook","session":"s-1","event":{{"name":"Stop","at":1}}}}"#
         );
-        let (response, close) = answer(line.as_bytes(), &shared, Some(7), &Hangup::new());
+        let (response, close) = answer(
+            line.as_bytes(),
+            &shared,
+            Some(7),
+            &Hangup::new(),
+            EventSink::default(),
+        );
         assert_eq!(response.error.unwrap().kind, ErrorKind::Internal);
         assert!(!close);
     }

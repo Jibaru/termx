@@ -3,7 +3,8 @@
 termx listens on a local socket that the programs of its terminals talk
 to: the hooks of its Claude Code plugin, the `termx` command and its MCP
 server. This page is the reference of what they say. The types are in
-`crates/termx-protocol` (`lib.rs` and `control.rs`).
+`crates/termx-protocol` (`lib.rs` and `control.rs`). The command itself is
+described in [The termx command](cli.md).
 
 ## Finding termx
 
@@ -55,7 +56,8 @@ gives more than the ticket does:
 - settings that run programs and commands are refused to every program.
 
 The operations on sessions (`sessionRename`, `sessionRead`,
-`sessionWait`, `sessionSend`) do not take `caller` on trust. termx finds
+`sessionWait`, `sessionSend`, and in version 3 `sessionInspect`,
+`eventsSubscribe` and `skillSetup`) do not take `caller` on trust. termx finds
 the session the connecting process runs in: the one whose terminal
 process is its nearest ancestor (at most 32 parents up; on Windows a
 "parent" that started after its child is not one). Then:
@@ -63,16 +65,20 @@ process is its nearest ancestor (at most 32 parents up; on Windows a
 - a `caller` that names another session is refused (`unauthorized`);
 - a program termx cannot place (the system did not tell the process, or
   it runs in no session of termx) is **unverified**: it may not title,
-  read or wait on a session (`unauthorized`); its sends are shown to the
-  user as from an "Unverified program", and all unverified programs share
-  one rate limit;
-- counts (titles, reads, waits, sends) are kept per session found this
-  way, so naming other sessions buys nothing.
+  read, wait on or follow a session (`unauthorized`) and has no `self`;
+  its sends and setups are shown to the user as from an "Unverified
+  program", and all unverified programs share one rate limit;
+- counts (titles, reads, waits, sends, event streams, setups) are kept
+  per session found this way, so naming other sessions buys nothing.
+
+`whoami` ignores `caller` altogether: it answers what termx found from the
+process, and nothing else.
 
 ## Framing
 
 One JSON object per line, `\n` after it; one response line per request, in
-order, on the same connection. A request is at most 64 KiB, a response at
+order, on the same connection. The one exception is `eventsSubscribe`,
+which answers with several lines (see [Events](#events)). A request is at most 64 KiB, a response at
 most 4 MiB. A connection that sends nothing for 500 ms is closed. At most
 128 connections are served at once.
 
@@ -87,21 +93,37 @@ most 4 MiB. A connection that sends nothing for 500 ms is closed. At most
   It is where a relative path is resolved, where a new session starts by
   default, what a notification leads to. A caller that is not a session is
   ignored.
-- `result`: what a version 2 operation answers.
+- `result`: what a version 2 or 3 operation answers.
+- `event`: one event of `eventsSubscribe`, in a line of its own (version
+  3).
 - `error.details`: for `invalid`, the list of problems; for `rateLimited`,
-  `{"retryAfterSeconds": n}`.
+  `{"retryAfterSeconds": n}`; for `unknownSession` and `ambiguous`, the
+  sessions a target could mean (see [Targets](#targets)).
 
 ## Versions
 
-termx speaks versions 1 and 2. A new version only adds operations and
-fields; clients ignore fields they do not know.
+termx speaks versions 1, 2 and 3. A new version only adds operations,
+fields and error kinds; clients ignore fields they do not know.
 
 - **Version 1**: `ping` and `hook`. The hook sender keeps sending version 1,
   so that it works with any termx, older or newer.
-- **Version 2**: everything below. A version 2 operation in a version 1
-  request is answered `unknownOp`. A termx that only speaks version 1
-  answers a version 2 request `unsupportedVersion`; `termx` then says that
-  termx is older than the command.
+- **Version 2**: the configuration, themes, key bindings, sessions,
+  `open` and `notify` (the table below, except the operations marked 3). A
+  version 2 operation in a version 1 request is answered `unknownOp`. A
+  termx that only speaks version 1 answers a version 2 request
+  `unsupportedVersion`.
+- **Version 3**: `whoami`, `sessionInspect`, `eventsSubscribe` (the only
+  operation that streams), `skillSetup`, `exit` in `sessionWait` (and
+  `exitCode` in its result), the error kind `ambiguous` and the
+  `candidates` of a target that names no session or several. A version 3
+  operation in a version 2 request is answered `unknownOp`, so a version 2
+  client gets exactly what it always got.
+- A client sends each request in the oldest version that has it, so that
+  an older termx still answers what it knows. `sessionWait` with `exit` is
+  only ever sent as version 3: a version 2 termx would ignore `exit` and
+  wait for any change. A termx older than the request answers
+  `unsupportedVersion`; `termx` then says that termx is older than the
+  command.
 - `ping` answers `protocol` (the newest version termx speaks) and
   `protocols` (all of them).
 
@@ -110,33 +132,40 @@ termx closes the connection; after other errors the connection stays open.
 
 ## Operations
 
-| `op`              | Fields                                                                  | `result`                                                                |
-| ----------------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| `ping`            |                                                                         | in the response itself: `protocol`, `protocols`, `app`, `version`       |
-| `hook`            | `session`, `event` (version 1)                                          | none                                                                    |
-| `configGet`       | `key?` (dotted key or table)                                            | `{key?, value, setInFile, path, problems?}`                             |
-| `configSchema`    |                                                                         | `{schema}`: the JSON Schema of `config.toml`                            |
-| `configSet`       | `patches: [{key, value?}]`, `dryRun?`                                   | `{diff: [{key, before, after}], warnings?, applied, path}`              |
-| `configValidate`  | `text`                                                                  | `{valid, problems: [{key?, file?, line?, column?, message, severity}]}` |
-| `themeList`       |                                                                         | `{themes: [{name, appearance?, current}]}`                              |
-| `themePreview`    | `name`, `seconds?` (default 20, at most 120)                            | `{name, revertsInSeconds}`                                              |
-| `themePreviewEnd` | `keep`                                                                  | a `configSet` result when kept, `{}` otherwise                          |
-| `themeSet`        | `name`                                                                  | a `configSet` result                                                    |
-| `keybindingList`  |                                                                         | `{bindings: [{action, key, defaultKey?, description?}], reserved}`      |
-| `keybindingSet`   | `action`, `key?` (absent: the default)                                  | a `configSet` result                                                    |
-| `sessionList`     |                                                                         | `{sessions: [SessionInfo]}`                                             |
-| `sessionNew`      | `kind` (`claude`, `shell`, `background`), `cwd?`, `command?`, `name?`   | `{session: SessionInfo}`                                                |
-| `open`            | `path`, `line?`, `column?`                                              | `{displayPath, outside, line?}`                                         |
-| `notify`          | `title`, `body?`                                                        | `{}`                                                                    |
-| `sessionRename`   | `title?` (absent or blank: remove it)                                   | `{session: SessionInfo}`                                                |
-| `sessionRead`     | `session`, `lines?` (default 50, at most 500)                           | `{session, screen, scrollback, scrollbackLines, cols, rows}`            |
-| `sessionWait`     | `session`, `state?`, `pattern?`, `timeoutSeconds?` (default 120, ≤ 600) | `{outcome, session?, matched?, waitedMs}`                               |
-| `sessionSend`     | `session`, `text?`, `keys?: [name]`                                     | `{session: SessionInfo}`                                                |
+| `op`              | v   | Fields                                                                             | `result`                                                                |
+| ----------------- | --- | ---------------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `ping`            | 1   |                                                                                    | in the response itself: `protocol`, `protocols`, `app`, `version`       |
+| `hook`            | 1   | `session`, `event`                                                                 | none                                                                    |
+| `configGet`       | 2   | `key?` (dotted key or table)                                                       | `{key?, value, setInFile, path, problems?}`                             |
+| `configSchema`    | 2   |                                                                                    | `{schema}`: the JSON Schema of `config.toml`                            |
+| `configSet`       | 2   | `patches: [{key, value?}]`, `dryRun?`                                              | `{diff: [{key, before, after}], warnings?, applied, path}`              |
+| `configValidate`  | 2   | `text`                                                                             | `{valid, problems: [{key?, file?, line?, column?, message, severity}]}` |
+| `themeList`       | 2   |                                                                                    | `{themes: [{name, appearance?, current}]}`                              |
+| `themePreview`    | 2   | `name`, `seconds?` (default 20, at most 120)                                       | `{name, revertsInSeconds}`                                              |
+| `themePreviewEnd` | 2   | `keep`                                                                             | a `configSet` result when kept, `{}` otherwise                          |
+| `themeSet`        | 2   | `name`                                                                             | a `configSet` result                                                    |
+| `keybindingList`  | 2   |                                                                                    | `{bindings: [{action, key, defaultKey?, description?}], reserved}`      |
+| `keybindingSet`   | 2   | `action`, `key?` (absent: the default)                                             | a `configSet` result                                                    |
+| `sessionList`     | 2   |                                                                                    | `{sessions: [SessionInfo]}`                                             |
+| `sessionNew`      | 2   | `kind` (`claude`, `shell`, `background`), `cwd?`, `command?`, `name?`              | `{session: SessionInfo}`                                                |
+| `open`            | 2   | `path`, `line?`, `column?`                                                         | `{displayPath, outside, line?}`                                         |
+| `notify`          | 2   | `title`, `body?`                                                                   | `{}`                                                                    |
+| `sessionRename`   | 2   | `title?` (absent or blank: remove it)                                              | `{session: SessionInfo}`                                                |
+| `sessionRead`     | 2   | `session` (a target), `lines?` (default 50, at most 500)                           | `{session, screen, scrollback, scrollbackLines, cols, rows}`            |
+| `sessionWait`     | 2   | `session` (a target), `state?`, `pattern?`, `timeoutSeconds?` (default 120, ≤ 600) | `{outcome, session?, matched?, waitedMs, exitCode?}`                    |
+| `sessionWait`     | 3   | the same with `exit: true`, without `state` and `pattern`                          | the same                                                                |
+| `sessionSend`     | 2   | `session` (a target), `text?`, `keys?: [name]`                                     | `{session: SessionInfo}`                                                |
+| `whoami`          | 3   |                                                                                    | `Whoami`                                                                |
+| `sessionInspect`  | 3   | `session` (a target)                                                               | `SessionInspected`                                                      |
+| `eventsSubscribe` | 3   | `session?` (a target)                                                              | a stream: see [Events](#events)                                         |
+| `skillStatus`     | 3   | none                                                                               | `{harnesses: [{id, detected, items: [{kind, path, state, message?}]}]}` |
+| `skillSetup`      | 3   | `agent` (`claude`), `remove?`, `dryRun?`                                           | `{agent, action, applied, changes: [{path, description}]}`              |
 
-A request that waits (`sessionWait`, `sessionSend`) ends as soon as its
-client closes the connection (`termx` and the MCP server close it when the
-call is cancelled, on every platform): the wait stops, and a send waiting for the
-user is withdrawn from the window (a later Allow types nothing).
+A request that waits (`sessionWait`, `sessionSend`, `eventsSubscribe`,
+`skillSetup`) ends as soon as its client closes the connection (`termx`
+and the MCP server close it when the call is cancelled, on every
+platform): the wait or the stream stops, and a send or a setup waiting for
+the user is withdrawn from the window (a later Allow does nothing).
 
 `SessionInfo` is `{id, title, kind, status, agent?, agentId?, folder,
 project, shown, caller, userNamed}`: never what a terminal printed, nor the
@@ -155,6 +184,70 @@ background commands last, and with `sidebar.sort = "recent"` the most recently
 used first. It is always the live order: the sidebar itself may hold the order
 it shows for a moment, until the pointer leaves it, so a list taken just after
 the user clicked a session can already differ from what is on screen.
+
+`Whoami` (version 3) is `{session, verified, project, folder,
+termxVersion, protocols, socketReachable, settings: {allowSend,
+readScope, autoTitle}}`. `session` (a `SessionInfo`), `project` and
+`folder` are `null` when `verified` is false. `socketReachable` is always
+true in an answer of termx; `termx whoami` sets it false when it could not
+reach termx. `allowSend` is true only when `mcp.allow_send` is on and the
+user confirmed it in the window; `readScope` is `project` or `all`.
+
+`SessionInspected` (version 3) is a `SessionInfo` with three more fields:
+
+- `agentState`: what its agent does, `{status, source, since,
+waitingSince?, stale}`, or `null` when nothing reported it. `source` is
+  `hooks` (of Claude Code) or `programStatus` (`OSC 7501`); `since` and
+  `waitingSince` are in milliseconds since 1970; `stale` means termx can no
+  longer vouch for it.
+- `programStatus`: what its program last reported with `OSC 7501`, while
+  that is what termx shows for it, `{state, kind?, progress?}`: `state`
+  is `idle`, `working`, `blocked`, `done` or `error`; `kind` is
+  `permission`, `question` or `auth` for `blocked`; `progress` is 0 to 100.
+  Never the `title`, `msg` or `app` the program sent.
+- `exitCode`: the status its program ended with, once it ended; absent
+  when a signal ended it.
+
+## Targets
+
+`sessionRead`, `sessionWait`, `sessionSend`, `sessionInspect` and
+`eventsSubscribe` name a session with a target, which termx resolves to
+exactly one session before doing anything. The forms are in
+`TARGET_FORMS` (`control.rs`):
+
+| Target               | Names                                                                                                                                     |
+| -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| `s-0123456789abcdef` | the session with this identifier                                                                                                          |
+| `89abcdef`           | the one session whose identifier ends with these hexadecimal digits (4 or more)                                                           |
+| `Dev server`         | the one session whose name or task title is this, when no other session shows the same text, compared without case and surrounding blanks |
+| `self`               | the session the asking process runs in, as termx finds it (see above)                                                                     |
+| `focused`            | the session the focused pane shows                                                                                                        |
+
+- `self` comes from the processes only, never from `caller` or
+  `TERMX_SESSION_ID`: an unverified program has no `self`
+  (`unknownSession`). `self` and `focused` are keywords, never titles.
+- A title is compared whole: it is not a search. A name the user typed in
+  the window counts, and so does a task title (`sessionRename`, or the
+  `name` of `sessionNew`, which any program may give). Either counts only
+  when no other session, in any project, shows the same text; otherwise
+  the target is `ambiguous`. The title a program sets for its terminal
+  (OSC 0 and 2) never counts.
+- For `sessionRead`, `sessionWait`, `sessionInspect`, `sessionSend` and
+  `eventsSubscribe`, a name or the end of an identifier is only looked for among the sessions of the
+  reader's project, unless `mcp.read_scope = "all"` is confirmed. A full
+  identifier, `self` and `focused` name a session whatever its project,
+  and the scope is then checked (`requiresUser`; `sessionSend` keeps no
+  scope for those). An unverified program names a session for
+  `sessionSend` by its identifier only.
+- A target that names no session is refused `unknownSession`, one that
+  names several `ambiguous`. Both carry `details: {"candidates": [{id,
+title, project}]}`, at most 20: the sessions it matches when it is
+  ambiguous, otherwise every session it may name. Nothing is done.
+
+Targets are resolved for requests of version 2 too: a version 2 client
+that sends an identifier gets what it always got. It never sees
+`ambiguous` unless it sends something else than an identifier, and then
+treats the kind it does not know as a failure.
 
 ### Rules
 
@@ -177,7 +270,10 @@ the user clicked a session can already differ from what is on screen.
 - **`sessionNew`** opens a `claude` or `shell` session. `kind: "background"`
   or a `command` is refused with `requiresUser` (`details: {"keys": ["command"]}`):
   termx would run it itself, outside the sandbox and permissions of Claude
-  Code; only the user starts a command, in the window.
+  Code; only the user starts a command, in the window. `name` becomes the
+  task title of the session (as `sessionRename` gives), never a name of
+  the user: a program cannot make a session that outranks another as a
+  target.
 - **`open`** needs a `caller`: the path (with `:line` and `:column`) is
   resolved by the preview backend exactly as a link that session printed
   (`preview_resolve_paths`): in the folders of the session, its working
@@ -232,10 +328,13 @@ the user clicked a session can already differ from what is on screen.
   output printed after the request, escape sequences removed, matches
   `pattern` (a regular expression of at most 256 characters, run in linear
   time); whichever comes first, within `timeoutSeconds`. `outcome` is
-  `state`, `changed`, `matched` (with the line in `matched`), `exited`,
-  `closed` (no `session` then) or `timedOut`. Held to the same sessions as
-  `sessionRead`. Sixteen waits at once, four per session; beyond that
-  `rateLimited`.
+  `state`, `changed`, `matched` (with the line in `matched`), `exited`
+  (with `exitCode` in version 3, absent when a signal ended the program),
+  `closed` (no `session` then) or `timedOut`. With `exit: true` (in
+  version 3) it waits only for the program of the session to end, and
+  returns at once when it has ended already; `exit` with a `state` or a
+  `pattern` is `invalid`. Held to the same sessions as `sessionRead`. Sixteen waits at
+  once, four per session; beyond that `rateLimited`.
 - **`sessionSend`** types `text` (one line, at most 300 characters,
   without control, bidirectional or invisible characters, no blank but the
   plain space, and at most 8 spaces in a row, so that the user sees all of
@@ -259,14 +358,104 @@ timeoutMs}`; `callerId` is the session termx found, `null` for an
   user at once (`rateLimited`). Every send is logged: who asked, which
   session, how many characters and keys, and the answer; never the text.
 
+- **`whoami`** (version 3) answers for any program with the ticket,
+  verified or not; it is never refused for being unverified, it says so.
+- **`sessionInspect`** (version 3) answers one session as `sessionList`
+  would, with what its agent does, what its program last reported and
+  how it ended: metadata only, never output, nor the title, message or
+  name a program put in its `OSC 7501` report. Held to the rules of
+  `sessionRead`: a verified program, and a session of its project unless
+  the user allows every one.
+- **`skillStatus`** (version 3) answers what of the termx plugin of each
+  coding agent is installed, as the window sees it (its configuration of
+  Claude Code), reading files only; `unavailable` from a termx without a
+  window. `termx skill status` and `skill_status` ask it inside termx.
+- **`skillSetup`** (version 3) installs or removes (`remove: true`) the
+  termx plugin of a coding agent, with the code the window runs when the
+  user sets the integration up there (`termx_claude`). `agent` is
+  `claude` (`invalid` otherwise). `dryRun: true`, or a request that would
+  change nothing, answers the changes with `applied: false` and asks
+  nothing. Otherwise the window asks the user (`skill-setup-requested`:
+  `{id, agent, action, callerId, callerTitle, callerKind, changes: [{path,
+description}], timeoutMs}`; `callerId` and `callerKind` are the session
+  termx found, shown next to its title, which a program may have set), without blocking anything, and the
+  answer comes back through the command `skill_setup_answer` (`{id,
+allow}`); `skill-setup-ended` (`{id}`) withdraws the prompt. A no, no
+  answer within 120 seconds (`SKILL_CONFIRM_SECONDS`), or the client going
+  away, is `denied` and changes nothing; a termx without its window
+  answers `unavailable`. One setup waits for the user at a time (another
+  is `rateLimited`), and each session (all unverified programs together)
+  may ask two at once, then one every 30 seconds (`rateLimited`). An
+  unverified program may not ask (`unauthorized`; a dry run is answered).
+  After a yes, what would change is looked at again: when it is not what
+  the user was shown, nothing is done (`internal`). The answer lists what
+  was changed. Every request is logged: who asked,
+  which agent, which action, and the answer.
+
 Operations on the configuration answer `unavailable` in a build of termx
 without a configuration file.
+
+## Events
+
+`eventsSubscribe` (version 3) is the only operation that answers with
+more than one line. On success:
+
+1. a first response, `result` being `{project, session?}`: the project
+   whose sessions are followed (`null` when every session is, with
+   `mcp.read_scope = "all"`), and the one session followed when a
+   `session` target was given;
+2. one line per event, as it happens:
+
+   ```text
+   {"v":3,"ok":true,"event":{"type":"agent_state_changed","at":1765000000000,"session":"s-0123456789abcdef","payload":{"state":"done","agentId":"claude-code"}}}
+   ```
+
+3. when termx ends the stream, a last response with `result: {ended}`:
+   `sessionClosed` (the one session followed was closed), `scopeChanged`
+   (it may no longer be read), `quitting`
+   (termx quits) or `tooSlow` (the client did not read its lines; 256 may
+   wait to be written). A stream otherwise lasts until the client closes
+   the connection, which ends it with no last line.
+
+A refusal comes instead of the first response, as for any operation.
+
+| `type`                   | `payload`                                                                                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `session_created`        | `{kind, agentId}`: `claude`, `shell` or `background`, and the coding agent (`SessionInfo.agentId`)                                               |
+| `session_closed`         | `{}`                                                                                                                                             |
+| `session_exited`         | `{exitCode}`, `null` when a signal ended it                                                                                                      |
+| `agent_state_changed`    | `{state, agentId}`: as `SessionInfo.agent` and `SessionInfo.agentId` name them, `null` when there is none; also sent when only `agentId` changes |
+| `program_status_changed` | `{state, kind, progress}` as in `programStatus`, all `null` when cleared                                                                         |
+| `title_changed`          | `{source}`: `user` (its name) or `task` (its task title); never a title                                                                          |
+| `focus_changed`          | `{}`; `session` is the newly focused session, or `null`                                                                                          |
+
+`at` is when termx saw it, in milliseconds since 1970. The list of types
+is `EVENT_TYPES` (`control.rs`); a client ignores a type it does not know.
+Events are metadata only: never output, a title or message a program
+chose, the clipboard, a link or a path.
+
+- Only a verified program may follow events (`unauthorized` otherwise),
+  and only the sessions started in its project unless the user allowed
+  every session (`mcp.read_scope = "all"`, confirmed in the window, looked
+  at again on every change). A `session` target is held to the same scope
+  as `sessionRead`. `focus_changed` names a session the stream may not
+  follow as `null`; a stream of one session hears only when that session
+  gains or loses the focus.
+- At most 8 streams at once in all, every session and project together
+  (`MAX_EVENT_STREAMS`), 2 per session
+  (`MAX_EVENT_STREAMS_PER_CALLER`); beyond that `rateLimited`.
 
 ## Error kinds
 
 `malformed`, `tooLarge`, `unsupportedVersion`, `unauthorized`, `unknownOp`,
-`unknownSession`, `internal`, and in version 2 `invalid`, `notFound`,
+`unknownSession`, `internal`, in version 2 `invalid`, `notFound`,
 `rateLimited`, `unavailable`, `requiresUser`, `denied` (the user said no,
-or did not answer in time). A kind a client does not know is to be treated
-as a failure. `unauthorized` from an operation (`sessionRename` from a
-program that does not run in the session) leaves the connection open.
+or did not answer in time), and in version 3 `ambiguous` (a target that
+names several sessions). `unknownSession` and `ambiguous` for a target
+carry `details.candidates` (see [Targets](#targets)). A kind a client does
+not know is to be treated as a failure. `unauthorized` from an operation
+(`sessionRename` from a program that does not run in the session) leaves
+the connection open.
+
+The exit statuses `termx` gives each kind are listed in
+[The termx command](cli.md#exit-status).

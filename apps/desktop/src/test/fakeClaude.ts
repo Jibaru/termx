@@ -6,6 +6,7 @@ import type {
   NotificationPermission,
   SessionId,
   SessionSendRequested,
+  SkillSetupRequested,
 } from "../lib/ipc";
 
 /**
@@ -61,6 +62,8 @@ export function fakeClaude(
   let changed: (() => void) | null = null;
   let sendRequested: ((request: SessionSendRequested) => void) | null = null;
   let sendEnded: ((id: number) => void) | null = null;
+  let skillRequested: ((request: SkillSetupRequested) => void) | null = null;
+  let skillEnded: ((id: number) => void) | null = null;
   let approved = { allowSend: false, readAll: false };
 
   const answer = (command: keyof ClaudeBackend, args: unknown[], fallback: () => unknown) => {
@@ -128,6 +131,19 @@ export function fakeClaude(
       });
     },
     answerSessionSend: (id, allow) => answer("answerSessionSend", [id, allow], () => true),
+    onSkillSetupRequested: (handler) => {
+      skillRequested = handler;
+      return Promise.resolve(() => {
+        skillRequested = null;
+      });
+    },
+    onSkillSetupEnded: (handler) => {
+      skillEnded = handler;
+      return Promise.resolve(() => {
+        skillEnded = null;
+      });
+    },
+    answerSkillSetup: (id, allow) => answer("answerSkillSetup", [id, allow], () => true),
     mcpApproval: () => answer("mcpApproval", [], () => ({ ...approved })),
     mcpConfirm: (shown) =>
       answer("mcpConfirm", [shown], () => {
@@ -163,11 +179,25 @@ export function fakeClaude(
     sendEnded(id);
   };
 
+  /** A program asks to install or remove the plugin. */
+  const requestSkillSetup = (request: SkillSetupRequested) => {
+    if (!skillRequested) throw new Error("nobody listens to setups");
+    skillRequested(request);
+  };
+
+  /** A setup no longer waits. */
+  const endSkillSetup = (id: number) => {
+    if (!skillEnded) throw new Error("nobody listens to the end of setups");
+    skillEnded(id);
+  };
+
   return {
     backend,
     announceChange,
     requestSend,
     endSend,
+    requestSkillSetup,
+    endSkillSetup,
     calls,
     callsOf,
     click,

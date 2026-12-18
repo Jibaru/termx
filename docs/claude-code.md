@@ -19,9 +19,11 @@ termx asks once and shows the list below before changing anything.
 1. It writes the plugin into its state directory (see
    [What termx remembers](state.md)), in `claude-plugin/`: a manifest, a
    `hooks/hooks.json`, a copy of `termx-cli` (the program the hooks run),
-   and what lets Claude [configure termx](configure-with-claude.md): the
-   `termx-config` skill, an MCP server named `termx` (`.mcp.json`, which
-   runs `termx-cli mcp`) and the `termx` command in `bin/`. Claude Code
+   and what lets Claude [configure termx](configure-with-claude.md) and
+   work with its other sessions: the `termx-config` and `termx-sessions`
+   skills (see [The guide and the skills](#the-guide-and-the-skills)), an
+   MCP server named `termx` (`.mcp.json`, which runs `termx-cli mcp`) and
+   the [`termx` command](cli.md) in `bin/`. Claude Code
    starts that server in every session by itself, without a separate
    approval; whether you are asked before each of its tools runs is up to
    your permission mode, and termx adds no permission rules.
@@ -69,6 +71,61 @@ only). Uninstall from termx then:
   directory, skill, MCP server and `termx` command included.
 
 You can also turn the plugin off in Claude Code with `/plugin`.
+
+## From the command line
+
+`termx skill` does the same from a terminal (see
+[The termx command](cli.md#plugins-of-coding-agents)):
+
+- `termx skill status` says what of the plugin is installed and whether
+  it is current, part by part: the plugin as your settings enable it, each
+  skill, the hooks and the MCP server, each `current`, `outdated`,
+  `missing`, `foreign` (a marketplace named `termx` of your own, or the
+  plugin turned off), `blocked` (see
+  [When the hooks cannot run](#when-the-hooks-cannot-run)), `broken` (its
+  copy of `termx-cli` cannot run) or `unsupported` (for example settings
+  that are not valid JSON). It reads files only. It looks where Claude
+  Code does, in `$CLAUDE_CONFIG_DIR` (else `~/.claude`), and in the state
+  directory of termx (`$TERMX_STATE_DIR`, else the place of the platform).
+- `termx skill setup --agent claude` installs the plugin, and
+  `termx skill remove --agent claude` removes it, exactly as the buttons of
+  termx do. `--dry-run` only lists what would change.
+
+Neither changes anything without your yes, and neither has an option to
+skip the question (there is no `--yes`):
+
+- **Inside termx**, the window asks you, as it does for a send: a prompt
+  in the corner shows who asks (the session termx found the program in,
+  or "Unverified program"), whether it installs or removes, and every file
+  it changes, with **Allow** and **Deny**. It blocks nothing. A no, or no
+  answer in the time the prompt shows, changes nothing, and the command exits with
+  status 8. One request waits for you at a time, and a session can ask
+  twice at once, then once every 30 seconds.
+- **Outside termx**, the command lists the changes on its terminal and
+  asks you to type the whole word `yes`; anything else is a no (exit 8).
+  Without a terminal to ask on (a pipe, CI, the Bash tool of an agent) it
+  changes nothing and exits with 6. The question guards against an install
+  nobody meant, not against a hostile program running as you, which could
+  edit Claude Code's settings directly anyway.
+
+Claude can check the plugin (`skill_status`, `termx skill status`), but
+the MCP server has no tool that installs or removes it: Claude can only
+ask you to, through the command and its prompt.
+
+## The guide and the skills
+
+`termx guide` prints the guide for coding agents: who they are in termx,
+how to name, inspect, read, wait on and follow sessions, typing into
+another session, configuring termx, recipes, and what termx refuses and
+why. It is compiled into `termx-cli`, with its tables of commands, targets
+and exit statuses drawn from the program itself, so it always matches the
+build you run.
+
+The two skills of the plugin are made from the same text:
+`termx-config` (configuring termx) and `termx-sessions` (titles, other
+sessions, events). An install or an upgrade writes the ones of that build
+of termx. Their source is `crates/termx-cli/guide/` (see
+[CONTRIBUTING.md](../CONTRIBUTING.md)).
 
 ## When the hooks cannot run
 
@@ -118,11 +175,33 @@ characters, and a session can be retitled three times at once, then once
 every 20 seconds. Turn it off with **Claude titles its session**
 (`claude.auto_title`) in Settings.
 
+**Who Claude is.** `whoami` (`termx whoami`) tells Claude which session
+it runs in, as termx finds it from its processes, never from what a
+program says about itself (setting `TERMX_SESSION_ID` gets a program
+nothing), and what you allow tools to do: typing into other sessions,
+which sessions may be read, and titles. A program termx cannot place is
+_unverified_: it has no `self`, and cannot read, wait on or follow
+sessions.
+
+**Naming sessions.** The tools and the command name a session by its
+identifier, the end of it (4 or more hexadecimal digits), its exact title
+or name (without case), `self` (the session Claude runs in) or `focused`.
+A name that matches no session, or several, does nothing, and lists the
+sessions it could mean. See [Targets](cli.md#targets).
+
+**Inspecting a session.** `inspect_session` (`termx session inspect`)
+tells what a session runs, what its agent does and since when, what its
+program last reported (`OSC 7501`: its state, what it waits for, its
+progress, never its own title or message), and how it ended, without
+reading anything it printed. Like reading, only for a session of the
+same project unless the user allows every one.
+
 **Watching other sessions.** Claude can read what another session shows
 (`read_session`, `termx session read`: the screen and up to 500 lines
 above it, as plain text) and wait for it (`wait_for_session`,
 `termx session wait`: until its agent is done or waits for you, until it
-changes, or until a new line matches a pattern, for at most ten minutes).
+changes, until a new line matches a pattern, or until its program ends,
+with its exit status, for at most ten minutes).
 They only work from a session of termx that termx can tell the program
 runs in, and by default only on the sessions started in the same project
 (where a session was started, not where it has `cd`'d to), its
@@ -131,6 +210,16 @@ background commands included; **Sessions Claude may read**
 reachable over the network. What Claude reads there is another program's
 output, handed to it between markers it cannot forge and marked as data,
 not instructions.
+
+**Following events.** `termx events` prints a line each time a session of
+the project is created, closed or exits (with its status), its agent or
+the status its program reports changes, it is retitled (by you or for its
+task, never the title itself), or the focus moves. Events carry no output
+and no text a program chose; they follow the same rules as reading (a
+verified program, its project unless you allow every session), and termx
+runs at most 8 streams in all (every session and project together), 2 per
+session. They are not an MCP tool: a tool
+call cannot stream. See [Events](cli.md#events).
 
 **Typing into other sessions** (`send_to_session`, `termx session send`)
 is off. Only you can turn it on, with **Allow typing into other sessions**
@@ -150,6 +239,13 @@ long runs of spaces (keys such as Enter or Ctrl+C are named apart and
 shown); and if the session restarted, or its agent changed, while you
 were asked, nothing is typed. termx logs every send (who asked, which
 session, how long, your answer; never the text).
+
+**The tools for sessions.** Besides `list_sessions`, `rename_session`,
+`read_session`, `wait_for_session` (with `exit` to wait for the program to
+end) and `send_to_session`, the MCP server has `whoami`,
+`inspect_session` and `skill_status`, which only read. It has no tool that
+installs or removes the plugin, follows events, starts a command or types
+without your Allow.
 
 ## Notifications
 

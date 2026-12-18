@@ -90,8 +90,11 @@
 //! Nothing is installed unless the user said yes. Their answer is kept in
 //! [`CONSENT_FILE`], in the state directory of termx.
 
+#![warn(missing_docs)]
+
 pub mod json_edit;
 pub mod plugin;
+pub mod state;
 
 use std::ffi::OsString;
 use std::fs;
@@ -102,8 +105,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use self::json_edit::{Document, EditError};
-use crate::diagnostics::redact;
-use crate::diagnostics::tracing::{info, warn};
+use tracing::{info, warn};
 
 /// The file, in the state directory of termx, that keeps the answer of the
 /// user.
@@ -327,7 +329,7 @@ impl IntegrationError {
             io::ErrorKind::NotFound => IntegrationErrorKind::NotFound,
             _ => IntegrationErrorKind::Io,
         };
-        Self::new(kind, format!("{what} {}: {error}", redact::path(path)))
+        Self::new(kind, format!("{what} {}: {error}", redacted(path)))
     }
 }
 
@@ -360,6 +362,74 @@ pub struct Change {
     pub path: String,
     /// What changes in it.
     pub description: String,
+}
+
+/// What [`Integration::items`] looks at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemKind {
+    /// The plugin, as the settings of Claude Code enable it.
+    Plugin,
+    /// One skill of the plugin.
+    Skill,
+    /// The hooks of the plugin.
+    Hook,
+    /// The MCP server of the plugin.
+    Mcp,
+}
+
+/// Where an [`Item`] stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum ItemState {
+    /// As this termx writes it.
+    Current,
+    /// From another version of termx, or changed since.
+    Outdated,
+    /// Not there.
+    Missing,
+    /// Another plugin named termx, or the user turned it off: termx leaves
+    /// it alone.
+    Foreign,
+    /// Claude Code does not run it, by policy (`disableAllHooks`,
+    /// `allowManagedHooksOnly`).
+    Blocked,
+    /// There, but the copy of termx-cli it runs is missing or cannot run.
+    Broken,
+    /// termx cannot tell or manage it here: the settings of Claude Code are
+    /// not valid JSON or cannot be read, or there is no folder for it.
+    Unsupported,
+}
+
+/// One part of the plugin, and where it stands.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Item {
+    /// What it is.
+    pub kind: ItemKind,
+    /// Where, with the home directory as `~`.
+    pub path: String,
+    /// Where it stands.
+    pub state: ItemState,
+    /// Why, when it is not [`ItemState::Current`] and termx knows.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+}
+
+/// Whether `path` is a program that can be started: a file, executable on
+/// macOS and Linux.
+fn runnable(path: &Path) -> bool {
+    let Ok(metadata) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+    }
+    #[cfg(not(unix))]
+    {
+        metadata.is_file()
+    }
 }
 
 /// What termx found before it installed. See the
@@ -462,6 +532,97 @@ impl Integration {
             consent,
             error,
         }
+    }
+
+    /// Every part of the plugin and where it stands: what `termx skill
+    /// status` reports. Reads files only.
+    #[must_use]
+    pub fn items(&self) -> Vec<Item> {
+        let status = self.status();
+        let message = status.error.as_ref().map(|error| error.message.clone());
+        let installed = matches!(
+            status.plugin,
+            PluginStatus::Installed | PluginStatus::Outdated | PluginStatus::Blocked
+        );
+        let plugin_state = match status.plugin {
+            PluginStatus::Installed | PluginStatus::Blocked => ItemState::Current,
+            PluginStatus::Outdated => ItemState::Outdated,
+            PluginStatus::NotInstalled => ItemState::Missing,
+            PluginStatus::Conflict => ItemState::Foreign,
+            // termx cannot tell what is there.
+            PluginStatus::Error => ItemState::Unsupported,
+        };
+        let mut items = vec![Item {
+            kind: ItemKind::Plugin,
+            path: self.shown(&self.paths.settings()),
+            state: plugin_state,
+            message: (plugin_state != ItemState::Current)
+                .then(|| message.clone())
+                .flatten(),
+        }];
+        if plugin_state == ItemState::Unsupported {
+            return items;
+        }
+        for file in plugin::files(&self.paths.plugin_dir, &[]) {
+            if !file
+                .path
+                .components()
+                .any(|part| part.as_os_str() == "skills")
+            {
+                continue;
+            }
+            let path = self.paths.plugin_dir.join(&file.path);
+            let state = match fs::read(&path) {
+                // Another plugin named termx: its parts are not termx's.
+                _ if plugin_state == ItemState::Foreign => ItemState::Foreign,
+                Err(_) => ItemState::Missing,
+                Ok(_) if !installed => ItemState::Missing,
+                Ok(bytes) if bytes == file.content => ItemState::Current,
+                Ok(_) => ItemState::Outdated,
+            };
+            items.push(Item {
+                kind: ItemKind::Skill,
+                path: self.shown(&path),
+                state,
+                message: None,
+            });
+        }
+        let sender = plugin::installed_sender(&self.paths.plugin_dir);
+        let sender_runs = sender.as_deref().is_some_and(runnable);
+        let root = self.paths.plugin_dir.join(plugin::NAME);
+        for (kind, path) in [
+            (ItemKind::Hook, root.join("hooks").join("hooks.json")),
+            (ItemKind::Mcp, root.join(".mcp.json")),
+        ] {
+            let (state, why) = if plugin_state == ItemState::Foreign {
+                (ItemState::Foreign, None)
+            } else if !installed || !path.is_file() {
+                (ItemState::Missing, None)
+            } else if kind == ItemKind::Hook && status.plugin == PluginStatus::Blocked {
+                (ItemState::Blocked, message.clone())
+            } else if !sender_runs {
+                (
+                    ItemState::Broken,
+                    Some(format!(
+                        "the copy of termx-cli it runs ({}) is missing or cannot run",
+                        sender
+                            .as_deref()
+                            .map_or_else(|| "none named".to_owned(), |sender| self.shown(sender))
+                    )),
+                )
+            } else if status.plugin == PluginStatus::Outdated {
+                (ItemState::Outdated, message.clone())
+            } else {
+                (ItemState::Current, None)
+            };
+            items.push(Item {
+                kind,
+                path: self.shown(&path),
+                state,
+                message: why,
+            });
+        }
+        items
     }
 
     /// What [`install`](Self::install) would change, for the user to read.
@@ -816,6 +977,98 @@ impl Integration {
         Ok(())
     }
 
+    /// What [`uninstall`](Self::uninstall) would change, for the user to
+    /// read before saying yes, matching what it does. Empty when nothing of
+    /// termx is there.
+    ///
+    /// # Errors
+    ///
+    /// [`IntegrationErrorKind::InvalidSettings`] and the kinds of input
+    /// errors.
+    pub fn removal_preview(&self) -> Result<Vec<Change>, IntegrationError> {
+        let record = self.read_record();
+        if let Some(config_dir) = record.as_ref().and_then(|record| record.config_dir.clone())
+            && !same_path(&config_dir, &self.paths.config_dir)
+        {
+            // Installed into another configuration: that is the one
+            // uninstall gives back, or finds gone.
+            if config_dir.is_dir() {
+                let mut paths = self.paths.clone();
+                paths.config_dir = config_dir;
+                return Integration::new(paths).removal_preview();
+            }
+            return Ok(vec![
+                Change {
+                    path: self.shown(&config_dir),
+                    description: "termx installed the plugin into this Claude Code configuration, which is gone: there is nothing to remove there.".to_owned(),
+                },
+                Change {
+                    path: self.shown(&self.paths.plugin_dir),
+                    description: "Remove the termx plugin (its hooks, skills, MCP server and copy of termx-cli), and what termx recorded about installing it.".to_owned(),
+                },
+            ]);
+        }
+        let mut changes = Vec::new();
+        let text = self.settings_text()?;
+        let document = text
+            .as_deref()
+            .map(Document::parse)
+            .transpose()
+            .map_err(|error| self.settings_error(&error))?;
+        let marketplace = document
+            .as_ref()
+            .map_or(Present::Absent, |document| self.marketplace_in(document));
+        let enabled = document
+            .as_ref()
+            .and_then(|document| document.get(&["enabledPlugins", plugin::PLUGIN_ID]))
+            .and_then(|value| value.as_bool())
+            == Some(true);
+        let ours =
+            marketplace != Present::Other && (record.is_some() || marketplace == Present::Ours);
+        let untouched = record.as_ref().is_some_and(|record| {
+            record.restorable
+                && text.as_deref().map(|text| plugin::hash(text.as_bytes())) == record.after.clone()
+        });
+        // What uninstall takes out: only what termx added, as it does.
+        let drop_marketplace = marketplace == Present::Ours
+            && !record
+                .as_ref()
+                .is_some_and(|record| record.marketplace_before);
+        let drop_enabled = enabled && !record.as_ref().is_some_and(|record| record.enabled_before);
+        if ours && untouched {
+            changes.push(Change {
+                path: self.shown(&self.paths.settings()),
+                description: if record.as_ref().is_some_and(|record| record.before.is_none()) {
+                    "Remove this file: termx created it, and nothing else changed it since.".to_owned()
+                } else {
+                    "Put this file back exactly as it was before termx installed the plugin: nothing else changed it since.".to_owned()
+                },
+            });
+        } else if ours && (drop_marketplace || drop_enabled) {
+            let what = match (drop_marketplace, drop_enabled) {
+                (true, true) => format!(
+                    "the \"termx\" marketplace and \"{}\" from \"enabledPlugins\"",
+                    plugin::PLUGIN_ID
+                ),
+                (true, false) => "the \"termx\" marketplace".to_owned(),
+                _ => format!("\"{}\" from \"enabledPlugins\"", plugin::PLUGIN_ID),
+            };
+            changes.push(Change {
+                path: self.shown(&self.paths.settings()),
+                description: format!(
+                    "Remove {what}, which termx added. What was there before termx, and everything else in the file, stays."
+                ),
+            });
+        }
+        if self.paths.plugin_dir.exists() || record.is_some() {
+            changes.push(Change {
+                path: self.shown(&self.paths.plugin_dir),
+                description: "Remove the termx plugin (its hooks, skills, MCP server and copy of termx-cli), and what termx recorded about installing it.".to_owned(),
+            });
+        }
+        Ok(changes)
+    }
+
     /// Removes the plugin directory and the record.
     fn remove_own_files(&self) -> Result<(), IntegrationError> {
         for (path, directory) in [
@@ -860,7 +1113,7 @@ impl Integration {
         let Some(file) = &self.paths.consent_file else {
             return Ok(());
         };
-        let content = json!({ "version": 1, "consent": consent, "at": crate::workspace::now_ms() });
+        let content = json!({ "version": 1, "consent": consent, "at": now_ms() });
         if let Some(dir) = file.parent() {
             fs::create_dir_all(dir)
                 .map_err(|error| IntegrationError::io("could not create", dir, &error))?;
@@ -1441,7 +1694,7 @@ fn temporary_next_to(path: &Path) -> PathBuf {
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
-    dir.join(format!(".{name}.termx-{}", crate::workspace::random_hex()))
+    dir.join(format!(".{name}.termx-{}", random_hex()))
 }
 
 /// Writes `bytes` to `path` through a temporary file in the same directory,
@@ -1489,6 +1742,54 @@ fn make_executable(path: &Path) -> io::Result<()> {
 #[cfg(not(unix))]
 fn make_executable(_path: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// Shows paths in messages without the home directory or the name of the
+/// user: the application installs its redaction with
+/// [`set_path_redactor`]; until then the home directory is written `~`.
+static PATH_REDACTOR: std::sync::OnceLock<fn(&Path) -> String> = std::sync::OnceLock::new();
+
+/// Makes `redactor` show the paths of the messages of this crate: the
+/// diagnostics of termx install theirs, which also hide the name of the
+/// user. The first one installed stays.
+pub fn set_path_redactor(redactor: fn(&Path) -> String) {
+    let _ = PATH_REDACTOR.set(redactor);
+}
+
+/// `path` as a message shows it.
+fn redacted(path: &Path) -> String {
+    if let Some(redactor) = PATH_REDACTOR.get() {
+        return redactor(path);
+    }
+    match std::env::home_dir().and_then(|home| path.strip_prefix(home).ok().map(Path::to_owned)) {
+        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
+        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
+        None => path.display().to_string(),
+    }
+}
+
+/// The current time, in milliseconds since the Unix epoch.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+/// 64 bits that differ from one call to the next, as hexadecimal digits:
+/// the name of a temporary file.
+fn random_hex() -> String {
+    use std::hash::{BuildHasher, Hasher};
+    use std::sync::atomic::{AtomicU64, Ordering};
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    // `RandomState` is seeded from the operating system.
+    let mut hasher = std::collections::hash_map::RandomState::new().build_hasher();
+    hasher.write_u64(COUNTER.fetch_add(1, Ordering::Relaxed));
+    hasher.write_u64(now_ms());
+    hasher.write_u32(std::process::id());
+    format!("{:016x}", hasher.finish())
 }
 
 #[cfg(test)]

@@ -51,8 +51,15 @@
 //! adds the operations of the command line and of the MCP server
 //! ([`control`]): a version 1 request for one of them is answered
 //! `unknownOp`, and a termx that only speaks version 1 answers a version 2
-//! request `unsupportedVersion`. `caller` is the session the client runs
-//! in ([`ENV_SESSION_ID`]), when it knows it.
+//! request `unsupportedVersion`. Version 3 adds `whoami`,
+//! `sessionInspect`, `sessionWait` with `exit`, `skillStatus`, `skillSetup`
+//! and the one
+//! operation that answers more than once, `eventsSubscribe`: its response
+//! lines go on (`event`) until the client closes the connection. A client
+//! sends every request in the oldest version that has it
+//! ([`Op::version`]), so that a version 2 termx still answers what it
+//! knows. `caller` is the session the client runs in ([`ENV_SESSION_ID`]),
+//! when it knows it.
 //!
 //! The error kinds are those of [`ErrorKind`]. After `unauthorized`,
 //! `unsupportedVersion`, `tooLarge` or `malformed`, termx closes the
@@ -73,10 +80,10 @@ pub mod service;
 use serde::{Deserialize, Serialize};
 
 /// The newest version of the protocol this crate speaks.
-pub const PROTOCOL_VERSION: u32 = 2;
+pub const PROTOCOL_VERSION: u32 = 3;
 
 /// Every version of the protocol this crate speaks.
-pub const SUPPORTED_VERSIONS: [u32; 2] = [1, 2];
+pub const SUPPORTED_VERSIONS: [u32; 3] = [1, 2, 3];
 
 /// The longest request, newline included.
 pub const MAX_MESSAGE_BYTES: usize = 64 * 1024;
@@ -150,7 +157,7 @@ impl<'a> Request<'a> {
 }
 
 /// The operations of the protocol. Those after [`Hook`](Self::Hook) are
-/// version 2: see [`control`] for what they answer.
+/// version 2 or 3 ([`Op::version`]): see [`control`] for what they answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", rename_all_fields = "camelCase")]
 // Requests are read one at a time: their size does not matter.
@@ -297,6 +304,10 @@ pub enum Op {
         /// [`control::DEFAULT_WAIT_SECONDS`] when absent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         timeout_seconds: Option<u32>,
+        /// Wait for the program of the session to end, and say with what
+        /// status (version 3): `state` and `pattern` are then not given.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        exit: bool,
     },
     /// Types text and keys into another session, once the user allows it
     /// in the window: [`control::SessionSent`]. Off unless the user turned
@@ -312,6 +323,42 @@ pub enum Op {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         keys: Vec<String>,
     },
+    /// Who asks, as termx found it from its process, and what the user
+    /// allows tools to do: [`control::Whoami`] (version 3).
+    Whoami,
+    /// A session, what its agent does and what its program last reported
+    /// (`OSC 7501`), without any text a program chose:
+    /// [`control::SessionInspected`] (version 3).
+    SessionInspect {
+        /// The session: a target ([`control::TARGET_FORMS`]).
+        session: String,
+    },
+    /// Streams what happens to the sessions of the caller's project, as
+    /// metadata only: a first response with [`control::EventsSubscribed`],
+    /// then one response line with an `event` ([`control::Event`]) for
+    /// each, until the client closes the connection or termx ends the
+    /// stream ([`control::EventsEnded`]) (version 3).
+    EventsSubscribe {
+        /// Only this session: a target ([`control::TARGET_FORMS`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
+    /// What of the termx plugin of a coding agent is installed, as the
+    /// window sees it (its configuration folder of Claude Code):
+    /// [`control::SkillStatus`] (version 3). Reads files only.
+    SkillStatus,
+    /// Installs (or removes) the termx plugin of a coding agent, once the
+    /// user said yes in the window: [`control::SkillChanged`] (version 3).
+    SkillSetup {
+        /// The agent: `claude`.
+        agent: String,
+        /// Remove it instead.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        remove: bool,
+        /// Only say what would change: the user is not asked.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        dry_run: bool,
+    },
 }
 
 impl Op {
@@ -320,6 +367,12 @@ impl Op {
     pub fn version(&self) -> u32 {
         match self {
             Self::Ping | Self::Hook { .. } => 1,
+            Self::Whoami
+            | Self::SessionInspect { .. }
+            | Self::EventsSubscribe { .. }
+            | Self::SkillSetup { .. }
+            | Self::SkillStatus
+            | Self::SessionWait { exit: true, .. } => 3,
             _ => 2,
         }
     }
@@ -350,9 +403,37 @@ impl Op {
             "sessionWait",
             "sessionSend",
         ];
+        const V3: &[&str] = &[
+            "ping",
+            "hook",
+            "configGet",
+            "configSchema",
+            "configSet",
+            "configValidate",
+            "themeList",
+            "themePreview",
+            "themePreviewEnd",
+            "themeSet",
+            "keybindingList",
+            "keybindingSet",
+            "sessionList",
+            "sessionNew",
+            "open",
+            "notify",
+            "sessionRename",
+            "sessionRead",
+            "sessionWait",
+            "sessionSend",
+            "whoami",
+            "sessionInspect",
+            "eventsSubscribe",
+            "skillSetup",
+            "skillStatus",
+        ];
         match version {
             1 => V1,
             2 => V2,
+            3 => V3,
             _ => &[],
         }
     }
@@ -425,6 +506,10 @@ pub struct Response {
     /// What a version 2 operation answers: see [`control`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub result: Option<serde_json::Value>,
+    /// One event of `eventsSubscribe` ([`control::Event`]), in a response
+    /// line of its own (version 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub event: Option<serde_json::Value>,
 }
 
 impl Response {
@@ -440,6 +525,7 @@ impl Response {
             version: None,
             protocols: None,
             result: None,
+            event: None,
         }
     }
 
@@ -513,6 +599,19 @@ impl Response {
         response
     }
 
+    /// A line of a stream: one event of `eventsSubscribe`, version 3.
+    #[must_use]
+    pub fn with_event(event: &impl Serialize) -> Self {
+        match serde_json::to_value(event) {
+            Ok(event) => Self {
+                v: 3,
+                event: Some(event),
+                ..Self::ok()
+            },
+            Err(_) => Self::error(ErrorKind::Internal, "the event could not be written"),
+        }
+    }
+
     /// The response as one line, newline included.
     #[must_use]
     pub fn to_line(&self) -> Vec<u8> {
@@ -570,6 +669,9 @@ pub enum ErrorKind {
     /// The user was asked, and said no or did not answer in time (version
     /// 2). Nothing was done.
     Denied,
+    /// The target names more than one session (version 3): `details` has
+    /// the `candidates`. Nothing was done.
+    Ambiguous,
     /// A kind this version of the protocol does not know.
     #[serde(other)]
     Other,
@@ -662,7 +764,7 @@ mod tests {
         );
         assert_eq!(
             json(Response::pong("1.2.3")),
-            serde_json::json!({"v": 1, "ok": true, "protocol": 2, "app": "termx", "version": "1.2.3", "protocols": [1, 2]})
+            serde_json::json!({"v": 1, "ok": true, "protocol": 3, "app": "termx", "version": "1.2.3", "protocols": [1, 2, 3]})
         );
         assert_eq!(
             json(Response::error(ErrorKind::Unauthorized, "no")),

@@ -13,14 +13,15 @@ use std::time::Duration;
 use termx_core::config::{ConfigPaths, Platform};
 use termx_core::control::configure::{ConfigApi, Recording, TermxConfig};
 use termx_core::control::{
-    ConfigService, Confirmation, Controller, McpApproved, OpenedPreview, SendRequest,
-    TerminalOutput, Ui, UiError,
+    ConfigService, Confirmation, Controller, McpApproved, OpenedPreview, SendRequest, SkillAnswer,
+    SkillRequest, TerminalOutput, Ui, UiError,
 };
 use termx_core::session::ReplayBuffer;
 use termx_core::socket::{Hangup, Server, ServerConfig};
 use termx_core::workspace::{
     LaunchMode, NewSession, Session, SessionKey, SessionKind, Workspace, WorkspaceConfig,
 };
+use termx_protocol::control::SkillChange;
 
 pub const BINARY: &str = env!("CARGO_BIN_EXE_termx-cli");
 
@@ -39,6 +40,18 @@ pub struct Window {
     pub answer: Mutex<Option<Confirmation>>,
     /// How many questions were withdrawn because their client went away.
     pub withdrawn: Mutex<usize>,
+    /// The setups the user was asked about.
+    pub skills_asked: Mutex<Vec<SkillRequest>>,
+    /// What the user answers to a setup; `None`: never.
+    pub skill_answer: Mutex<Option<SkillAnswer>>,
+}
+
+/// What a setup of the window of the tests changes.
+pub fn skill_changes() -> Vec<SkillChange> {
+    vec![SkillChange {
+        path: "~/.claude/settings.json".to_owned(),
+        description: "Set \"termx@termx\" to true in \"enabledPlugins\".".to_owned(),
+    }]
 }
 
 impl Ui for Window {
@@ -96,6 +109,47 @@ impl Ui for Window {
             std::thread::sleep(Duration::from_millis(5));
         }
         Confirmation::TimedOut
+    }
+
+    fn skill_status(&self) -> Result<termx_protocol::control::SkillStatus, UiError> {
+        Ok(termx_protocol::control::SkillStatus {
+            source: None,
+            harnesses: vec![termx_protocol::control::Harness {
+                id: "claude-code".to_owned(),
+                detected: true,
+                items: vec![termx_protocol::control::SkillItem {
+                    kind: "plugin".to_owned(),
+                    path: "~/as-the-window-sees-it/settings.json".to_owned(),
+                    state: "current".to_owned(),
+                    message: None,
+                }],
+            }],
+        })
+    }
+
+    fn skill_changes(&self, _: &str, _: bool) -> Result<Vec<SkillChange>, UiError> {
+        Ok(skill_changes())
+    }
+
+    fn setup_skill(
+        &self,
+        request: &SkillRequest,
+        timeout: Duration,
+        hangup: &Hangup,
+    ) -> SkillAnswer {
+        self.skills_asked.lock().unwrap().push(request.clone());
+        if let Some(answer) = self.skill_answer.lock().unwrap().clone() {
+            return answer;
+        }
+        let deadline = std::time::Instant::now() + timeout;
+        while std::time::Instant::now() < deadline {
+            if hangup.is_set() {
+                *self.withdrawn.lock().unwrap() += 1;
+                return SkillAnswer::Cancelled;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        SkillAnswer::TimedOut
     }
 }
 
@@ -255,6 +309,13 @@ impl Termx {
 /// Runs the program with only `env` (and what any program needs to
 /// start), in `cwd`, with `input` on its standard input.
 pub fn run(args: &[&str], env: &[(&str, String)], cwd: &std::path::Path, input: &str) -> Output {
+    let mut child = spawn(args, env, cwd);
+    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
+    child.wait_with_output().unwrap()
+}
+
+/// Starts the program as [`run`] does, and leaves it running.
+pub fn spawn(args: &[&str], env: &[(&str, String)], cwd: &std::path::Path) -> std::process::Child {
     let mut command = Command::new(BINARY);
     command
         .args(args)
@@ -270,9 +331,7 @@ pub fn run(args: &[&str], env: &[(&str, String)], cwd: &std::path::Path, input: 
     }
     command.env("HOME", cwd).env("USERPROFILE", cwd);
     command.envs(env.iter().map(|(k, v)| (*k, v.as_str())));
-    let mut child = command.spawn().unwrap();
-    let _ = child.stdin.take().unwrap().write_all(input.as_bytes());
-    child.wait_with_output().unwrap()
+    command.spawn().unwrap()
 }
 
 pub fn stdout(output: &Output) -> String {

@@ -18,12 +18,14 @@
 mod cli;
 mod commands;
 mod connect;
+mod exit;
+mod guide;
+mod interrupt;
 mod mcp;
+mod skill;
 
 use std::io::IsTerminal;
 use std::process::ExitCode;
-
-use clap::Parser;
 
 fn main() -> ExitCode {
     let mut args = std::env::args_os().skip(1);
@@ -48,13 +50,18 @@ fn main() -> ExitCode {
         }
         None => {
             if std::io::stderr().is_terminal() {
-                let _ = cli::Cli::try_parse_from(["termx", "--help"]).map_err(|help| help.print());
+                let _ = cli::command()
+                    .try_get_matches_from(["termx", "--help"])
+                    .map_err(|help| help.print());
             }
             return ExitCode::SUCCESS;
         }
         Some(_) => {}
     }
-    let cli = match cli::Cli::try_parse() {
+    let parsed = cli::command()
+        .try_get_matches()
+        .and_then(|matches| <cli::Cli as clap::FromArgMatches>::from_arg_matches(&matches));
+    let cli = match parsed {
         Ok(cli) => cli,
         Err(error) => {
             let _ = error.print();
@@ -66,7 +73,13 @@ fn main() -> ExitCode {
     let stderr = std::io::stderr();
     let mut out = stdout.lock();
     let mut err = stderr.lock();
+    let stdin = std::io::stdin();
+    let interactive = stdin.is_terminal();
+    let mut input = stdin.lock();
     let mut io = commands::Io {
+        input: &mut input,
+        interactive,
+        cancel: interrupt::flag(),
         env: &env,
         out: &mut out,
         err: &mut err,
