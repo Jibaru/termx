@@ -81,15 +81,18 @@ export function SortSwitchedToast() {
   const workbench = useWorkbench();
   const { sortSwitched, closed } = useUi();
 
+  // Behind the toast of a closed session, it waits: its time starts again
+  // once it shows.
+  const hidden = closed !== null;
   useEffect(() => {
-    if (!sortSwitched) return;
+    if (!sortSwitched || hidden) return;
     const timer = setTimeout(() => {
       workbench.dismissSortSwitched(sortSwitched.id);
     }, UNDO_TOAST_MS);
     return () => {
       clearTimeout(timer);
     };
-  }, [sortSwitched, workbench]);
+  }, [sortSwitched, hidden, workbench]);
 
   // One toast at a time, in the same place: a session just closed wins.
   if (!sortSwitched || closed) return null;

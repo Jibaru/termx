@@ -535,6 +535,7 @@ describe("workspace commands", () => {
     await focusPane(1);
     await showSession(1, "s-a");
     await showSession(1, null);
+    await showSession(1, "s-a", { restore: true });
 
     expect(ipc.calls).toEqual([
       {
@@ -551,6 +552,7 @@ describe("workspace commands", () => {
       { command: "layout_focus_pane", args: { pane: 1 } },
       { command: "layout_show_session", args: { pane: 1, session: "s-a" } },
       { command: "layout_show_session", args: { pane: 1, session: null } },
+      { command: "layout_show_session", args: { pane: 1, session: "s-a", restore: true } },
     ]);
   });
 });

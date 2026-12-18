@@ -983,10 +983,19 @@ export function focusPane(pane: number): Promise<void> {
 
 /**
  * Shows a session in a pane, or empties the pane (`null`). A session that
- * was shown in another pane moves there.
+ * was shown in another pane moves there. With `restore`, the window puts
+ * back what it showed as it starts: the session does not count as used
+ * (`Session.lastUsedAt`).
  */
-export function showSession(pane: number, session: SessionId | null): Promise<void> {
-  return call("layout_show_session", { pane, session });
+export function showSession(
+  pane: number,
+  session: SessionId | null,
+  options: { restore?: boolean } = {},
+): Promise<void> {
+  return call(
+    "layout_show_session",
+    options.restore ? { pane, session, restore: true } : { pane, session },
+  );
 }
 
 /**

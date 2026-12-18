@@ -49,8 +49,12 @@ export function Sidebar({ onHide }: SidebarProps) {
     const onUp = (event: KeyboardEvent) => {
       if (event.key === modifier) order.release("modifier");
     };
+    // The window lost the focus: whatever the pointer and the keys were
+    // doing, the user is elsewhere. (A pointer still over the sidebar holds
+    // it again as soon as it moves.)
     const onBlur = () => {
       order.release("modifier");
+      order.release("pointer");
     };
     window.addEventListener("keydown", onDown, true);
     window.addEventListener("keyup", onUp, true);
@@ -71,6 +75,9 @@ export function Sidebar({ onHide }: SidebarProps) {
       aria-label="Sessions"
       data-testid="sidebar"
       onPointerEnter={() => {
+        order.hold("pointer");
+      }}
+      onPointerMove={() => {
         order.hold("pointer");
       }}
       onPointerLeave={() => {

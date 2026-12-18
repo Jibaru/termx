@@ -506,7 +506,8 @@ export class Workbench {
     const restore = sessionToRestore(workspace);
     if (shown.size === 0 && restore) {
       await this.run("bootstrap", () =>
-        this.backend.showSession(workspace.layout.focused, restore.id),
+        // Put back, not used: the user did nothing yet.
+        this.backend.showSession(workspace.layout.focused, restore.id, { restore: true }),
       );
     }
   }
@@ -1152,7 +1153,18 @@ export class Workbench {
     const change = await this.run("sidebar-sort", () =>
       this.config.set([{ op: "set", key: "sidebar.sort", value: "manual" }]),
     );
-    if (!change?.applied) return false;
+    if (!change?.applied) {
+      // Still sorted by recent use: the order of the user is put back, and
+      // nothing moves.
+      await this.run("keep-order", () =>
+        this.backend.setSessionOrder(previous.sessions, previous.projects),
+      );
+      if (change) {
+        const why = change.problems.map((problem) => problem.message).join(" ");
+        this.notify(`The sort could not switch to Manual. ${why}`.trim());
+      }
+      return false;
+    }
     this.setUi({ sortSwitched: { id: this.nextMessage++, previous } });
     return true;
   }

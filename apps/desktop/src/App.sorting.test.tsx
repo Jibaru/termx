@@ -5,6 +5,7 @@ import type { Project, Session, SessionId, WorkspaceSnapshot } from "./lib/ipc";
 import { defaultView, fakeConfig } from "./test/fakeConfig";
 import { flush, renderApp } from "./test/fakeWorkspace";
 import { openFooterMenu } from "./test/footer";
+import { UNDO_TOAST_MS } from "./components/UndoToast";
 import { agentState, session, workspace } from "./test/workspaceFixtures";
 
 /**
@@ -202,11 +203,55 @@ describe("rows sorted by recent use", () => {
     act(() => {
       row("s-3").focus();
     });
+    fireEvent.keyDown(row("s-3"), { key: "ArrowUp" });
     view.update(used("s-1", 10_000));
     expect(order()).toEqual(RECENT);
 
     act(() => {
       screen.getByTestId("new-session-button").focus();
+    });
+    await flush();
+    expect(order()).toEqual(["s-1", "s-2", "s-3", "s-x", "s-bg"]);
+  });
+
+  it("let go when the focused row goes away, though no blur says so", async () => {
+    const view = await renderApp(snapshot(), { config: sortedBy("recent") });
+    act(() => {
+      row("s-3").focus();
+    });
+    fireEvent.keyDown(row("s-3"), { key: "Home" });
+    act(() => {
+      row("s-3").focus();
+    });
+    view.update(used("s-1", 10_000));
+    expect(order()).toEqual(RECENT);
+
+    // s-3 is closed elsewhere (a program, the menu): the focus is gone.
+    view.push({ removed: ["s-3"], sessionOrder: ["s-1", "s-2", "s-x", "s-bg"] });
+    await flush();
+    expect(order()).toEqual(["s-1", "s-2", "s-x", "s-bg"]);
+  });
+
+  it("are not held by a click that leaves the focus on a row", async () => {
+    const view = await renderApp(snapshot(), { config: sortedBy("recent") });
+    // A dormant session clicked: its terminal takes no focus, the row keeps it.
+    fireEvent.pointerDown(row("s-3"));
+    act(() => {
+      row("s-3").focus();
+    });
+    fireEvent.click(row("s-3"));
+    view.update(used("s-3", 10_000));
+    expect(order()).toEqual(["s-3", "s-2", "s-1", "s-x", "s-bg"]);
+  });
+
+  it("let go when the window loses the focus", async () => {
+    const view = await renderApp(snapshot(), { config: sortedBy("recent") });
+    fireEvent.pointerEnter(sidebar());
+    view.update(used("s-1", 10_000));
+    expect(order()).toEqual(RECENT);
+
+    act(() => {
+      window.dispatchEvent(new Event("blur"));
     });
     expect(order()).toEqual(["s-1", "s-2", "s-3", "s-x", "s-bg"]);
   });
@@ -277,6 +322,58 @@ describe("moving a session by hand while sorted by recent use", () => {
     ]);
     expect(view.callsOf("setSessionOrder")[1]).toEqual([MANUAL, ["/work/app", "/work/api"]]);
     expect(screen.queryByTestId("sort-switched-toast")).toBeNull();
+  });
+
+  it("puts the order of the user back when the sort cannot switch to manual", async () => {
+    const { view, config } = await render();
+    config.refuse({
+      kind: "invalidValue",
+      severity: "error",
+      key: "sidebar.sort",
+      message: "The file cannot be written.",
+    } as never);
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+
+    fireEvent.dragStart(row("s-1"), { dataTransfer });
+    fireEvent.dragOver(row("s-2"), { dataTransfer });
+    fireEvent.drop(row("s-2"), { dataTransfer });
+    await flush();
+
+    expect(view.callsOf("setSessionOrder")).toEqual([
+      [RECENT, ["/work/app", "/work/api"]],
+      [MANUAL, ["/work/app", "/work/api"]],
+    ]);
+    expect(view.callsOf("reorderSession")).toEqual([]);
+    expect(screen.queryByTestId("sort-switched-toast")).toBeNull();
+    expect(order()).toEqual(RECENT);
+    expect(document.body).toHaveTextContent("The sort could not switch to Manual.");
+  });
+
+  it("waits behind the toast of a closed session before its time runs", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { view } = await render();
+    const dataTransfer = { setData: vi.fn(), effectAllowed: "", dropEffect: "" };
+    fireEvent.dragStart(row("s-1"), { dataTransfer });
+    fireEvent.dragOver(row("s-2"), { dataTransfer });
+    fireEvent.drop(row("s-2"), { dataTransfer });
+    await flush();
+    expect(screen.getByTestId("sort-switched-toast")).toBeInTheDocument();
+
+    // A session is closed: its toast shows instead, for its whole time.
+    await act(async () => {
+      await view.workbench.close("s-x");
+    });
+    expect(screen.queryByTestId("sort-switched-toast")).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(UNDO_TOAST_MS + 100);
+    });
+    // The toast of the close is gone; this one shows, for its own time.
+    expect(screen.getByTestId("sort-switched-toast")).toBeInTheDocument();
+    act(() => {
+      vi.advanceTimersByTime(UNDO_TOAST_MS + 100);
+    });
+    expect(screen.queryByTestId("sort-switched-toast")).toBeNull();
+    vi.useRealTimers();
   });
 
   it("does the same for Move up and Alt+arrows", async () => {
@@ -370,6 +467,45 @@ describe("the move of the rows", () => {
       Number(/, (-?[\d.]+)px\)/.exec(String(frame.transform))?.[1]),
     );
     expect(Math.min(...offsets)).toBeGreaterThan(-1);
+  });
+
+  it("starts a move that interrupts another from where the row is drawn", async () => {
+    const view = await renderApp(snapshot(), { config: sortedBy("recent") });
+    view.update(used("s-1", 10_000));
+    // s-1 is on its way up to row 1, still drawn 14 px below it.
+    const s1 = row("s-1");
+    const cancel = vi.fn();
+    const halfway = { id: "termx-flip", cancel } as unknown as Animation;
+    Object.defineProperty(s1, "getAnimations", {
+      value: () => (cancel.mock.calls.length > 0 ? [] : [halfway]),
+      configurable: true,
+    });
+    const all = () => [...document.querySelectorAll("[data-flip-key]")];
+    Object.defineProperty(s1, "getBoundingClientRect", {
+      configurable: true,
+      value: () => {
+        const top = all().indexOf(s1) * ROW + (cancel.mock.calls.length > 0 ? 0 : 14);
+        return {
+          top,
+          bottom: top + ROW,
+          left: 0,
+          right: 200,
+          width: 200,
+          height: ROW,
+          x: 0,
+          y: top,
+        };
+      },
+    });
+    animate.mockClear();
+
+    // s-3 is used now: s-1 goes back down one row, from where it is drawn.
+    view.update(used("s-3", 20_000));
+
+    expect(cancel).toHaveBeenCalled();
+    // Drawn at 28 + 14 px, its new place is row 2 (56 px): it starts 14 px
+    // above it, not 28 px from row 1 where it was going.
+    expect(moves().get("s:s-1")).toBe("translate(0.00px, -14.00px)");
   });
 
   it("springs a group that moves, carrying its rows", async () => {

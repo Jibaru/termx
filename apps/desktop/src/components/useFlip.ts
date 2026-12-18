@@ -1,4 +1,4 @@
-import { type RefObject, useLayoutEffect, useRef } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useRef } from "react";
 
 import { FLIP_ID, flipMove } from "../theme/motion";
 
@@ -12,32 +12,52 @@ function flips(element: Element): Animation[] {
   return element.getAnimations().filter((animation) => animation.id === FLIP_ID);
 }
 
+/** The top of `element` from the top of its animated parent (or `root`). */
+function topIn(root: HTMLElement, element: HTMLElement): number {
+  const parent = element.parentElement?.closest<HTMLElement>(`[${FLIP_KEY}]`) ?? root;
+  return element.getBoundingClientRect().top - parent.getBoundingClientRect().top;
+}
+
+interface Measured {
+  element: HTMLElement;
+  /** Where it is laid out. */
+  top: number;
+  /** How far from there it is drawn now, by a move still playing. */
+  drawn: number;
+}
+
 /**
- * Where each animated element is laid out, from the top of its animated
- * parent (or the list). An element still moving keeps the place it was
- * going to, from `known`; with `settle`, its move ends first.
+ * Where each animated element is laid out. With `settle`, a move still
+ * playing ends first, and `drawn` says where it had got to; without, an
+ * element that moves keeps the place it is going to, from `known`.
  */
 function measure(
   root: HTMLElement,
   known: ReadonlyMap<string, number>,
   settle: boolean,
-): Map<string, { element: HTMLElement; top: number }> {
-  const found = new Map<string, { element: HTMLElement; top: number }>();
+): Map<string, Measured> {
+  const found = new Map<string, Measured>();
   for (const element of root.querySelectorAll<HTMLElement>(`[${FLIP_KEY}]`)) {
     const key = element.getAttribute(FLIP_KEY);
     if (key === null) continue;
     const moving = flips(element);
     const target = known.get(key);
-    if (!settle && moving.length > 0 && target !== undefined) {
-      found.set(key, { element, top: target });
-      continue;
+    if (moving.length === 0) {
+      found.set(key, { element, top: topIn(root, element), drawn: 0 });
+    } else if (!settle && target !== undefined) {
+      found.set(key, { element, top: target, drawn: 0 });
+    } else {
+      const drawnTop = topIn(root, element);
+      for (const animation of moving) animation.cancel();
+      const top = topIn(root, element);
+      found.set(key, { element, top, drawn: drawnTop - top });
     }
-    for (const animation of moving) animation.cancel();
-    const parent = element.parentElement?.closest<HTMLElement>(`[${FLIP_KEY}]`) ?? root;
-    const top = element.getBoundingClientRect().top - parent.getBoundingClientRect().top;
-    found.set(key, { element, top });
   }
   return found;
+}
+
+function tops(measured: ReadonlyMap<string, Measured>): Map<string, number> {
+  return new Map([...measured].map(([key, { top }]) => [key, top]));
 }
 
 /**
@@ -47,8 +67,12 @@ function measure(
  * `mode` changed with it (the user switched how the list is sorted). Each
  * element is measured from its nearest marked ancestor, so a row of a group
  * that moves only plays its own move within the group, and the group
- * carries it. Elements that appear or go away just do. With reduced motion,
- * nothing moves.
+ * carries it. A move that starts while another plays starts from where the
+ * element is drawn. Elements that appear or go away just do. With reduced
+ * motion, nothing moves.
+ *
+ * The places are measured when the order changes, and when the list
+ * changes size (a row grows, a group closes), not at every render.
  */
 export function useFlip(
   root: RefObject<HTMLElement | null>,
@@ -58,6 +82,21 @@ export function useFlip(
   const last = useRef<{ order: string; mode?: string; tops: Map<string, number> } | null>(null);
   const { animate, mode, reducedMotion } = options;
 
+  // The list changed size with the same order: the places moved.
+  useEffect(() => {
+    const element = root.current;
+    if (!element || typeof ResizeObserver !== "function") return;
+    const observer = new ResizeObserver(() => {
+      const previous = last.current;
+      if (!previous) return;
+      previous.tops = tops(measure(element, previous.tops, false));
+    });
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+    };
+  }, [root]);
+
   useLayoutEffect(() => {
     const element = root.current;
     if (!element) {
@@ -65,21 +104,25 @@ export function useFlip(
       return;
     }
     const previous = last.current;
-    const reordered = previous !== null && previous.order !== order;
-    // Measured at every commit: rows grow, groups open and close.
-    const now = measure(element, previous?.tops ?? new Map(), reordered);
-    if (previous && reordered && (animate || previous.mode !== mode)) {
-      for (const [key, { element: item, top }] of now) {
+    if (previous?.order === order) {
+      // Without a way to hear of a change of size, measured every time.
+      if (typeof ResizeObserver !== "function") {
+        previous.tops = tops(measure(element, previous.tops, false));
+      }
+      previous.mode = mode;
+      return;
+    }
+    const now = measure(element, previous?.tops ?? new Map<string, number>(), previous !== null);
+    if (previous && (animate || previous.mode !== mode)) {
+      for (const [key, { element: item, top, drawn }] of now) {
         const before = previous.tops.get(key);
-        if (before !== undefined && before !== top) {
-          flipMove(item, 0, before - top, reducedMotion === undefined ? {} : { reducedMotion });
+        if (before === undefined) continue;
+        const from = before + drawn;
+        if (from !== top) {
+          flipMove(item, 0, from - top, reducedMotion === undefined ? {} : { reducedMotion });
         }
       }
     }
-    last.current = {
-      order,
-      mode,
-      tops: new Map([...now].map(([key, { top }]) => [key, top])),
-    };
+    last.current = { order, mode, tops: tops(now) };
   });
 }

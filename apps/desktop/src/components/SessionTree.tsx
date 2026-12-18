@@ -2,6 +2,7 @@ import {
   type DragEvent,
   type KeyboardEvent,
   type ReactNode,
+  useCallback,
   useEffect,
   useMemo,
   useRef,
@@ -172,13 +173,36 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
     items.find((item) => item.type === "session" && item.id === active) ??
     items[0];
 
-  // A tree that goes away (the sidebar hidden) holds nothing.
+  // The keyboard holds the order while it goes through the list, and lets
+  // go as soon as the focus is elsewhere. That is checked whenever the focus
+  // moves and after every change of the rows: WebKit sends no blur when the
+  // focused row goes away (closed, its group collapsed), and a click on a
+  // row whose terminal takes no focus (a dormant session) leaves the focus
+  // on it without the keyboard being involved.
+  /** The pointer, not the keyboard, is about to move the focus into the list. */
+  const clicked = useRef(false);
+  const releaseUnlessFocused = useCallback(() => {
+    const root = tree.current;
+    if (!root?.contains(document.activeElement)) workbench.sidebarOrder.release("keyboard");
+  }, [workbench]);
   useEffect(() => {
+    releaseUnlessFocused();
+  });
+  useEffect(() => {
+    // `focusout` comes before the focus has moved: look once it has.
+    const onFocusOut = () => {
+      setTimeout(releaseUnlessFocused, 0);
+    };
+    document.addEventListener("focusin", releaseUnlessFocused);
+    document.addEventListener("focusout", onFocusOut);
     const order = workbench.sidebarOrder;
     return () => {
+      document.removeEventListener("focusin", releaseUnlessFocused);
+      document.removeEventListener("focusout", onFocusOut);
+      // A tree that goes away (the sidebar hidden) holds nothing.
       order.release("keyboard");
     };
-  }, [workbench]);
+  }, [workbench, releaseUnlessFocused]);
 
   useEffect(() => {
     // The name being edited keeps the keyboard.
@@ -606,14 +630,17 @@ export function SessionTree({ workspace }: { workspace: WorkspaceSnapshot }) {
         className="session-tree"
         data-testid="session-tree"
         data-hints={hinting || undefined}
-        onKeyDown={onKeyDown}
-        onFocus={() => {
+        onKeyDown={(event) => {
           workbench.sidebarOrder.hold("keyboard");
+          onKeyDown(event);
         }}
-        onBlur={(event) => {
-          if (!event.currentTarget.contains(event.relatedTarget)) {
-            workbench.sidebarOrder.release("keyboard");
-          }
+        onPointerDown={() => {
+          clicked.current = true;
+        }}
+        onFocus={() => {
+          // Tabbed into, not clicked: the keyboard goes through the list.
+          if (!clicked.current) workbench.sidebarOrder.hold("keyboard");
+          clicked.current = false;
         }}
       >
         {sections.map((section, sectionIndex) => {
