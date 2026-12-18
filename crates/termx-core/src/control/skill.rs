@@ -90,11 +90,19 @@ impl Controller {
         }
         let workspace = self.workspace()?;
         let who = self.who(&workspace, caller, peer)?;
+        // Only a program termx found running in one of its sessions may
+        // ask the user: anything else could keep asking under any name.
         let (caller, caller_title) = match &who {
             Who::Session(session) => (
                 Some(session.id.clone()),
                 Some(self.info(session, &[], None).title),
             ),
+            Who::Unverified if !dry_run => {
+                return Err(Refusal::new(
+                    ErrorKind::Unauthorized,
+                    "only a program that runs in a session of termx may ask to set the plugin up from inside termx, and termx cannot tell which session this one runs in: run it yourself on a terminal outside termx",
+                ));
+            }
             Who::Unverified => (None, None),
         };
         drop(workspace);

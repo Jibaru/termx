@@ -9,7 +9,9 @@
 //! that asks in ([`Who`]); `TERMX_SESSION_ID` alone never makes it, so an
 //! unverified program has no `self`. The operations that read keep their
 //! project scope: a title or a part of an identifier is only looked for
-//! among the sessions of the reader's project.
+//! among the sessions of the reader's project. A title is a name the user
+//! gave or a title the agent gave its session, never the title a program
+//! sets for its terminal, which any program could copy.
 
 use termx_protocol::ErrorKind;
 use termx_protocol::control::{Candidate, Candidates, MAX_CANDIDATES, MIN_TARGET_SUFFIX};
@@ -85,21 +87,21 @@ impl Controller {
         let sessions = workspace.snapshot().sessions;
         let wanted = folded(target);
         let suffix = is_suffix(target).then(|| target.to_ascii_lowercase());
+        // Only names a person or the agent gave: a title a program sets for
+        // its terminal (OSC 0 and 2) could pass for another session.
         let mut matches: Vec<Session> = sessions
             .iter()
             .filter(|session| {
-                let title = self.info(session, &[], None).title;
                 let id = session.id.as_str();
                 suffix.as_ref().is_some_and(|suffix| {
                     id.strip_prefix("s-")
                         .unwrap_or(id)
                         .to_ascii_lowercase()
                         .ends_with(suffix.as_str())
-                }) || folded(&title) == wanted
-                    || session
-                        .name
-                        .as_deref()
-                        .is_some_and(|name| folded(name) == wanted)
+                }) || [session.name.as_deref(), session.task_title.as_deref()]
+                    .into_iter()
+                    .flatten()
+                    .any(|title| folded(title) == wanted)
             })
             .cloned()
             .collect();
@@ -111,14 +113,14 @@ impl Controller {
             0 => {
                 // Every session it may name, by the project it is grouped
                 // under now: a hint, read without the disk.
+                // As matching does: by the project each was started in.
                 let candidates = sessions
                     .iter()
                     .filter(|session| {
-                        project.is_none_or(|project| {
-                            session.project.key == project
-                                || session.cwd.to_string_lossy() == project
-                        })
+                        project
+                            .is_none_or(|project| workspace.project_of(&session.cwd).key == project)
                     })
+                    .take(MAX_CANDIDATES)
                     .map(|session| self.candidate(session))
                     .collect();
                 Err(not_found(

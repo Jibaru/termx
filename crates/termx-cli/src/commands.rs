@@ -895,7 +895,9 @@ fn skill_setup(
     let agent = match target.agent {
         Agent::Claude => "claude",
     };
-    if !target.dry_run {
+    // Only while the window is asked: on a terminal, Ctrl+C must still end
+    // the prompt at once.
+    if !target.dry_run && termx.is_some() {
         crate::interrupt::catch();
     }
     let mut terminal = crate::skill::Terminal {

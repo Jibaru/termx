@@ -639,7 +639,8 @@ pub struct EventsSubscribed {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EventsEnded {
     /// Why: `sessionClosed` (the one session followed was closed),
-    /// `quitting`, or `tooSlow` (the client did not read its events).
+    /// `scopeChanged` (it may no longer be read), `quitting`, or `tooSlow`
+    /// (the client did not read its events).
     pub ended: String,
 }
 

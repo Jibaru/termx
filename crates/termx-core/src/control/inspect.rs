@@ -98,7 +98,8 @@ impl Controller {
     }
 
     /// `sessionInspect`: a session, what its agent does and what its
-    /// program last reported, by any target.
+    /// program last reported, by any target, for a verified program and
+    /// within the scope of reading.
     pub(super) fn inspect(
         &self,
         workspace: &Workspace,
@@ -106,13 +107,11 @@ impl Controller {
         caller: Option<&Session>,
         peer: Option<u32>,
     ) -> Result<Response, Refusal> {
-        let who = self.who(workspace, caller, peer)?;
-        let session = self.resolve_target(workspace, target, &who, None)?;
+        // Held to the scope of reading: what a program reports about itself
+        // is for the sessions of the same project.
+        let (reader, session) = self.readable(workspace, target, caller, peer)?;
         let shown = self.shown_sessions(workspace);
-        let asker = match &who {
-            Who::Session(session) => Some(session),
-            Who::Unverified => None,
-        };
+        let asker = Some(&reader);
         Ok(Response::with_result(&SessionInspected {
             session: self.info(&session, &shown, asker),
             agent_state: agent_detail(&session),

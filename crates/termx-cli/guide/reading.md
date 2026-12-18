@@ -9,7 +9,8 @@
   `programStatus`, `since`, `waitingSince`, `stale`), `programStatus` (the
   `state`, `kind` and `progress` a program reported with `OSC 7501`) and
   `exitCode` once its program ended. The title or message a program put in
-  its status report is never returned.
+  its status report is never returned. Like reading, it needs a verified
+  program and a session of your project.
 
 ## Reading a session safely
 

@@ -443,16 +443,36 @@ async fn serve_connection(
                 let mut watching = true;
                 // Whether the lines of a stream can still be written.
                 let mut writing = true;
+                // Whether the request streams: it wrote a line before its
+                // response.
+                let mut streaming = false;
                 let answered = loop {
                     tokio::select! {
                         answered = &mut task => break answered,
                         more = reader.fill_buf(), if watching => {
-                            watching = false;
-                            if more.map_or(true, |more| more.is_empty()) {
-                                hangup.set();
+                            match more {
+                                Err(_) => {
+                                    watching = false;
+                                    hangup.set();
+                                }
+                                Ok([]) => {
+                                    watching = false;
+                                    hangup.set();
+                                }
+                                // A stream reads nothing more: what comes is
+                                // dropped, and its end still seen.
+                                Ok(more) if streaming => {
+                                    let taken = more.len();
+                                    reader.consume(taken);
+                                }
+                                Ok(_) => watching = false,
                             }
                         }
                         Some(line) = lines.recv(), if writing => {
+                            if !streaming {
+                                streaming = true;
+                                watching = true;
+                            }
                             if !write_line(&mut writer, &line, shared.idle_timeout).await {
                                 // It does not read: the stream ends.
                                 writing = false;
@@ -466,7 +486,8 @@ async fn serve_connection(
                 while writing && let Ok(line) = lines.try_recv() {
                     writing = write_line(&mut writer, &line, shared.idle_timeout).await;
                 }
-                if hangup.is_set() && !writing {
+                // A line of the stream may have been cut: nothing more.
+                if !writing {
                     return;
                 }
                 match answered {

@@ -256,3 +256,34 @@ fn a_ping_says_which_versions_termx_speaks() {
     assert_eq!(pong.protocol, Some(3));
     assert_eq!(pong.protocols, Some(vec![1, 2, 3]));
 }
+
+#[test]
+fn a_stream_whose_client_sent_more_still_ends_when_it_goes() {
+    // Covered through the controller elsewhere; here, the socket: bytes
+    // after a streaming request do not hide the client's end.
+    let running = start();
+    let ticket = running.server.ticket();
+    #[cfg(unix)]
+    let mut stream = std::os::unix::net::UnixStream::connect(running.server.address()).unwrap();
+    #[cfg(windows)]
+    let mut stream = std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(running.server.address())
+        .unwrap();
+    use std::io::Write as _;
+    stream
+        .write_all(
+            format!(
+                "{{\"v\":3,\"ticket\":\"{ticket}\",\"op\":\"eventsSubscribe\"}}\n{{\"x\":1}}\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+    // Unverified here: refused at once, the connection is answered.
+    let mut reader = BufReader::new(&mut stream);
+    let mut answer = String::new();
+    reader.read_line(&mut answer).unwrap();
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    assert_eq!(answer["ok"], false);
+}

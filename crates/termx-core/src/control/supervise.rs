@@ -545,10 +545,14 @@ impl Controller {
         peer: Option<u32>,
     ) -> Result<(Session, Session), Refusal> {
         let who = self.who(workspace, caller, peer)?;
+        // `self` of an unverified program: there is none to speak of.
+        if matches!(who, Who::Unverified) && id.trim() == super::target::SELF_TARGET {
+            self.resolve_target(workspace, id, &who, None)?;
+        }
         let Who::Session(reader) = &who else {
             return Err(Refusal::new(
                 ErrorKind::Unauthorized,
-                "only a program that runs in a session of termx may read, wait on or follow sessions, and termx cannot tell which session this one runs in",
+                "only a program that runs in a session of termx may read, inspect, wait on or follow sessions, and termx cannot tell which session this one runs in",
             ));
         };
         let all = self.reads_all();

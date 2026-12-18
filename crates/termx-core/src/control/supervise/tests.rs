@@ -1856,3 +1856,74 @@ fn a_setup_is_refused_by_a_window_that_cannot_do_it_and_needs_a_known_agent() {
     );
     assert_eq!(kind(&response), ErrorKind::Unavailable);
 }
+
+#[test]
+fn a_title_a_program_sets_never_names_a_session() {
+    let f = fixture();
+    let shell = f.running(SessionKind::Shell, 2, STRANGER);
+    // OSC 0/2: the program's own title, which any program could copy.
+    f.workspace.report_title(&shell.id, "Dev server").unwrap();
+    assert_eq!(f.workspace.session(&shell.id).unwrap().title, "Dev server");
+    let response = f.ask(inspect("Dev server"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+    // A task title the agent gave does.
+    f.workspace
+        .set_task_title(&shell.id, Some("Dev server"))
+        .unwrap();
+    assert!(f.ask(inspect("dev server"), Some(&f.reader), Some(me())).ok);
+}
+
+#[test]
+fn inspect_keeps_the_scope_of_reading() {
+    let f = fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, elsewhere.path()))
+        .unwrap();
+    let response = f.ask(inspect(other.id.as_str()), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+    let response = f.ask(inspect(f.reader.id.as_str()), None, None);
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+}
+
+#[test]
+fn an_unverified_program_may_not_ask_the_user_for_a_setup() {
+    let f = fixture();
+    let response = f.ask(
+        Op::SkillSetup {
+            agent: "claude".to_owned(),
+            remove: false,
+            dry_run: false,
+        },
+        None,
+        None,
+    );
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+}
+
+#[test]
+fn a_session_created_and_ended_between_two_looks_is_told_both() {
+    let f = Arc::new(fixture());
+    let mut following = follow(&f, None, Some(me()));
+    assert!(following.next().unwrap().ok);
+    // Made and ended under one change set of the stream.
+    let session = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+        .unwrap();
+    let launch = f
+        .workspace
+        .begin_launch(&session.id, LaunchMode::Fresh)
+        .unwrap();
+    f.workspace
+        .terminal_started(&session.id, launch.generation, 9);
+    f.workspace.terminal_exited(
+        &session.id,
+        launch.generation,
+        &crate::pty::ExitStatus::from_code(4),
+    );
+    let exited = following.next_of("session_exited");
+    assert_eq!(exited.payload, serde_json::json!({"exitCode": 4}));
+    following.stop();
+}

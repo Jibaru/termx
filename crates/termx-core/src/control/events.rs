@@ -22,8 +22,8 @@
 //! [`MAX_EVENT_STREAMS`] streams at once, [`MAX_EVENT_STREAMS_PER_CALLER`]
 //! per session. A stream ends when its client goes away (the connection
 //! closes), when it does not read its lines ([`EventsEnded`] `tooSlow`),
-//! when the one session it follows is closed (`sessionClosed`), and when
-//! termx quits (`quitting`).
+//! when the one session it follows is closed (`sessionClosed`) or may no
+//! longer be read (`scopeChanged`), and when termx quits (`quitting`).
 
 use std::collections::HashMap;
 use std::time::Duration;
@@ -139,11 +139,21 @@ impl Stream {
             let seen = Seen::of(session, project);
             if self.follows(key, &seen.project, all) {
                 match before {
-                    None => events.push(event(
-                        "session_created",
-                        Some(key),
-                        json!({ "kind": crate::control::supervise::kind_name(session.kind) }),
-                    )),
+                    None => {
+                        events.push(event(
+                            "session_created",
+                            Some(key),
+                            json!({ "kind": crate::control::supervise::kind_name(session.kind) }),
+                        ));
+                        // Created and ended between two looks.
+                        if seen.exited {
+                            events.push(event(
+                                "session_exited",
+                                Some(key),
+                                json!({ "exitCode": exit_code_of(session) }),
+                            ));
+                        }
+                    }
                     Some(before) => {
                         if seen.exited && !before.exited {
                             events.push(event(
@@ -322,10 +332,15 @@ impl Controller {
                     Emitted::Closed => return Err(gone_away()),
                 }
             }
-            if let Some(only) = &stream.only
-                && !stream.seen.contains_key(only)
-            {
-                return ended("sessionClosed");
+            if let Some(only) = &stream.only {
+                match stream.seen.get(only) {
+                    None => return ended("sessionClosed"),
+                    // The user narrowed what may be read since.
+                    Some(seen) if !stream.follows(only, &seen.project, all) => {
+                        return ended("scopeChanged");
+                    }
+                    Some(_) => {}
+                }
             }
         }
     }
