@@ -4,6 +4,60 @@ All notable changes to termx are documented in this file. It is generated
 from the change files in `.changeset/` when a release is cut, so do not edit
 it by hand. See [CONTRIBUTING.md](CONTRIBUTING.md#changelog-and-commits).
 
+## 0.3.2 (2026-12-18)
+
+### Features
+
+#### See which coding agent runs in each session
+
+Each row of the sidebar names the coding agent that runs in it, in small
+text at the end of its title: Claude Code, Codex, Gemini CLI, Copilot,
+OpenCode, Crush, Pi, Amp, Aider, Goose or Cursor. The name is also first in
+the subtitle of the toolbar, on the second line of the activity inbox and in
+the list of the attention island. termx knows it from the hooks of Claude
+Code, from what a program says of itself (`OSC 7501`), and on macOS and Linux
+from the program in the foreground of a shell session; it never guesses, and
+a shell where no agent runs shows nothing. `sidebar.agent` turns it off.
+`termx session list` and the `list_sessions` tool say it too (`agentId`).
+Settings has an About page, which says that termx is independent of the
+makers of these agents.
+
+#### Sort the sidebar by recent use
+
+The sidebar can now put the sessions you used last first: **Sort: Recently
+Used** in the menu at the bottom of the sidebar, in the command palette, or
+`sidebar.sort = "recent"` in `config.toml`. Sessions are sorted within their
+project, and the projects by their most recent session; background commands
+stay last. Only what you do counts as a use (showing a session, focusing it,
+typing in it), never what its agent or program does, and it is remembered
+across restarts.
+
+Rows move with a short spring, and only once the pointer has left the sidebar
+and you are done going through it with the keyboard, so nothing moves under
+the pointer. With reduced motion they simply are in their new place. The hints
+and shortcuts Cmd+1 to Cmd+9 always count the rows as shown.
+
+Dragging a session while the sidebar sorts by recent use keeps the order you
+see as your own and switches back to manual sorting, with a toast that offers
+to undo it. Programs that list the sessions (`list_sessions`) get them in the
+order of the sidebar.
+
+### Fixes
+
+#### Let programs in termx use the microphone on macOS
+
+Voice input in a program run in termx, such as Claude Code's "hold Space to
+talk", could not record on macOS: it reported that there was no recording
+device. macOS counts the microphone use of a program in a terminal as the
+terminal's own, and termx did not declare that programs in it may ask for
+the microphone, so macOS refused without asking. termx now declares it, and
+the first time a program asks, macOS asks you whether termx may use the
+microphone. termx itself records nothing.
+
+After updating, quit termx and open it again, then start voice input: allow
+termx when macOS asks. If you said no, turn termx on in System Settings ›
+Privacy & Security › Microphone.
+
 ## 0.3.1 (2026-12-11)
 
 ### Features
