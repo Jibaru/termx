@@ -947,3 +947,29 @@ fn configuring_with_claude_opens_one_session_and_then_shows_it() {
     assert_eq!(first.cwd, f.config_dir());
     assert_eq!(f.workspace.snapshot().sessions.len(), 1);
 }
+
+#[test]
+fn a_background_command_is_listed_without_an_agent() {
+    let f = fixture();
+    let mut background = NewSession::new(SessionKind::Background, f.dir.path());
+    background.command = Some("codex exec".to_owned());
+    let session = f.workspace.create_session(background).unwrap();
+    let launch = f
+        .workspace
+        .begin_launch(&session.id, crate::workspace::LaunchMode::Fresh)
+        .unwrap();
+    let mut filter = f.workspace.output_filter(&session.id, &launch).unwrap();
+    assert!(
+        f.workspace
+            .terminal_started(&session.id, launch.generation, 1)
+    );
+    filter.filter(b"\x1b]7501;state=working:app=codex\x07".to_vec());
+    assert!(f.workspace.session(&session.id).unwrap().agent_id.is_some());
+
+    let sessions: Sessions = f
+        .controller
+        .answer(Op::SessionList, None)
+        .result_as()
+        .unwrap();
+    assert_eq!(sessions.sessions[0].agent_id, None);
+}

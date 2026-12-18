@@ -981,7 +981,11 @@ impl Controller {
             },
             status: status.to_owned(),
             agent,
-            agent_id: session.agent_id.map(|id| id.as_str().to_owned()),
+            // A background command shows no agent, here as in the window.
+            agent_id: (session.kind != SessionKind::Background)
+                .then_some(session.agent_id)
+                .flatten()
+                .map(|id| id.as_str().to_owned()),
             folder: self.shown(session.effective_cwd()),
             project: session.project.name.clone(),
             shown: shown.contains(&session.id),
