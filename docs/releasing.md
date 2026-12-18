@@ -66,33 +66,48 @@ designated => identifier "io.github.jibaru.termx" and certificate leaf = H"<SHA-
 and permissions survive updates. No paid Apple Developer account is used:
 Gatekeeper warns on first launch, as before, and the app is not notarised.
 
-How the workflow does it, in the macOS installers jobs
+How the workflow does it
 ([`.github/scripts/macos-signing.sh`](../.github/scripts/macos-signing.sh)):
 
-1. **Set up the macOS signing identity**, the only step that sees the
-   secrets `MACOS_CERTIFICATE_P12` and `MACOS_CERTIFICATE_PASSWORD`,
-   creates a keychain of the run in `$RUNNER_TEMP`, imports the certificate,
-   lets `codesign` use its key without a dialog, and gives the bundler the
+1. **prepare**, before anything is pushed, _Check the macOS signing
+   certificate_: fails when only one of the secrets `MACOS_CERTIFICATE_P12`
+   and `MACOS_CERTIFICATE_PASSWORD` is set, or when the certificate has
+   expired or expires within 30 days (it warns within a year); warns when
+   neither is set.
+2. In each macOS installers job, **Build the installers** only compiles
+   (`tauri build --no-bundle`), without any signing key: the build scripts
+   and procedural macros of the dependencies never have the certificate in
+   reach.
+3. **Set up the macOS signing identity**, the only installers step that
+   sees the secrets, checks them again, creates a keychain of the run in
+   `$RUNNER_TEMP` that locks itself after 30 minutes, imports the
+   certificate with its private key non-extractable (`security import -x`),
+   lets `codesign` use the key without a dialog, and gives the bundler the
    certificate's SHA-1 as `bundle.macOS.signingIdentity` (a `--config`
    override of `tauri.release.conf.json`, whose `"-"` stays the default).
-   The SHA-1 is public: it is in every signed app.
-2. **Build the installers**: the Tauri bundler signs `termx-cli`, then the
-   app, with that identity, the hardened runtime and
+   The SHA-1 is public: it is in every signed app. The decoded `.p12` is
+   deleted right after the import, and every temporary file when the step
+   ends, even when it fails.
+4. **Bundle and sign the macOS app** (`tauri bundle`, which compiles
+   nothing): the Tauri bundler signs `termx-cli`, then the app, with that
+   identity, the hardened runtime and
    [`Entitlements.plist`](../apps/desktop/src-tauri/Entitlements.plist).
    The `.dmg` and the updater archive (`.app.tar.gz`, then signed with
    minisign as before) hold that signed app.
-3. **Delete the signing keychain**, right after the build, whether it
+5. **Delete the signing keychain**, right after, whether bundling
    succeeded or not.
-4. **Check the installers** verifies the app in the `.dmg` and in the
+6. **Check the installers** verifies the app in the `.dmg` and in the
    updater archive: `codesign --verify --deep --strict`; the hardened
    runtime; `com.apple.security.device.audio-input` in
    `codesign -d --entitlements -`; and, for the app and every executable
    in `Contents/MacOS` (termx-cli included), that `codesign -d -r-` names
    `certificate leaf = H"<that SHA-1>"` and no `cdhash`.
 
-**Without the secrets** the release still goes out: the app is signed ad
+**Without either secret** the release still goes out: the app is signed ad
 hoc, as before, the run shows a warning, and users lose their permissions
-on that update. A dry-run never sees the secrets (below).
+on that update. **With only one of them**, the release stops in `prepare`,
+before anything is pushed: set both, or delete both. A dry-run never sees
+the secrets (below).
 
 ### Making the certificate
 
@@ -175,6 +190,18 @@ them on every update. If it leaks, anyone can sign an app macOS takes for
 termx as far as those permissions go (not the updater, whose key is
 separate): make a new certificate and replace both secrets.
 
+### Rotating the certificate
+
+The certificate is valid for ten years (`openssl x509 -in termx-signing.crt
+-noout -enddate`, or the release log, which prints the date). From a year
+before it expires, every release warns; within 30 days of it, or after it,
+the release stops in `prepare`, before anything is pushed. To replace it,
+make a new one as above, replace both secrets, and say in the changelog of
+that release that macOS will ask once more for the permissions termx had
+(the microphone): its designated requirement names the new certificate.
+Rotating a little before the deadline is better than letting releases
+stop.
+
 ## Secrets
 
 The updater only installs an update signed by the key whose public half is
@@ -230,9 +257,13 @@ Only the jobs of a real release use the environment: `prepare`, which checks
 that the key is there before pushing anything, and `installers`, where the
 key is given to one step, the one that runs `tauri signer sign`; the build
 runs without it, and without caches. The macOS certificate, likewise, is
-given only to the step that imports it into the keychain of the run. A run whose environment is missing,
-does not allow the branch, or lacks the secrets stops in `prepare` with an
-error naming the secret, before the release commit is pushed. (Referencing
+given only to the step that checks it in `prepare` and to the step that
+imports it into the keychain of the run, after the compilation. A run
+whose environment is missing, does not allow the branch, or lacks the
+updater secrets stops in `prepare` with an error naming the secret, before
+the release commit is pushed; so does one with only one of the two macOS
+secrets, or an expiring certificate. Without both macOS secrets it goes
+on, signing the app ad hoc, with a warning. (Referencing
 an environment that does not exist creates it empty, so a missing one shows
 up as a missing secret: then create the secrets and the branch rule
 above.)
@@ -256,7 +287,8 @@ above.)
 
 The workflow:
 
-1. **prepare**: checks that the updater key is set up, compiles the change
+1. **prepare**: checks that the updater key is set up and the macOS
+   certificate (both secrets or neither, not about to expire), compiles the change
    files into `CHANGELOG.md`, bumps the version everywhere and pushes
    `chore: release <version>` to `main`.
 2. **installers**: four jobs build that exact commit (macOS on Apple silicon
