@@ -36,6 +36,7 @@ import {
   type ResolvedPath,
   type Session,
   type SessionId,
+  type SidebarSort,
   type SplitDirection,
   type SplitPlacement,
   type WorkspaceSnapshot,
@@ -51,6 +52,8 @@ import {
   sessionOfPane,
   visibleSessions,
 } from "./layoutTree";
+import { SidebarOrder } from "./sidebarOrder";
+import { sortModeOf } from "./sorting";
 import type { WorkspaceStore } from "./workspaceStore";
 
 /**
@@ -110,6 +113,20 @@ export interface ClosedToast {
   title: string;
 }
 
+/**
+ * The sidebar stopped sorting by recent use because the user moved a
+ * session or a project by hand, keeping the order it showed: the toast
+ * that says so offers to undo it.
+ */
+export interface SortSwitchedToast {
+  id: number;
+  /** The order of the user before, to put back. */
+  previous: { sessions: SessionId[]; projects: string[] };
+}
+
+/** How long a change of order is waited for before going on without it. */
+const ORDER_WAIT_MS = 1_000;
+
 export interface UiState {
   dialog: DialogState;
   /** The session whose name is being edited in the sidebar. */
@@ -129,6 +146,8 @@ export interface UiState {
   activityFilter: ActivityFilter;
   /** The session just closed, for the toast that offers to undo it. */
   closed: ClosedToast | null;
+  /** The sort switched to manual by a drag, for the toast that offers to undo it. */
+  sortSwitched: SortSwitchedToast | null;
 }
 
 const INITIAL_UI: UiState = {
@@ -142,6 +161,7 @@ const INITIAL_UI: UiState = {
   hint: null,
   activityFilter: "all",
   closed: null,
+  sortSwitched: null,
 };
 
 export interface WorkbenchOptions {
@@ -195,6 +215,8 @@ export class Workbench {
   readonly updates: UpdateStore;
   /** The sessions the user focused, to go back and forward through them. */
   readonly history = new FocusHistory();
+  /** The order the sidebar shows: see `SidebarOrder`. */
+  readonly sidebarOrder: SidebarOrder;
   /** Where going back or forward is headed, until the session is in front. */
   private navigating: { id: SessionId; at: number } | null = null;
   /** The sessions closed here lately, the last one last: see `reopenClosed`. */
@@ -238,6 +260,12 @@ export class Workbench {
     };
     this.config.subscribe(followHover);
     followHover();
+    this.sidebarOrder = new SidebarOrder(() => this.current);
+    const followSort = () => {
+      this.sidebarOrder.setMode(sortModeOf(this.config.getView()?.effective.config));
+    };
+    this.config.subscribe(followSort);
+    followSort();
     this.links = { resolver, openPath: this.openPath, hover: this.hover };
     this.updates = new UpdateStore(options.updates ?? NO_UPDATES);
     this.permissions = options.permissions ?? {
@@ -762,7 +790,7 @@ export class Workbench {
   cycle = async (step: 1 | -1): Promise<void> => {
     const workspace = this.current;
     if (!workspace) return;
-    const { order } = buildSidebar(workspace);
+    const { order } = buildSidebar(this.sidebarOrder.arrange(workspace));
     if (order.length === 0) return;
     const current = sessionOfPane(workspace.layout, workspace.layout.focused);
     const index = current === null ? -1 : order.indexOf(current);
@@ -807,7 +835,7 @@ export class Workbench {
   jumpTo = async (n: number): Promise<void> => {
     const workspace = this.current;
     if (!workspace) return;
-    const id = buildSidebar(workspace).order[n - 1];
+    const id = buildSidebar(this.sidebarOrder.arrange(workspace)).order[n - 1];
     if (id !== undefined) await this.activate(id);
   };
 
@@ -849,7 +877,7 @@ export class Workbench {
       this.hint("No session needs you right now.");
       return;
     }
-    const order = buildSidebar(workspace).order;
+    const order = buildSidebar(this.sidebarOrder.arrange(workspace)).order;
     const current = this.focusedSession()?.id;
     const start = current === undefined ? -1 : order.indexOf(current);
     for (let step = 1; step <= order.length; step++) {
@@ -1029,11 +1057,11 @@ export class Workbench {
     this.hint("Claude Code integration removed.");
   };
 
-  /** Moves a session up or down among the sessions of its group. */
+  /** Moves a session up or down among the sessions of its group, as shown. */
   moveSession = async (id: SessionId, step: 1 | -1): Promise<void> => {
     const workspace = this.current;
     if (!workspace) return;
-    const model = buildSidebar(workspace);
+    const model = buildSidebar(this.sidebarOrder.arrange(workspace));
     const siblings =
       model.background.find((session) => session.id === id) !== undefined
         ? model.background.map((session) => session.id)
@@ -1045,19 +1073,26 @@ export class Workbench {
     await this.placeSession(id, siblings, index + step);
   };
 
-  /** Puts `id` at `index` among `siblings`, the sessions of its group. */
+  /**
+   * Puts `id` at `index` among `siblings`, the sessions of its group as the
+   * sidebar shows them. Sorted by recent use, the sidebar first goes back to
+   * the order of the user, keeping the order it shows.
+   */
   placeSession = async (id: SessionId, siblings: readonly SessionId[], index: number) => {
     if (index < 0 || index >= siblings.length) return;
     const before = beforeFor(siblings, id, index);
     if (before === undefined) return;
+    if (!(await this.keepShownOrder())) return;
     await this.run("reorder-session", () => this.backend.reorderSession(id, before));
   };
 
-  /** Moves a project group up or down. */
+  /** Moves a project group up or down, as shown. */
   moveProject = async (key: string, step: 1 | -1): Promise<void> => {
     const workspace = this.current;
     if (!workspace) return;
-    const keys = buildSidebar(workspace).groups.map((group) => group.project.key);
+    const keys = buildSidebar(this.sidebarOrder.arrange(workspace)).groups.map(
+      (group) => group.project.key,
+    );
     const index = keys.indexOf(key);
     if (index === -1) return;
     await this.placeProject(key, keys, index + step);
@@ -1067,8 +1102,105 @@ export class Workbench {
     if (index < 0 || index >= keys.length) return;
     const before = beforeFor(keys, key, index);
     if (before === undefined) return;
+    if (!(await this.keepShownOrder())) return;
     await this.run("reorder-project", () => this.backend.reorderProject(key, before));
   };
+
+  // --- Sorting -----------------------------------------------------------------
+
+  /** Sorts the sidebar as the user gave it, or by recent use (`sidebar.sort`). */
+  setSidebarSort = async (mode: SidebarSort): Promise<void> => {
+    if (this.ui.sortSwitched) this.setUi({ sortSwitched: null });
+    if (this.sidebarOrder.getMode() === mode) return;
+    await this.run("sidebar-sort", () =>
+      this.config.set([{ op: "set", key: "sidebar.sort", value: mode }]),
+    );
+  };
+
+  /** From one sort to the other, saying which it is now. */
+  toggleSidebarSort = async (): Promise<void> => {
+    const next = this.sidebarOrder.getMode() === "recent" ? "manual" : "recent";
+    await this.setSidebarSort(next);
+    if (this.sidebarOrder.getMode() !== next) return;
+    this.hint(next === "recent" ? "Sorted by recent use" : "Sorted manually");
+  };
+
+  /**
+   * Before a session or a project is moved by hand while the sidebar sorts
+   * by recent use: the order shown becomes the order of the user, and the
+   * sidebar sorts manually from then on, as a toast says, with Undo. Says
+   * whether the move can go on.
+   */
+  private async keepShownOrder(): Promise<boolean> {
+    if (this.sidebarOrder.getMode() !== "recent") return true;
+    const workspace = this.current;
+    if (!workspace) return false;
+    const shown = buildSidebar(this.sidebarOrder.arrange(workspace));
+    const projects = shown.groups.map((group) => group.project.key);
+    const previous = {
+      sessions: workspace.sessions.map((session) => session.id),
+      projects: workspace.projects.map((project) => project.key),
+    };
+    const kept = await this.run("keep-order", async () => {
+      await this.backend.setSessionOrder(shown.order, projects);
+      return true;
+    });
+    if (!kept) return false;
+    // Manual from the moment the workspace has the order shown: the rows do
+    // not move in between.
+    await this.whenOrdered(shown.order, projects);
+    const change = await this.run("sidebar-sort", () =>
+      this.config.set([{ op: "set", key: "sidebar.sort", value: "manual" }]),
+    );
+    if (!change?.applied) return false;
+    this.setUi({ sortSwitched: { id: this.nextMessage++, previous } });
+    return true;
+  }
+
+  /** Undoes the switch to manual the toast offers: sorted by recent use, the order before kept. */
+  undoSortSwitch = async (): Promise<void> => {
+    const toast = this.ui.sortSwitched;
+    if (!toast) return;
+    this.setUi({ sortSwitched: null });
+    await this.run("sidebar-sort", () =>
+      this.config.set([{ op: "set", key: "sidebar.sort", value: "recent" }]),
+    );
+    // Hidden while sorted by recent use; shown again with "manual".
+    await this.run("keep-order", () =>
+      this.backend.setSessionOrder(toast.previous.sessions, toast.previous.projects),
+    );
+  };
+
+  /** Hides the toast of the switch to manual `id`, if it is still the one shown. */
+  dismissSortSwitched = (id: number): void => {
+    if (this.ui.sortSwitched?.id === id) this.setUi({ sortSwitched: null });
+  };
+
+  /** Resolves once the workspace is in this order, or after `ORDER_WAIT_MS`. */
+  private whenOrdered(sessions: readonly SessionId[], projects: readonly string[]): Promise<void> {
+    const ordered = () => {
+      const workspace = this.current;
+      if (!workspace) return true;
+      const model = buildSidebar(workspace);
+      return (
+        model.order.join("\u0000") === sessions.join("\u0000") &&
+        model.groups.map((group) => group.project.key).join("\u0000") === projects.join("\u0000")
+      );
+    };
+    if (ordered()) return Promise.resolve();
+    return new Promise((resolve) => {
+      const stop = this.workspace.subscribe(() => {
+        if (!ordered()) return;
+        clearTimeout(timer);
+        stop();
+        resolve();
+      });
+      const timer = setTimeout(() => {
+        stop();
+        resolve();
+      }, ORDER_WAIT_MS);
+    });
+  }
 
   // --- Folders ---------------------------------------------------------------
 

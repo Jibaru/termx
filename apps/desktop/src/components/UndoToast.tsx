@@ -70,3 +70,60 @@ export function UndoToast() {
     </div>
   );
 }
+
+/**
+ * "Sorting switched to Manual — Undo", after the user moved a session or a
+ * project by hand while the sidebar sorted by recent use: the order shown
+ * was kept as theirs. Like the toast of a closed session, it takes no focus
+ * and blocks nothing.
+ */
+export function SortSwitchedToast() {
+  const workbench = useWorkbench();
+  const { sortSwitched, closed } = useUi();
+
+  useEffect(() => {
+    if (!sortSwitched) return;
+    const timer = setTimeout(() => {
+      workbench.dismissSortSwitched(sortSwitched.id);
+    }, UNDO_TOAST_MS);
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [sortSwitched, workbench]);
+
+  // One toast at a time, in the same place: a session just closed wins.
+  if (!sortSwitched || closed) return null;
+  return (
+    <div className="toast undo-toast" role="status" data-testid="sort-switched-toast">
+      <span className="toast-text">Sorting switched to Manual</span>
+      <button
+        type="button"
+        className="toast-action"
+        data-testid="undo-sort-switch"
+        title="Undo: sort by recent use again"
+        aria-label="Undo: sort by recent use again"
+        onMouseDown={(event) => {
+          event.preventDefault();
+        }}
+        onClick={() => {
+          void workbench.undoSortSwitch();
+        }}
+      >
+        Undo
+      </button>
+      <button
+        type="button"
+        className="toast-dismiss"
+        aria-label="Dismiss"
+        onMouseDown={(event) => {
+          event.preventDefault();
+        }}
+        onClick={() => {
+          workbench.dismissSortSwitched(sortSwitched.id);
+        }}
+      >
+        <CloseIcon size={12} />
+      </button>
+    </div>
+  );
+}

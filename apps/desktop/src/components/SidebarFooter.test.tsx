@@ -173,18 +173,26 @@ describe("the More actions menu", () => {
     const menu = await openFooterMenu();
     expect(more).toHaveAttribute("aria-expanded", "true");
     expect(menu).toHaveAccessibleName("More actions");
-    const items = within(menu).getAllByRole("menuitem");
-    expect(items.map((item) => item.textContent)).toEqual([
+    // How the sidebar sorts, a choice of two, then the commands.
+    const sorts = within(menu).getAllByRole("menuitemradio");
+    expect(sorts.map((item) => [item.textContent, item.getAttribute("aria-checked")])).toEqual([
+      ["✓Sort: Manual", "true"],
+      ["Sort: Recently Used", "false"],
+    ]);
+    expect(sorts[0]).toHaveAccessibleName("Sort: Manual");
+    const commands = within(menu).getAllByRole("menuitem");
+    expect(commands.map((item) => item.textContent)).toEqual([
       "Open log folder",
       "Export diagnostics",
       "Remove Claude Code integration…",
     ]);
+    const items = [...sorts, ...commands];
     expect(document.activeElement).toBe(items[0]);
     fireEvent.keyDown(menu, { key: "ArrowDown" });
     expect(document.activeElement).toBe(items[1]);
     fireEvent.keyDown(menu, { key: "ArrowUp" });
     fireEvent.keyDown(menu, { key: "ArrowUp" });
-    expect(document.activeElement).toBe(items[2]);
+    expect(document.activeElement).toBe(items[4]);
 
     fireEvent.keyDown(menu, { key: "Escape" });
     await flush();

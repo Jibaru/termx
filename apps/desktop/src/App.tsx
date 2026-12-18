@@ -41,7 +41,7 @@ import { Sidebar } from "./components/Sidebar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { SendRequests } from "./components/SendRequests";
 import { SidebarResizer } from "./components/SidebarResizer";
-import { UndoToast } from "./components/UndoToast";
+import { SortSwitchedToast, UndoToast } from "./components/UndoToast";
 import { Toolbar } from "./components/Toolbar";
 import { useTitleBarRegion } from "./components/useTitleBarRegion";
 import {
@@ -270,6 +270,10 @@ function Window() {
           showSidebar(true);
           workbench.cycleActivityFilter();
           return;
+        case "toggleSidebarSort":
+          showSidebar(true);
+          void workbench.toggleSidebarSort();
+          return;
         case "openActivity":
           workbench.openActivity();
           return;
@@ -456,6 +460,7 @@ function Window() {
         </div>
         <Notices />
         <UndoToast />
+        <SortSwitchedToast />
         <SendRequests />
         <Hint />
       </main>

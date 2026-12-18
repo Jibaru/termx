@@ -19,6 +19,7 @@ import {
   useAgentsReported,
   useWorkbench,
   useWorkbenchContext,
+  useShownWorkspace,
   useWorkspace,
 } from "../workspace/context";
 import { relativeTime, relativeTimeLong } from "../workspace/describe";
@@ -64,7 +65,7 @@ function optionId(id: SessionId): string {
 export function ActivityInbox() {
   const workbench = useWorkbench();
   const { bindings, platform } = useWorkbenchContext();
-  const workspace = useWorkspace();
+  const workspace = useShownWorkspace(useWorkspace());
   const field = useRef<HTMLInputElement>(null);
   const reported = useAgentsReported();
   const now = useNow();

@@ -51,6 +51,9 @@ export interface SessionRowProps {
   keyEquivalent?: string | null;
   /** What the row does, the same object for every row and every render. */
   actions: RowActions;
+  /** Its place in its group, from 1, and how many rows the group shows. */
+  posInSet?: number;
+  setSize?: number;
 }
 
 /**
@@ -147,6 +150,8 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       id={rowElementId(session.id)}
       role="treeitem"
       aria-level={2}
+      aria-posinset={props.posInSet}
+      aria-setsize={props.setSize}
       aria-selected={props.active}
       aria-label={label}
       tabIndex={props.tabbable ? 0 : -1}
@@ -154,6 +159,7 @@ export const SessionRow = memo(function SessionRow(props: SessionRowProps) {
       title={props.renaming ? undefined : tooltip}
       data-testid="session-row"
       data-session-id={session.id}
+      data-flip-key={`s:${session.id}`}
       data-status={session.state.status}
       data-active={props.active || undefined}
       data-visible={props.visible || undefined}

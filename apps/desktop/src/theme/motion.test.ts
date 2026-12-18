@@ -4,7 +4,10 @@ import styles from "../styles.css?raw";
 import {
   DURATION,
   EASE,
+  flipKeyframes,
+  flipMove,
   prefersReducedMotion,
+  REORDER_SPRING,
   SPRING,
   springCurve,
   springIn,
@@ -77,5 +80,33 @@ describe("the spring", () => {
     expect(prefersReducedMotion({ matchMedia: () => ({ matches: false }) as MediaQueryList })).toBe(
       false,
     );
+  });
+});
+
+describe("the FLIP move of a row", () => {
+  it("starts where the row was and lands where it is, in about 300 ms", () => {
+    const { keyframes, duration, easing } = flipKeyframes(0, 84);
+    expect(keyframes[0]).toMatchObject({ offset: 0, transform: "translate(0.00px, 84.00px)" });
+    expect(keyframes.at(-1)).toMatchObject({ offset: 1, transform: "translate(0.00px, 0.00px)" });
+    expect(duration).toBeGreaterThan(250);
+    expect(duration).toBeLessThan(350);
+    expect(easing).toBe("linear");
+  });
+
+  it("is near-critically damped: it barely passes its place", () => {
+    const { values } = springCurve(REORDER_SPRING);
+    expect(Math.max(...values)).toBeLessThan(1.01);
+  });
+
+  it("plays on the element, unless motion is reduced or nothing moves", () => {
+    const animate = vi.fn(() => ({ id: "" }) as unknown as Animation);
+    const element = { animate } as unknown as Element;
+    expect(flipMove(element, 0, 0, { reducedMotion: false })).toBeUndefined();
+    expect(flipMove(element, 0, 30, { reducedMotion: true })).toBeUndefined();
+    expect(animate).not.toHaveBeenCalled();
+
+    const animation = flipMove(element, 0, 30, { reducedMotion: false });
+    expect(animate).toHaveBeenCalledTimes(1);
+    expect(animation?.id).toBe("termx-flip");
   });
 });
