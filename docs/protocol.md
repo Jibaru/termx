@@ -144,6 +144,12 @@ a background session (whose title is its name, its task title, or the
 title its program set, else "background command"). `userNamed` is true
 when the user named the session, which a program can then not retitle.
 
+`sessionList` gives the sessions in the order of the sidebar: by project,
+background commands last, and with `sidebar.sort = "recent"` the most recently
+used first. It is always the live order: the sidebar itself may hold the order
+it shows for a moment, until the pointer leaves it, so a list taken just after
+the user clicked a session can already differ from what is on screen.
+
 ### Rules
 
 - **`configSet`** validates every patch, then the whole file it would make,

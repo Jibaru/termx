@@ -4,6 +4,7 @@ import type { Project } from "../lib/ipc";
 import { defaultView } from "../test/fakeConfig";
 import { session, workspace } from "../test/workspaceFixtures";
 import { buildSidebar } from "./grouping";
+import cases from "./sorting.cases.json";
 import { arrange, recentRanking, sortModeOf } from "./sorting";
 
 const app: Project = { key: "/work/app", name: "app", root: "/work/app", kind: "git" };
@@ -76,4 +77,30 @@ describe("sorting by recent use", () => {
       "manual",
     );
   });
+});
+
+describe("the cases shared with the Rust side (sorting.cases.json)", () => {
+  for (const each of cases.cases) {
+    it(each.name, () => {
+      const project = (key: string): Project => ({
+        key,
+        name: key.split("/").at(-1) ?? key,
+        root: key,
+        kind: "git",
+      });
+      const snapshot = workspace(
+        each.sessions.map((spec) =>
+          session(spec.id, {
+            kind: spec.kind as "shell" | "claude" | "background",
+            project: project(spec.project),
+            lastUsedAt: spec.lastUsedAt,
+          }),
+        ),
+      );
+      snapshot.projects = each.projects.map(project);
+
+      expect(buildSidebar(snapshot).order).toEqual(each.manual);
+      expect(shown(snapshot)).toEqual(each.recent);
+    });
+  }
 });

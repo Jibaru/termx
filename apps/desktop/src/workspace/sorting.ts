@@ -1,4 +1,4 @@
-import type { Config, SessionId, SidebarSort, WorkspaceSnapshot } from "../lib/ipc";
+import type { Config, Project, SessionId, SidebarSort, WorkspaceSnapshot } from "../lib/ipc";
 
 /**
  * How the sidebar sorts the sessions (`sidebar.sort`): as the user gave
@@ -16,6 +16,21 @@ import type { Config, SessionId, SidebarSort, WorkspaceSnapshot } from "../lib/i
  * with "manual". Plain functions; `SidebarOrder` decides when the sidebar
  * shows a new order.
  */
+
+/**
+ * The projects of `workspace`, then those of its sessions it does not name
+ * (a delta in between), as `buildSidebar` shows them.
+ */
+function allProjects(workspace: Pick<WorkspaceSnapshot, "sessions" | "projects">): Project[] {
+  const projects = [...workspace.projects];
+  const known = new Set(projects.map((project) => project.key));
+  for (const session of workspace.sessions) {
+    if (session.kind === "background" || known.has(session.project.key)) continue;
+    known.add(session.project.key);
+    projects.push(session.project);
+  }
+  return projects;
+}
 
 /** The sort `config` asks for; "manual" when it says nothing (an older Rust side). */
 export function sortModeOf(config: Config | null | undefined): SidebarSort {
@@ -43,7 +58,7 @@ export function recentRanking(
     const key = session.project.key;
     latest.set(key, Math.max(latest.get(key) ?? 0, session.lastUsedAt));
   }
-  const projects = [...workspace.projects].sort(
+  const projects = allProjects(workspace).sort(
     (a, b) => (latest.get(b.key) ?? 0) - (latest.get(a.key) ?? 0),
   );
   return {
@@ -61,11 +76,12 @@ export function arrange(workspace: WorkspaceSnapshot, ranking: Ranking): Workspa
   const sessions = [...workspace.sessions].sort(
     (a, b) => (ranking.sessions.get(a.id) ?? -1) - (ranking.sessions.get(b.id) ?? -1),
   );
-  const projects = [...workspace.projects].sort(
+  const projects = allProjects(workspace).sort(
     (a, b) => (ranking.projects.get(a.key) ?? -1) - (ranking.projects.get(b.key) ?? -1),
   );
   const same =
     sessions.every((session, index) => session === workspace.sessions[index]) &&
+    projects.length === workspace.projects.length &&
     projects.every((project, index) => project === workspace.projects[index]);
   return same ? workspace : { ...workspace, sessions, projects };
 }

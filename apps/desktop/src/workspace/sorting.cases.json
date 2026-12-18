@@ -1,0 +1,51 @@
+{
+  "description": "The order of the sidebar for both sides: read by workspace/sorting.test.ts and by termx_core::workspace::order. Sessions and projects are in the order the user gave them; each case lists the ids as the sidebar shows them, in manual and in recent.",
+  "cases": [
+    {
+      "name": "within projects, then projects by their latest session",
+      "projects": ["/work/app", "/work/api"],
+      "sessions": [
+        { "id": "s-1", "project": "/work/app", "kind": "shell", "lastUsedAt": 1 },
+        { "id": "s-2", "project": "/work/app", "kind": "claude", "lastUsedAt": 5 },
+        { "id": "s-x", "project": "/work/api", "kind": "claude", "lastUsedAt": 9 },
+        { "id": "s-y", "project": "/work/api", "kind": "shell", "lastUsedAt": 2 }
+      ],
+      "manual": ["s-1", "s-2", "s-x", "s-y"],
+      "recent": ["s-x", "s-y", "s-2", "s-1"]
+    },
+    {
+      "name": "background commands last, sorted among themselves, never lifting their project",
+      "projects": ["/work/app", "/work/api"],
+      "sessions": [
+        { "id": "s-bg1", "project": "/work/api", "kind": "background", "lastUsedAt": 50 },
+        { "id": "s-1", "project": "/work/app", "kind": "shell", "lastUsedAt": 1 },
+        { "id": "s-bg2", "project": "/work/app", "kind": "background", "lastUsedAt": 90 },
+        { "id": "s-x", "project": "/work/api", "kind": "claude", "lastUsedAt": 2 }
+      ],
+      "manual": ["s-1", "s-x", "s-bg1", "s-bg2"],
+      "recent": ["s-x", "s-1", "s-bg2", "s-bg1"]
+    },
+    {
+      "name": "ties keep the order of the user",
+      "projects": ["/work/app", "/work/api"],
+      "sessions": [
+        { "id": "s-c", "project": "/work/app", "kind": "shell", "lastUsedAt": 7 },
+        { "id": "s-a", "project": "/work/app", "kind": "shell", "lastUsedAt": 7 },
+        { "id": "s-x", "project": "/work/api", "kind": "shell", "lastUsedAt": 7 },
+        { "id": "s-b", "project": "/work/app", "kind": "shell", "lastUsedAt": 7 }
+      ],
+      "manual": ["s-c", "s-a", "s-b", "s-x"],
+      "recent": ["s-c", "s-a", "s-b", "s-x"]
+    },
+    {
+      "name": "a project the list does not name goes after those it names",
+      "projects": ["/work/app"],
+      "sessions": [
+        { "id": "s-n", "project": "/work/new", "kind": "shell", "lastUsedAt": 3 },
+        { "id": "s-1", "project": "/work/app", "kind": "shell", "lastUsedAt": 1 }
+      ],
+      "manual": ["s-1", "s-n"],
+      "recent": ["s-n", "s-1"]
+    }
+  ]
+}
