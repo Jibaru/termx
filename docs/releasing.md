@@ -32,6 +32,30 @@ Gatekeeper still warns, and the README tells users how to open it. Windows
 SmartScreen warns about the installers. Homebrew and winget come after the
 first stable release.
 
+The macOS app is built with the hardened runtime. Its
+[`Info.plist`](../apps/desktop/src-tauri/Info.plist), which the bundler
+merges into the app's, declares `NSMicrophoneUsageDescription`, and its
+[`Entitlements.plist`](../apps/desktop/src-tauri/Entitlements.plist) holds
+`com.apple.security.device.audio-input`. macOS attributes the microphone
+use of every program run in termx to termx, and without both it refuses
+them the microphone without asking (Claude Code's voice input then finds
+no recording device). Check both on a built app:
+
+```sh
+plutil -p termx.app/Contents/Info.plist | grep NSMicrophoneUsageDescription
+codesign -d --entitlements - termx.app
+```
+
+An ad hoc signature has no certificate, so the designated requirement of
+the app is its code hash, which changes with every build. macOS stores the
+microphone permission against that requirement: after an update, the
+permission the user gave no longer matches, and macOS asks again or
+refuses. Signing every release with one self-signed code-signing
+certificate, kept as a secret of the `release` environment, would make the
+requirement name the certificate instead, and permissions would survive
+updates (Gatekeeper would still warn, as it does now). That is not done
+yet.
+
 ## Secrets
 
 The updater only installs an update signed by the key whose public half is

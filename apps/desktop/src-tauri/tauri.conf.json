@@ -45,7 +45,10 @@
     "license": "MIT",
     "category": "DeveloperTool",
     "shortDescription": "A terminal for running many Claude Code sessions at once",
-    "longDescription": "termx is an open-source terminal emulator for Windows, Linux and macOS, designed for running many Claude Code sessions at once: a sidebar of sessions grouped by project, split panes, and a mark on every session that needs you."
+    "longDescription": "termx is an open-source terminal emulator for Windows, Linux and macOS, designed for running many Claude Code sessions at once: a sidebar of sessions grouped by project, split panes, and a mark on every session that needs you.",
+    "macOS": {
+      "entitlements": "./Entitlements.plist"
+    }
   },
   "plugins": {
     "updater": {
