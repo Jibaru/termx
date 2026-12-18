@@ -397,7 +397,7 @@ pub enum ItemState {
     /// There, but the copy of termx-cli it runs is missing or cannot run.
     Broken,
     /// termx cannot tell or manage it here: the settings of Claude Code are
-    /// not valid JSON, or there is no folder for it.
+    /// not valid JSON or cannot be read, or there is no folder for it.
     Unsupported,
 }
 
@@ -549,10 +549,8 @@ impl Integration {
             PluginStatus::Outdated => ItemState::Outdated,
             PluginStatus::NotInstalled => ItemState::Missing,
             PluginStatus::Conflict => ItemState::Foreign,
-            PluginStatus::Error => match status.error.as_ref().map(|error| error.kind) {
-                Some(IntegrationErrorKind::InvalidSettings) => ItemState::Unsupported,
-                _ => ItemState::Broken,
-            },
+            // termx cannot tell what is there.
+            PluginStatus::Error => ItemState::Unsupported,
         };
         let mut items = vec![Item {
             kind: ItemKind::Plugin,
@@ -575,6 +573,8 @@ impl Integration {
             }
             let path = self.paths.plugin_dir.join(&file.path);
             let state = match fs::read(&path) {
+                // Another plugin named termx: its parts are not termx's.
+                _ if plugin_state == ItemState::Foreign => ItemState::Foreign,
                 Err(_) => ItemState::Missing,
                 Ok(_) if !installed => ItemState::Missing,
                 Ok(bytes) if bytes == file.content => ItemState::Current,
@@ -594,7 +594,9 @@ impl Integration {
             (ItemKind::Hook, root.join("hooks").join("hooks.json")),
             (ItemKind::Mcp, root.join(".mcp.json")),
         ] {
-            let (state, why) = if !installed || !path.is_file() {
+            let (state, why) = if plugin_state == ItemState::Foreign {
+                (ItemState::Foreign, None)
+            } else if !installed || !path.is_file() {
                 (ItemState::Missing, None)
             } else if kind == ItemKind::Hook && status.plugin == PluginStatus::Blocked {
                 (ItemState::Blocked, message.clone())
@@ -987,11 +989,24 @@ impl Integration {
         let record = self.read_record();
         if let Some(config_dir) = record.as_ref().and_then(|record| record.config_dir.clone())
             && !same_path(&config_dir, &self.paths.config_dir)
-            && config_dir.is_dir()
         {
-            let mut paths = self.paths.clone();
-            paths.config_dir = config_dir;
-            return Integration::new(paths).removal_preview();
+            // Installed into another configuration: that is the one
+            // uninstall gives back, or finds gone.
+            if config_dir.is_dir() {
+                let mut paths = self.paths.clone();
+                paths.config_dir = config_dir;
+                return Integration::new(paths).removal_preview();
+            }
+            return Ok(vec![
+                Change {
+                    path: self.shown(&config_dir),
+                    description: "termx installed the plugin into this Claude Code configuration, which is gone: there is nothing to remove there.".to_owned(),
+                },
+                Change {
+                    path: self.shown(&self.paths.plugin_dir),
+                    description: "Remove the termx plugin (its hooks, skills, MCP server and copy of termx-cli), and what termx recorded about installing it.".to_owned(),
+                },
+            ]);
         }
         let mut changes = Vec::new();
         let text = self.settings_text()?;
@@ -1010,31 +1025,39 @@ impl Integration {
             == Some(true);
         let ours =
             marketplace != Present::Other && (record.is_some() || marketplace == Present::Ours);
-        if ours && (marketplace == Present::Ours || enabled) {
-            let untouched = record.as_ref().is_some_and(|record| {
-                record.restorable
-                    && text.as_deref().map(|text| plugin::hash(text.as_bytes()))
-                        == record.after.clone()
-            });
-            let description = if untouched {
-                if record
-                    .as_ref()
-                    .is_some_and(|record| record.before.is_none())
-                {
-                    "Remove this file: termx created it, and nothing else changed it since."
-                        .to_owned()
+        let untouched = record.as_ref().is_some_and(|record| {
+            record.restorable
+                && text.as_deref().map(|text| plugin::hash(text.as_bytes())) == record.after.clone()
+        });
+        // What uninstall takes out: only what termx added, as it does.
+        let drop_marketplace = marketplace == Present::Ours
+            && !record
+                .as_ref()
+                .is_some_and(|record| record.marketplace_before);
+        let drop_enabled = enabled && !record.as_ref().is_some_and(|record| record.enabled_before);
+        if ours && untouched {
+            changes.push(Change {
+                path: self.shown(&self.paths.settings()),
+                description: if record.as_ref().is_some_and(|record| record.before.is_none()) {
+                    "Remove this file: termx created it, and nothing else changed it since.".to_owned()
                 } else {
                     "Put this file back exactly as it was before termx installed the plugin: nothing else changed it since.".to_owned()
-                }
-            } else {
-                format!(
-                    "Remove the \"termx\" marketplace and \"{}\" from \"enabledPlugins\", where termx added them. Nothing else in the file changes.",
+                },
+            });
+        } else if ours && (drop_marketplace || drop_enabled) {
+            let what = match (drop_marketplace, drop_enabled) {
+                (true, true) => format!(
+                    "the \"termx\" marketplace and \"{}\" from \"enabledPlugins\"",
                     plugin::PLUGIN_ID
-                )
+                ),
+                (true, false) => "the \"termx\" marketplace".to_owned(),
+                _ => format!("\"{}\" from \"enabledPlugins\"", plugin::PLUGIN_ID),
             };
             changes.push(Change {
                 path: self.shown(&self.paths.settings()),
-                description,
+                description: format!(
+                    "Remove {what}, which termx added. What was there before termx, and everything else in the file, stays."
+                ),
             });
         }
         if self.paths.plugin_dir.exists() || record.is_some() {

@@ -153,3 +153,70 @@ fn a_removal_is_previewed_and_the_settings_come_back_byte_for_byte() {
     assert_eq!(fs::read_to_string(paths.settings()).unwrap(), before);
     assert!(integration.removal_preview().unwrap().is_empty());
 }
+
+#[test]
+fn a_removal_names_only_what_termx_added() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    // The marketplace was declared before termx installed anything.
+    let before = serde_json::json!({
+        "extraKnownMarketplaces": {
+            "termx": { "source": { "source": "directory", "path": paths.plugin_dir } }
+        }
+    });
+    fs::write(paths.settings(), before.to_string()).unwrap();
+    let integration = Integration::new(paths.clone());
+    integration.install().unwrap();
+    // Changed by someone else since: not given back whole.
+    let text = fs::read_to_string(paths.settings()).unwrap();
+    fs::write(
+        paths.settings(),
+        text.replacen('{', "{\"model\": \"opus\", ", 1),
+    )
+    .unwrap();
+
+    let preview = integration.removal_preview().unwrap();
+    let settings = &preview[0].description;
+    assert!(settings.contains("enabledPlugins"), "{settings}");
+    assert!(!settings.contains("marketplace"), "{settings}");
+    integration.uninstall().unwrap();
+    let left: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(paths.settings()).unwrap()).unwrap();
+    assert!(
+        left["extraKnownMarketplaces"]["termx"].is_object(),
+        "{left}"
+    );
+}
+
+#[test]
+fn a_removal_from_a_configuration_that_is_gone_says_so() {
+    let home = tempfile::tempdir().unwrap();
+    let mut paths = paths(home.path());
+    Integration::new(paths.clone()).install().unwrap();
+    fs::remove_dir_all(&paths.config_dir).unwrap();
+    // CLAUDE_CONFIG_DIR points elsewhere now.
+    paths.config_dir = home.path().join("other");
+    fs::create_dir_all(&paths.config_dir).unwrap();
+    let preview = Integration::new(paths.clone()).removal_preview().unwrap();
+    assert!(preview[0].description.contains("is gone"), "{preview:?}");
+    assert!(preview[0].path.ends_with("claude"), "{preview:?}");
+    assert!(!preview.iter().any(|change| change.path.contains("other")));
+}
+
+#[test]
+fn the_parts_of_a_foreign_plugin_are_foreign() {
+    let home = tempfile::tempdir().unwrap();
+    let paths = paths(home.path());
+    Integration::new(paths.clone()).install().unwrap();
+    // Someone points the "termx" marketplace somewhere else.
+    fs::write(
+        paths.settings(),
+        r#"{"extraKnownMarketplaces": {"termx": {"source": {"source": "github", "repo": "x/y"}}}, "enabledPlugins": {"termx@termx": true}}"#,
+    )
+    .unwrap();
+    let items = Integration::new(paths).items();
+    assert!(
+        items.iter().all(|item| item.state == ItemState::Foreign),
+        "{items:?}"
+    );
+}
