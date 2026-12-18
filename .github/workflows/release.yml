@@ -20,8 +20,10 @@ name: Release
 # **Installers dry-run**: started on any branch with `installers-dry-run`
 # ticked, only step 2 runs, on the commit of that branch, and the installers
 # stay workflow artefacts. Nothing is pushed, tagged or released. A dry-run
-# never sees the signing key of the releases: a key made for the run signs
-# its updater artefacts. See docs/releasing.md.
+# never sees the signing keys of the releases: a key made for the run signs
+# its updater artefacts, and the macOS app is signed ad hoc or, with
+# `dry-run-macos-signing`, with a certificate made for the run. See
+# docs/releasing.md.
 #
 # If an earlier run pushed the release commit but failed before tagging it,
 # the next run skips step 1 and finishes that release.
@@ -48,6 +50,14 @@ on:
         required: false
         type: boolean
         default: false
+      dry-run-macos-signing:
+        description: "Installers dry-run only: sign the macOS app ad hoc, or with a self-signed certificate made for the run (the path of a real release)."
+        required: false
+        type: choice
+        options:
+          - ad-hoc
+          - throwaway-certificate
+        default: ad-hoc
 
 concurrency:
   group: release
@@ -312,20 +322,85 @@ jobs:
           fi
           echo "config=$config" >> "$GITHUB_OUTPUT"
 
-      # Without the signing key: the updater artefacts are signed in a step
-      # of their own, below, the only one that sees it.
+      # The code-signing certificate of the macOS app: one self-signed
+      # certificate for every release, so that the designated requirement
+      # of the app names it, and the permissions users gave termx (the
+      # microphone) survive updates. See "Signing the macOS app" in
+      # docs/releasing.md.
+      #
+      # The only step that sees the certificate: it imports it into a
+      # keychain of this run, which codesign may use without asking, and
+      # tells the bundler its identity (the certificate's SHA-1, which is
+      # public). Without the secrets, the app is signed ad hoc, as before,
+      # with a warning: a release never fails for want of them. A dry-run
+      # never sees them; it signs ad hoc, or with a certificate made for the
+      # run.
+      - name: Set up the macOS signing identity
+        id: signing
+        if: runner.os == 'macOS'
+        env:
+          MACOS_CERTIFICATE_P12: ${{ !inputs.installers-dry-run && secrets.MACOS_CERTIFICATE_P12 || '' }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ !inputs.installers-dry-run && secrets.MACOS_CERTIFICATE_PASSWORD || '' }}
+          DRY_RUN: ${{ inputs.installers-dry-run }}
+          DRY_RUN_SIGNING: ${{ inputs.dry-run-macos-signing }}
+        run: |
+          keychain="$RUNNER_TEMP/termx-signing.keychain-db"
+          config="$RUNNER_TEMP/tauri.signing.conf.json"
+          if [[ "$DRY_RUN" == "true" && "$DRY_RUN_SIGNING" == "throwaway-certificate" ]]; then
+            echo "Dry-run: signing with a certificate made for this run."
+            .github/scripts/macos-signing.sh make-cert "$RUNNER_TEMP/throwaway"
+            MACOS_CERTIFICATE_P12="$(cat "$RUNNER_TEMP/throwaway/signing.p12.base64")"
+            MACOS_CERTIFICATE_PASSWORD="$(cat "$RUNNER_TEMP/throwaway/signing.password")"
+            echo "::add-mask::$MACOS_CERTIFICATE_PASSWORD"
+            rm -rf "$RUNNER_TEMP/throwaway"
+          fi
+          if [[ -n "$MACOS_CERTIFICATE_P12" && -n "$MACOS_CERTIFICATE_PASSWORD" ]]; then
+            export MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD
+            identity="$(.github/scripts/macos-signing.sh setup "$keychain")"
+            mode=certificate
+            echo "Signing the macOS app with the certificate $identity."
+          else
+            if [[ "$DRY_RUN" == "true" ]]; then
+              echo "Dry-run: signing the macOS app ad hoc."
+            else
+              missing=()
+              if [[ -z "$MACOS_CERTIFICATE_P12" ]]; then missing+=(MACOS_CERTIFICATE_P12); fi
+              if [[ -z "$MACOS_CERTIFICATE_PASSWORD" ]]; then missing+=(MACOS_CERTIFICATE_PASSWORD); fi
+              echo "::warning::The secret(s) ${missing[*]} of the 'release' environment are not set: the macOS app is signed ad hoc, and users lose the permissions they gave termx (the microphone) on this update. See \"Signing the macOS app\" in docs/releasing.md."
+            fi
+            identity="-"
+            mode=ad-hoc
+          fi
+          jq -n --arg identity "$identity" '{bundle: {macOS: {signingIdentity: $identity}}}' > "$config"
+          {
+            echo "mode=$mode"
+            echo "identity=$identity"
+            echo "config=$config"
+          } >> "$GITHUB_OUTPUT"
+
+      # Without the signing keys: the updater artefacts are signed in a step
+      # of their own, below, the only one that sees their key; the
+      # certificate of the macOS app is in the keychain of the step above.
       - name: Build the installers
         env:
           TERMX_ALLOW_E2E: ""
+          SIGNING_CONFIG: ${{ steps.signing.outputs.config }}
         run: |
-          if env | grep -E '^CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=|^RUSTFLAGS=|^TAURI_SIGNING_PRIVATE_KEY'; then
-            echo "::error::the environment changes the release profile, or holds the signing key"
+          if env | grep -E '^CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=|^RUSTFLAGS=|^TAURI_SIGNING_PRIVATE_KEY|^MACOS_CERTIFICATE|^APPLE_'; then
+            echo "::error::the environment changes the release profile, or holds a signing key"
             exit 1
           fi
           rustflags="$(.github/scripts/release-rustflags.sh)"
           export CARGO_ENCODED_RUSTFLAGS="$rustflags"
+          signing=()
+          if [[ -n "$SIGNING_CONFIG" ]]; then signing=(--config "$SIGNING_CONFIG"); fi
           pnpm tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} \
-            --config src-tauri/tauri.release.conf.json --config "${{ steps.key.outputs.config }}"
+            --config src-tauri/tauri.release.conf.json --config "${{ steps.key.outputs.config }}" "${signing[@]}"
+
+      # Whether the build succeeded or not.
+      - name: Delete the signing keychain
+        if: always() && runner.os == 'macOS'
+        run: .github/scripts/macos-signing.sh cleanup "$RUNNER_TEMP/termx-signing.keychain-db"
 
       - name: Read the version
         id: version
@@ -381,6 +456,9 @@ jobs:
       # Fails the job when an installer misses something, or a binary holds
       # test-only code, debug assertions or the paths of this machine.
       - name: Check the installers
+        env:
+          MACOS_SIGNING: ${{ steps.signing.outputs.mode }}
+          MACOS_SIGNING_IDENTITY: ${{ steps.signing.outputs.identity }}
         run: |
           .github/scripts/release-check-bundles.sh ${{ matrix.target }} ${{ steps.version.outputs.version }} \
             | tee "$RUNNER_TEMP/check-${{ matrix.target }}.log"

@@ -123,3 +123,18 @@ jobs:
 
       - name: Test the signature scripts of the release
         run: .github/scripts/test-release-signatures.sh
+
+  # The script that signs and checks the code signature of the macOS app in
+  # a release (docs/releasing.md), with a certificate made for the run, in a
+  # keychain of its own that the test deletes.
+  macos-signing:
+    name: macOS signing script
+    runs-on: macos-latest
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Test the macOS signing script of the release
+        run: .github/scripts/test-macos-signing.sh
