@@ -532,7 +532,7 @@ pub fn tools() -> Vec<Value> {
         tool(
             "list_sessions",
             "List the termx sessions",
-            "Lists the sessions of termx in sidebar order: identifier, title, kind (claude, shell, background), state (dormant, starting, running, exited), what Claude Code is doing in it when known, folder and project, whether a pane shows it, and which one is this session (caller). Never what a terminal printed or the command line of a session.",
+            "Lists the sessions of termx in sidebar order: identifier, title, kind (claude, shell, background), state (dormant, starting, running, exited), what Claude Code is doing in it when known, which coding agent runs in it when known (agentId: claude-code, codex, gemini-cli...), folder and project, whether a pane shows it, and which one is this session (caller). Never what a terminal printed or the command line of a session.",
             json!({}),
             &[],
             READ,
@@ -1017,7 +1017,7 @@ fn run_tool_now(
                 .iter()
                 .map(|s| {
                     format!(
-                        "- {} {} {} {}{} in {}{}{}",
+                        "- {} {} {} {}{}{} in {}{}{}",
                         s.id,
                         shown_title(&s.title),
                         s.kind.as_str(),
@@ -1025,6 +1025,9 @@ fn run_tool_now(
                         s.agent
                             .as_ref()
                             .map(|a| format!(" ({a})"))
+                            .unwrap_or_default(),
+                        termx_protocol::control::agent_id_text(s.agent_id.as_deref())
+                            .map(|id| format!(", agent {id}"))
                             .unwrap_or_default(),
                         shown_path(&s.folder),
                         if s.shown { ", shown" } else { "" },

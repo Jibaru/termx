@@ -981,6 +981,7 @@ impl Controller {
             },
             status: status.to_owned(),
             agent,
+            agent_id: session.agent_id.map(|id| id.as_str().to_owned()),
             folder: self.shown(session.effective_cwd()),
             project: session.project.name.clone(),
             shown: shown.contains(&session.id),
