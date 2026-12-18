@@ -26,6 +26,7 @@ use termx_core::workspace::{
     SessionKey, SessionKind, SessionState, Snapshot,
 };
 
+use termx_core::agent_identity::AgentId;
 use termx_core::claude::{
     Change, Consent, IntegrationError, IntegrationErrorKind, IntegrationStatus, PluginStatus,
 };
@@ -211,6 +212,7 @@ fn running_claude() -> Session {
             Some(1_795_716_005_000),
             1_795_716_005_000,
         )),
+        agent_id: Some(AgentId::ClaudeCode),
         claude_session_id: Some("0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10".to_owned()),
         // The conversation it followed before the user started fresh.
         previous_claude_session_id: Some("5c1f2a9e-7b44-4d0e-8f3a-6e2b9d1c0a77".to_owned()),
@@ -243,6 +245,7 @@ fn dormant_shell() -> Session {
         // Never used since it was created.
         last_used_at: 1_795_700_000_000,
         agent: None,
+        agent_id: None,
         claude_session_id: None,
         previous_claude_session_id: None,
         warning: None,
@@ -284,6 +287,7 @@ fn failed_claude() -> Session {
             signal: None,
             failure: Some(LaunchFailure::claude_not_found("claude")),
         },
+        agent_id: Some(AgentId::ClaudeCode),
         ..dormant_shell()
     }
 }
@@ -297,6 +301,7 @@ fn blocked_claude() -> Session {
         title: "Claude Code".to_owned(),
         claude_session_id: Some("7d2e4f61-0a9b-4c3d-b5e6-1f2a3b4c5d6e".to_owned()),
         resume_block: Some(ResumeBlock::resume_failed("Claude Code exited with code 1")),
+        agent_id: Some(AgentId::ClaudeCode),
         ..dormant_shell()
     }
 }
@@ -356,6 +361,17 @@ fn reporting_shell() -> Session {
     }
 }
 
+/// A shell where Codex runs, recognised by its process.
+fn codex_shell() -> Session {
+    Session {
+        id: key("s-codex"),
+        state: SessionState::Running,
+        terminal_id: Some(11),
+        agent_id: Some(AgentId::Codex),
+        ..dormant_shell()
+    }
+}
+
 /// Two panes side by side, the second one stacked on an empty third.
 fn layout() -> Layout {
     let mut layout = Layout::default();
@@ -386,6 +402,7 @@ fn snapshot() -> Snapshot {
             failed_claude(),
             killed_shell(),
             reporting_shell(),
+            codex_shell(),
             blocked_claude(),
             elevated_background(),
         ],
@@ -871,6 +888,7 @@ fn contract() -> Value {
                 AgentStatus::Unknown,
             ],
             "agentSource": [AgentSource::Hooks, AgentSource::ProgramStatus],
+            "agentId": AgentId::ALL,
             "resumeBlockKind": resume_block_kinds(),
         },
         // What the frontend sends. The test checks that the Rust side reads

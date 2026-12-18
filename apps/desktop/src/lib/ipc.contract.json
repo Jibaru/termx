@@ -199,6 +199,7 @@
           "program": ""
         },
         "sidebar": {
+          "agent": "name",
           "sort": "manual",
           "visible": true,
           "width": 280
@@ -569,7 +570,10 @@
     "generation": 3,
     "path": "~/.config/termx/config.toml",
     "previewing": false,
-    "setKeys": ["version", "font.size"],
+    "setKeys": [
+      "version",
+      "font.size"
+    ],
     "warnings": [
       {
         "column": null,
@@ -631,6 +635,7 @@
             "program": ""
           },
           "sidebar": {
+            "agent": "name",
             "sort": "manual",
             "visible": true,
             "width": 280
@@ -1001,7 +1006,10 @@
       "generation": 3,
       "path": "~/.config/termx/config.toml",
       "previewing": false,
-      "setKeys": ["version", "font.size"],
+      "setKeys": [
+        "version",
+        "font.size"
+      ],
       "warnings": [
         {
           "column": null,
@@ -1072,10 +1080,17 @@
           "root": "/work/app"
         }
       ],
-      "recentFolders": ["/work/app"],
-      "removed": ["s-killed"],
+      "recentFolders": [
+        "/work/app"
+      ],
+      "removed": [
+        "s-killed"
+      ],
       "revision": 43,
-      "sessionOrder": ["s-claude", "s-shell"],
+      "sessionOrder": [
+        "s-claude",
+        "s-shell"
+      ],
       "sessions": [
         {
           "agent": {
@@ -1089,12 +1104,15 @@
             "status": "waitingForPermission",
             "waitingSince": 1795716005000
           },
+          "agentId": "claude-code",
           "autoTitle": "Fix the login",
           "claudeSessionId": "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
           "command": null,
           "createdAt": 1795716000000,
           "cwd": "/work/app-review",
-          "droppedFlags": ["--dangerously-skip-permissions"],
+          "droppedFlags": [
+            "--dangerously-skip-permissions"
+          ],
           "git": {
             "branch": "review",
             "commit": null,
@@ -1113,7 +1131,10 @@
             "name": "app",
             "root": "/work/app"
           },
-          "resumeArgs": ["--model", "opus"],
+          "resumeArgs": [
+            "--model",
+            "opus"
+          ],
           "resumeBlock": null,
           "state": {
             "status": "running"
@@ -1137,7 +1158,23 @@
     }
   ],
   "enums": {
-    "agentSource": ["hooks", "programStatus"],
+    "agentId": [
+      "claude-code",
+      "codex",
+      "gemini-cli",
+      "copilot",
+      "opencode",
+      "crush",
+      "pi",
+      "amp",
+      "aider",
+      "goose",
+      "cursor"
+    ],
+    "agentSource": [
+      "hooks",
+      "programStatus"
+    ],
     "agentStatus": [
       "working",
       "waitingForPermission",
@@ -1148,8 +1185,18 @@
       "idle",
       "unknown"
     ],
-    "changeStatus": ["modified", "added", "deleted", "renamed", "untracked"],
-    "consent": ["unasked", "accepted", "declined"],
+    "changeStatus": [
+      "modified",
+      "added",
+      "deleted",
+      "renamed",
+      "untracked"
+    ],
+    "consent": [
+      "unasked",
+      "accepted",
+      "declined"
+    ],
     "diagnosticKind": [
       "io",
       "syntax",
@@ -1163,11 +1210,32 @@
       "requiresUser",
       "more"
     ],
-    "diffLineKind": ["context", "add", "del"],
-    "direction": ["row", "column"],
-    "edge": ["left", "right", "top", "bottom", "center"],
-    "entryKind": ["file", "directory", "symlink", "other"],
-    "foundKind": ["file", "directory"],
+    "diffLineKind": [
+      "context",
+      "add",
+      "del"
+    ],
+    "direction": [
+      "row",
+      "column"
+    ],
+    "edge": [
+      "left",
+      "right",
+      "top",
+      "bottom",
+      "center"
+    ],
+    "entryKind": [
+      "file",
+      "directory",
+      "symlink",
+      "other"
+    ],
+    "foundKind": [
+      "file",
+      "directory"
+    ],
     "gitUnavailable": [
       "gitMissing",
       "notARepository",
@@ -1186,17 +1254,67 @@
       "notFound",
       "io"
     ],
-    "launchMode": ["fresh", "resume"],
-    "opened": ["editor", "vscode", "default", "revealed"],
-    "placement": ["before", "after"],
-    "pluginStatus": ["notInstalled", "installed", "outdated", "conflict", "blocked", "error"],
-    "previewKind": ["markdown", "code", "image", "text", "binary", "directory", "pdf"],
-    "projectKind": ["git", "folder"],
-    "resumeBlockKind": ["folderMissing", "conversationNotFound", "resumeFailed", "elevated"],
-    "sessionKind": ["claude", "shell", "background"],
-    "sessionStatus": ["dormant", "starting", "running", "exited"],
-    "severity": ["error", "warning"],
-    "textEncoding": ["utf8", "utf16le", "utf16be"]
+    "launchMode": [
+      "fresh",
+      "resume"
+    ],
+    "opened": [
+      "editor",
+      "vscode",
+      "default",
+      "revealed"
+    ],
+    "placement": [
+      "before",
+      "after"
+    ],
+    "pluginStatus": [
+      "notInstalled",
+      "installed",
+      "outdated",
+      "conflict",
+      "blocked",
+      "error"
+    ],
+    "previewKind": [
+      "markdown",
+      "code",
+      "image",
+      "text",
+      "binary",
+      "directory",
+      "pdf"
+    ],
+    "projectKind": [
+      "git",
+      "folder"
+    ],
+    "resumeBlockKind": [
+      "folderMissing",
+      "conversationNotFound",
+      "resumeFailed",
+      "elevated"
+    ],
+    "sessionKind": [
+      "claude",
+      "shell",
+      "background"
+    ],
+    "sessionStatus": [
+      "dormant",
+      "starting",
+      "running",
+      "exited"
+    ],
+    "severity": [
+      "error",
+      "warning"
+    ],
+    "textEncoding": [
+      "utf8",
+      "utf16le",
+      "utf16be"
+    ]
   },
   "exitEvents": [
     {
@@ -1282,7 +1400,12 @@
   "notificationClicked": {
     "sessionId": "s-claude"
   },
-  "notificationPermission": ["granted", "denied", "prompt", "unbundled"],
+  "notificationPermission": [
+    "granted",
+    "denied",
+    "prompt",
+    "unbundled"
+  ],
   "openedExternal": [
     {
       "opened": "editor"
@@ -1551,7 +1674,9 @@
     "callerId": "s-claude",
     "callerTitle": "Login work",
     "id": 3,
-    "keys": ["enter"],
+    "keys": [
+      "enter"
+    ],
     "sessionId": "s-shell",
     "sessionKind": "shell",
     "sessionProject": "app",
@@ -1608,7 +1733,10 @@
         "root": "/work/notes"
       }
     ],
-    "recentFolders": ["/work/app", "/work/notes"],
+    "recentFolders": [
+      "/work/app",
+      "/work/notes"
+    ],
     "revision": 42,
     "sessions": [
       {
@@ -1623,12 +1751,15 @@
           "status": "waitingForPermission",
           "waitingSince": 1795716005000
         },
+        "agentId": "claude-code",
         "autoTitle": "Fix the login",
         "claudeSessionId": "0b9d6f7e-3c1a-4f3e-9a55-2f6f1f0f8a10",
         "command": null,
         "createdAt": 1795716000000,
         "cwd": "/work/app-review",
-        "droppedFlags": ["--dangerously-skip-permissions"],
+        "droppedFlags": [
+          "--dangerously-skip-permissions"
+        ],
         "git": {
           "branch": "review",
           "commit": null,
@@ -1647,7 +1778,10 @@
           "name": "app",
           "root": "/work/app"
         },
-        "resumeArgs": ["--model", "opus"],
+        "resumeArgs": [
+          "--model",
+          "opus"
+        ],
         "resumeBlock": null,
         "state": {
           "status": "running"
@@ -1659,6 +1793,7 @@
       },
       {
         "agent": null,
+        "agentId": null,
         "autoTitle": null,
         "claudeSessionId": null,
         "command": null,
@@ -1691,6 +1826,7 @@
       },
       {
         "agent": null,
+        "agentId": null,
         "autoTitle": null,
         "claudeSessionId": null,
         "command": "ngrok http 3000",
@@ -1730,6 +1866,7 @@
       },
       {
         "agent": null,
+        "agentId": "claude-code",
         "autoTitle": null,
         "claudeSessionId": null,
         "command": null,
@@ -1768,6 +1905,7 @@
       },
       {
         "agent": null,
+        "agentId": null,
         "autoTitle": null,
         "claudeSessionId": null,
         "command": null,
@@ -1813,6 +1951,7 @@
           "status": "working",
           "waitingSince": null
         },
+        "agentId": null,
         "autoTitle": null,
         "claudeSessionId": null,
         "command": null,
@@ -1845,6 +1984,40 @@
       },
       {
         "agent": null,
+        "agentId": "codex",
+        "autoTitle": null,
+        "claudeSessionId": null,
+        "command": null,
+        "createdAt": 1795700000000,
+        "cwd": "/work/notes",
+        "droppedFlags": [],
+        "git": null,
+        "id": "s-codex",
+        "kind": "shell",
+        "lastActivityAt": 1795700100000,
+        "lastUsedAt": 1795700000000,
+        "liveCwd": null,
+        "name": null,
+        "previousClaudeSessionId": null,
+        "project": {
+          "key": "/work/notes",
+          "kind": "folder",
+          "name": "notes",
+          "root": "/work/notes"
+        },
+        "resumeArgs": [],
+        "resumeBlock": null,
+        "state": {
+          "status": "running"
+        },
+        "taskTitle": "Tidy the notes",
+        "terminalId": 11,
+        "title": "Tidy the notes",
+        "warning": null
+      },
+      {
+        "agent": null,
+        "agentId": "claude-code",
         "autoTitle": null,
         "claudeSessionId": "7d2e4f61-0a9b-4c3d-b5e6-1f2a3b4c5d6e",
         "command": null,
@@ -1880,6 +2053,7 @@
       },
       {
         "agent": null,
+        "agentId": null,
         "autoTitle": null,
         "claudeSessionId": null,
         "command": "sudo tail -f /var/log/system.log",

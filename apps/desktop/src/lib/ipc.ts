@@ -377,6 +377,38 @@ export const AGENT_STATUSES = [
   "unknown",
 ] as const satisfies readonly AgentStatus[];
 
+/**
+ * Which coding agent runs in a session (`agent_identity` on the Rust side):
+ * a short id, never a command line or a path. A newer Rust side may send an
+ * id this list lacks: it is shown as nothing (`agents/identity.ts`).
+ */
+export type AgentId =
+  | "claude-code"
+  | "codex"
+  | "gemini-cli"
+  | "copilot"
+  | "opencode"
+  | "crush"
+  | "pi"
+  | "amp"
+  | "aider"
+  | "goose"
+  | "cursor";
+
+export const AGENT_IDS = [
+  "claude-code",
+  "codex",
+  "gemini-cli",
+  "copilot",
+  "opencode",
+  "crush",
+  "pi",
+  "amp",
+  "aider",
+  "goose",
+  "cursor",
+] as const satisfies readonly AgentId[];
+
 /** What groups sessions in the sidebar. */
 export interface Project {
   /** Sessions with the same key belong together. */
@@ -434,6 +466,12 @@ export interface Session {
   lastUsedAt: number;
   /** What the agent of Claude Code in the session is doing: see `AgentState`. */
   agent: AgentState | null;
+  /**
+   * Which coding agent runs in it, when termx knows: from the hooks of
+   * Claude Code, `OSC 7501`, the foreground process (macOS, Linux) or the
+   * kind of the session. `null` when it does not know: it never guesses.
+   */
+  agentId: AgentId | null;
   /** The conversation Claude Code resumes, once known. */
   claudeSessionId: string | null;
   /**
@@ -1541,7 +1579,13 @@ export interface Config {
   preview: { hover: boolean; hover_delay_ms: number };
   /** How termx tells about sessions, per status (`[alerts]`). */
   alerts: AlertsConfig;
-  sidebar: { width: number; visible: boolean; sort: SidebarSort };
+  /** `agent`: how the coding agent of a session is shown. */
+  sidebar: {
+    width: number;
+    visible: boolean;
+    sort: SidebarSort;
+    agent: "off" | "name" | "logo";
+  };
   /** Only what the file sets: action → chord, `"none"`, or a chord per platform. */
   keybindings: Record<string, string | { macos?: string; windows?: string; linux?: string }>;
   log: { level: "off" | "error" | "warn" | "info" | "debug" | "trace" };

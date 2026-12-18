@@ -1,8 +1,10 @@
 import { createContext, useContext, useSyncExternalStore } from "react";
 
+import type { AgentDisplay } from "../agents/identity";
 import type { PermissionSnapshot } from "../attention/notificationPermission";
 import type { AlertSettings } from "../attention/alertPrefs";
 import type { IntegrationSnapshot } from "../claude/integration";
+import { agentDisplayOf } from "../config/apply";
 import type { Binding, CommandId } from "../keybindings/keybindings";
 import { shortcutOf } from "../keybindings/keybindings";
 import type { ConfigView, SidebarSort, WorkspaceSnapshot } from "../lib/ipc";
@@ -76,6 +78,12 @@ export function useNotificationPermission(): PermissionSnapshot {
 export function useConfigView(): ConfigView | null {
   const { config } = useWorkbench();
   return useSyncExternalStore(config.subscribe, config.getView);
+}
+
+/** How the coding agent of a session is shown (`sidebar.agent`), "name" until the file is read. */
+export function useAgentDisplay(): AgentDisplay {
+  const view = useConfigView();
+  return view ? agentDisplayOf(view.effective.config) : "name";
 }
 
 /**

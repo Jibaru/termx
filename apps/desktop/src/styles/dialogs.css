@@ -406,6 +406,7 @@
 }
 
 .panel-row-project,
+.panel-row-agent,
 .panel-row-age {
   flex: none;
   unicode-bidi: isolate;
@@ -671,6 +672,20 @@
   min-height: 0;
   padding: var(--space-6) var(--space-7) var(--space-7);
   overflow-y: auto;
+}
+
+.settings-about {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 520px;
+}
+
+.settings-about-name {
+  margin: 0;
+  font-size: var(--text-lg);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
 }
 
 .settings-section {

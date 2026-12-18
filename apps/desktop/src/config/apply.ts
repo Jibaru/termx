@@ -1,3 +1,4 @@
+import type { AgentDisplay } from "../agents/identity";
 import { DEFAULT_HOVER_SETTINGS, type HoverSettings } from "../filePreview/hoverStore";
 import {
   type Binding,
@@ -124,4 +125,11 @@ export function hoverSettingsOf(config: Config): HoverSettings {
 /** The sidebar at start, and its width. */
 export function sidebarOf(config: Config): { width: number; visible: boolean } {
   return { width: clampSidebarWidth(config.sidebar.width), visible: config.sidebar.visible };
+}
+
+/** How the coding agent of a session is shown: `sidebar.agent`. */
+export function agentDisplayOf(config: Config): AgentDisplay {
+  // A configuration from an older Rust side has no `sidebar.agent`.
+  const value = (config.sidebar as Partial<Config["sidebar"]> | undefined)?.agent;
+  return value === "off" || value === "logo" ? value : "name";
 }

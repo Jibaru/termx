@@ -7,6 +7,7 @@ import {
   useState,
 } from "react";
 
+import { agentLabel } from "../agents/identity";
 import { viewAgent } from "../attention/agent";
 import {
   type PermissionChoice,
@@ -18,7 +19,7 @@ import type { Session } from "../lib/ipc";
 import { useArmed } from "../lib/useArmed";
 import { springIn } from "../theme/motion";
 import { useNow } from "../workspace/clock";
-import { useShortcut, useWorkbench } from "../workspace/context";
+import { useAgentDisplay, useShortcut, useWorkbench } from "../workspace/context";
 import { relativeTime } from "../workspace/describe";
 import { usePermissionPrompt } from "./usePermissionPrompt";
 
@@ -191,12 +192,19 @@ function WaitingItem({
   onOpen: (reply: boolean) => void;
 }) {
   const now = useNow();
+  const agentDisplay = useAgentDisplay();
   const view = viewAgent(session.agent);
   const prompt = usePermissionPrompt(session);
   if (!view) return null;
   const since = view.waitingSince ?? view.since;
   const branch = session.git ? (session.git.branch ?? session.git.commit) : null;
-  const meta = [session.project.name, branch, since === null ? null : relativeTime(now, since)]
+  const agent = agentLabel(session, agentDisplay);
+  const meta = [
+    session.project.name,
+    agent?.name ?? null,
+    branch,
+    since === null ? null : relativeTime(now, since),
+  ]
     .filter((part) => part !== null)
     .join(" · ");
 

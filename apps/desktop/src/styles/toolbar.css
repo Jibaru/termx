@@ -91,6 +91,17 @@
   height: 11px;
 }
 
+.toolbar-agent {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+}
+
+.toolbar-agent-mark {
+  width: 11px;
+  height: 11px;
+}
+
 .toolbar-branch {
   overflow: hidden;
   text-overflow: ellipsis;
