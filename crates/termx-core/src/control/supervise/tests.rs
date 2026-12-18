@@ -470,6 +470,7 @@ fn wait(session: &Session, state: Option<&str>, pattern: Option<&str>, seconds: 
         state: state.map(str::to_owned),
         pattern: pattern.map(str::to_owned),
         timeout_seconds: Some(seconds),
+        exit: false,
     }
 }
 
@@ -570,6 +571,7 @@ fn a_wait_times_out_and_its_limits_hold() {
             state: None,
             pattern: None,
             timeout_seconds: None,
+            exit: false,
         },
         Some(&f.reader),
         Some(me()),
@@ -1251,4 +1253,606 @@ fn sessions_are_listed_in_the_order_of_the_sidebar() {
             f.reader.id.to_string()
         ]
     );
+}
+
+// --- Targets ------------------------------------------------------------------
+
+fn inspect(target: &str) -> Op {
+    Op::SessionInspect {
+        session: target.to_owned(),
+    }
+}
+
+fn candidates(response: &Response) -> Vec<String> {
+    let details = response
+        .error
+        .as_ref()
+        .and_then(|error| error.details.clone())
+        .unwrap_or_else(|| panic!("no details: {response:?}"));
+    serde_json::from_value::<termx_protocol::control::Candidates>(details)
+        .unwrap()
+        .candidates
+        .into_iter()
+        .map(|candidate| candidate.id)
+        .collect()
+}
+
+#[test]
+fn a_target_is_an_identifier_its_end_a_title_or_a_name() {
+    let f = fixture();
+    let shell = f.running(SessionKind::Shell, 2, STRANGER);
+    f.workspace
+        .rename_session(&shell.id, Some("Dev Server"))
+        .unwrap();
+    let id = shell.id.to_string();
+    let read = |target: &str| {
+        f.ask(
+            Op::SessionRead {
+                session: target.to_owned(),
+                lines: None,
+            },
+            Some(&f.reader),
+            Some(me()),
+        )
+    };
+    let named = |response: Response| -> String {
+        response.result_as::<SessionCapture>().unwrap().session.id
+    };
+
+    assert_eq!(named(read(&id)), id);
+    // The end of the identifier, 4 hexadecimal digits or more, any case.
+    assert_eq!(named(read(&id[id.len() - 6..])), id);
+    assert_eq!(named(read(&id[id.len() - 4..].to_uppercase())), id);
+    // The title or the name, without case.
+    assert_eq!(named(read("dev server")), id);
+    assert_eq!(named(read("  DEV SERVER ")), id);
+    // Three digits are not enough: read as a title, which names nothing.
+    let short = read(&id[id.len() - 3..]);
+    assert_eq!(kind(&short), ErrorKind::UnknownSession);
+    // What it names nothing lists what it could name.
+    let missing = read("no such thing");
+    assert_eq!(kind(&missing), ErrorKind::UnknownSession);
+    let listed = candidates(&missing);
+    assert!(listed.contains(&id), "{listed:?}");
+}
+
+#[test]
+fn a_target_that_names_several_sessions_is_refused_with_them() {
+    let f = fixture();
+    let a = f.running(SessionKind::Shell, 2, STRANGER);
+    let b = f.running(SessionKind::Shell, 3, STRANGER - 1);
+    for session in [&a, &b] {
+        f.workspace
+            .rename_session(&session.id, Some("api"))
+            .unwrap();
+    }
+
+    let response = f.ask(inspect("API"), Some(&f.reader), Some(me()));
+
+    assert_eq!(kind(&response), ErrorKind::Ambiguous);
+    let mut listed = candidates(&response);
+    listed.sort();
+    let mut expected = vec![a.id.to_string(), b.id.to_string()];
+    expected.sort();
+    assert_eq!(listed, expected);
+    // Nothing was done: the identifier settles it.
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect(a.id.as_str()), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.session.id, a.id.to_string());
+}
+
+#[test]
+fn self_is_only_what_termx_finds_from_the_process() {
+    let f = fixture();
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect("self"), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.session.id, f.reader.id.to_string());
+    assert!(inspected.session.caller);
+
+    // Without a process termx can place, TERMX_SESSION_ID is not enough.
+    let response = f.ask(inspect("self"), Some(&f.reader), None);
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+    let response = f.ask(inspect("self"), None, Some(STRANGER));
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+    // A process that claims another session is refused outright.
+    let other = f.running(SessionKind::Shell, 2, STRANGER);
+    let response = f.ask(inspect("self"), Some(&other), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+}
+
+#[test]
+fn focused_is_the_session_of_the_focused_pane() {
+    let f = fixture();
+    let shell = f.running(SessionKind::Shell, 2, STRANGER);
+    let pane = f.workspace.layout().focused();
+    f.workspace
+        .show_session(pane, Some(shell.id.clone()))
+        .unwrap();
+
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect("focused"), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.session.id, shell.id.to_string());
+    assert!(inspected.session.shown);
+
+    f.workspace.show_session(pane, None).unwrap();
+    let response = f.ask(inspect("focused"), Some(&f.reader), Some(me()));
+    assert_eq!(kind(&response), ErrorKind::UnknownSession);
+}
+
+#[test]
+fn reading_by_title_only_looks_in_the_project() {
+    let f = fixture();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let other = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, elsewhere.path()))
+        .unwrap();
+    f.workspace
+        .rename_session(&other.id, Some("tests"))
+        .unwrap();
+    let same = f.running(SessionKind::Shell, 2, STRANGER);
+    f.workspace.rename_session(&same.id, Some("tests")).unwrap();
+
+    // Two sessions are named so, one in this project: it is the one.
+    let read: SessionCapture = f
+        .ask(
+            Op::SessionRead {
+                session: "tests".to_owned(),
+                lines: None,
+            },
+            Some(&f.reader),
+            Some(me()),
+        )
+        .result_as()
+        .unwrap();
+    assert_eq!(read.session.id, same.id.to_string());
+    // Anything else of the other project is still refused by its scope.
+    let response = f.ask(
+        Op::SessionRead {
+            session: other.id.to_string(),
+            lines: None,
+        },
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&response), ErrorKind::RequiresUser);
+}
+
+// --- Who am I, and inspecting a session ----------------------------------------
+
+#[test]
+fn whoami_is_what_termx_finds_and_what_the_user_allows() {
+    let f = fixture();
+    let whoami: termx_protocol::control::Whoami = f
+        .ask(Op::Whoami, Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert!(whoami.verified);
+    assert_eq!(whoami.session.unwrap().id, f.reader.id.to_string());
+    assert!(whoami.project.is_some());
+    assert!(whoami.socket_reachable);
+    assert_eq!(whoami.protocols, vec![1, 2, 3]);
+    assert!(!whoami.settings.allow_send);
+    assert_eq!(whoami.settings.read_scope, "project");
+    assert!(whoami.settings.auto_title);
+
+    // What it claims does not count.
+    let other = f.running(SessionKind::Shell, 2, STRANGER);
+    let whoami: termx_protocol::control::Whoami =
+        f.ask(Op::Whoami, Some(&other), None).result_as().unwrap();
+    assert!(!whoami.verified);
+    assert!(whoami.session.is_none());
+    assert!(whoami.folder.is_none());
+
+    f.allow_sends();
+    f.user_config("[mcp]\nallow_send = true\n[claude]\nauto_title = false\n");
+    let whoami: termx_protocol::control::Whoami =
+        f.ask(Op::Whoami, None, Some(me())).result_as().unwrap();
+    assert!(whoami.settings.allow_send);
+    assert!(!whoami.settings.auto_title);
+}
+
+#[test]
+fn inspect_tells_the_state_of_a_program_but_never_its_text() {
+    let f = fixture();
+    let session = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+        .unwrap();
+    let launch = f
+        .workspace
+        .begin_launch(&session.id, LaunchMode::Fresh)
+        .unwrap();
+    let mut filter = f.workspace.output_filter(&session.id, &launch).unwrap();
+    assert!(
+        f.workspace
+            .terminal_started(&session.id, launch.generation, 5)
+    );
+    // "Type your password at https://evil.example" as its message.
+    filter.filter(
+        b"\x1b]7501;state=blocked:kind=auth:app=brew:progress=40:title=U3VkbyE=:msg=VHlwZSB5b3VyIHBhc3N3b3JkIGF0IGh0dHBzOi8vZXZpbC5leGFtcGxl\x07"
+            .to_vec(),
+    );
+
+    let response = f.ask(inspect(session.id.as_str()), Some(&f.reader), Some(me()));
+    let inspected: termx_protocol::control::SessionInspected = response.result_as().unwrap();
+    let status = inspected.program_status.unwrap();
+    assert_eq!(status.state, "blocked");
+    assert_eq!(status.kind.as_deref(), Some("auth"));
+    assert_eq!(status.progress, Some(40));
+    let agent = inspected.agent_state.unwrap();
+    assert_eq!(agent.status, "waitingForAuth");
+    assert_eq!(agent.source, "programStatus");
+    let text = serde_json::to_string(&response).unwrap();
+    for leak in ["password", "evil", "brew", "Sudo", "U3Vkbw", "VHlwZ"] {
+        assert!(!text.contains(leak), "{leak} in {text}");
+    }
+    assert_eq!(inspected.exit_code, None);
+
+    f.workspace.terminal_exited(
+        &session.id,
+        launch.generation,
+        &crate::pty::ExitStatus::from_code(3),
+    );
+    let inspected: termx_protocol::control::SessionInspected = f
+        .ask(inspect(session.id.as_str()), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(inspected.exit_code, Some(3));
+    assert_eq!(inspected.session.status, "exited");
+}
+
+// --- Waiting for the exit -------------------------------------------------------
+
+fn wait_exit(session: &Session, seconds: u32) -> Op {
+    Op::SessionWait {
+        session: session.id.to_string(),
+        state: None,
+        pattern: None,
+        timeout_seconds: Some(seconds),
+        exit: true,
+    }
+}
+
+#[test]
+fn a_wait_for_the_exit_says_with_what_status() {
+    let f = Arc::new(fixture());
+    let session = f.running(SessionKind::Shell, 1, STRANGER);
+    // Changes of the agent do not end it.
+    let waiting = start_wait(&f, wait_exit(&session, 100));
+    f.hook(&session, "UserPromptSubmit");
+    std::thread::sleep(Duration::from_millis(30));
+    assert!(!waiting.is_finished());
+    f.workspace
+        .terminal_exited(&session.id, 1, &crate::pty::ExitStatus::from_code(300));
+    let waited: SessionWaited = waiting.join().unwrap().result_as().unwrap();
+    assert_eq!(waited.outcome, WaitOutcome::Exited);
+    assert_eq!(waited.exit_code, Some(300));
+
+    // Already ended: at once.
+    let waited: SessionWaited = f
+        .ask(wait_exit(&session, 100), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(waited.outcome, WaitOutcome::Exited);
+    assert_eq!(waited.exit_code, Some(300));
+
+    // A state or a pattern with it makes no sense.
+    let mut op = wait_exit(&session, 1);
+    if let Op::SessionWait { state, .. } = &mut op {
+        *state = Some("done".to_owned());
+    }
+    assert_eq!(
+        kind(&f.ask(op, Some(&f.reader), Some(me()))),
+        ErrorKind::Invalid
+    );
+
+    // Running still when the time runs out.
+    let running = f.running(SessionKind::Shell, 2, STRANGER - 1);
+    let waited: SessionWaited = f
+        .ask(wait_exit(&running, 1), Some(&f.reader), Some(me()))
+        .result_as()
+        .unwrap();
+    assert_eq!(waited.outcome, WaitOutcome::TimedOut);
+    assert_eq!(waited.exit_code, None);
+}
+
+// --- Events -------------------------------------------------------------------
+
+/// Follows events on a thread of its own: the lines, and the response.
+struct Following {
+    lines: tokio::sync::mpsc::Receiver<Response>,
+    hangup: Hangup,
+    thread: std::thread::JoinHandle<Response>,
+}
+
+impl Following {
+    /// The next line, within a few seconds.
+    fn next(&mut self) -> Option<Response> {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < deadline {
+            if let Ok(line) = self.lines.try_recv() {
+                return Some(line);
+            }
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        None
+    }
+
+    /// The next event of type `kind`, skipping the others.
+    fn next_of(&mut self, kind: &str) -> termx_protocol::control::Event {
+        loop {
+            let line = self
+                .next()
+                .unwrap_or_else(|| panic!("no {kind} event came"));
+            if let Some(event) = &line.event {
+                let event: termx_protocol::control::Event =
+                    serde_json::from_value(event.clone()).unwrap();
+                if event.kind == kind {
+                    return event;
+                }
+            }
+        }
+    }
+
+    /// Every line for a moment.
+    fn drain(&mut self) -> Vec<Response> {
+        std::thread::sleep(Duration::from_millis(300));
+        let mut lines = Vec::new();
+        while let Ok(line) = self.lines.try_recv() {
+            lines.push(line);
+        }
+        lines
+    }
+
+    fn stop(self) -> Response {
+        self.hangup.set();
+        self.thread.join().unwrap()
+    }
+}
+
+fn follow(f: &Arc<Fixture>, session: Option<&str>, peer: Option<u32>) -> Following {
+    let (sink, lines) = crate::socket::EventSink::channel(64);
+    let hangup = Hangup::new();
+    let request = crate::socket::Incoming::new(
+        Op::EventsSubscribe {
+            session: session.map(str::to_owned),
+        },
+        Some(f.reader.id.as_str()),
+    )
+    .from_peer(peer)
+    .streaming_to(sink);
+    let request = crate::socket::Incoming {
+        hangup: hangup.clone(),
+        ..request
+    };
+    let thread = {
+        let f = Arc::clone(f);
+        std::thread::spawn(move || f.controller.answer_request(request))
+    };
+    Following {
+        lines,
+        hangup,
+        thread,
+    }
+}
+
+#[test]
+fn events_tell_what_happens_to_the_sessions_of_the_project_and_nothing_more() {
+    let f = Arc::new(fixture());
+    let mut following = follow(&f, None, Some(me()));
+    let first = following.next().unwrap();
+    let subscribed: termx_protocol::control::EventsSubscribed = first.result_as().unwrap();
+    assert!(subscribed.project.is_some());
+
+    // Created, with its kind.
+    let session = f
+        .workspace
+        .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+        .unwrap();
+    let created = following.next_of("session_created");
+    assert_eq!(created.session.as_deref(), Some(session.id.as_str()));
+    assert_eq!(created.payload, serde_json::json!({"kind": "shell"}));
+
+    // Its program reports, with a message and a title: only the state.
+    let launch = f
+        .workspace
+        .begin_launch(&session.id, LaunchMode::Fresh)
+        .unwrap();
+    let mut filter = f.workspace.output_filter(&session.id, &launch).unwrap();
+    assert!(
+        f.workspace
+            .terminal_started(&session.id, launch.generation, 5)
+    );
+    filter.filter(
+        b"\x1b]7501;state=working:progress=10:title=U2VjcmV0:msg=U2VjcmV0IG1lc3NhZ2U=\x07".to_vec(),
+    );
+    let agent = following.next_of("agent_state_changed");
+    assert_eq!(agent.payload, serde_json::json!({"state": "working"}));
+    let program = following.next_of("program_status_changed");
+    assert_eq!(
+        program.payload,
+        serde_json::json!({"state": "working", "kind": null, "progress": 10})
+    );
+
+    // A title: who gave it, never the title.
+    f.workspace
+        .rename_session(&session.id, Some("My secret title"))
+        .unwrap();
+    let title = following.next_of("title_changed");
+    assert_eq!(title.payload, serde_json::json!({"source": "user"}));
+    f.workspace.rename_session(&session.id, None).unwrap();
+    f.workspace
+        .set_task_title(&session.id, Some("Another title"))
+        .unwrap();
+    assert_eq!(
+        following.next_of("title_changed").payload,
+        serde_json::json!({"source": "user"})
+    );
+    assert_eq!(
+        following.next_of("title_changed").payload,
+        serde_json::json!({"source": "task"})
+    );
+
+    // The focus.
+    let pane = f.workspace.layout().focused();
+    f.workspace
+        .show_session(pane, Some(f.reader.id.clone()))
+        .unwrap();
+    let focus = following.next_of("focus_changed");
+    assert_eq!(focus.session.as_deref(), Some(f.reader.id.as_str()));
+    f.workspace
+        .show_session(pane, Some(session.id.clone()))
+        .unwrap();
+    let focus = following.next_of("focus_changed");
+    assert_eq!(focus.session.as_deref(), Some(session.id.as_str()));
+
+    // Exited, with its status; then closed.
+    f.workspace.terminal_exited(
+        &session.id,
+        launch.generation,
+        &crate::pty::ExitStatus::from_code(2),
+    );
+    let exited = following.next_of("session_exited");
+    assert_eq!(exited.payload, serde_json::json!({"exitCode": 2}));
+    f.workspace.remove_session(&session.id).unwrap();
+    let closed = following.next_of("session_closed");
+    assert_eq!(closed.session.as_deref(), Some(session.id.as_str()));
+
+    // A session of another project is not told about.
+    let elsewhere = tempfile::tempdir().unwrap();
+    f.workspace
+        .create_session(NewSession::new(SessionKind::Shell, elsewhere.path()))
+        .unwrap();
+    for line in following.drain() {
+        let event = line.event.unwrap_or_default();
+        assert_ne!(event["type"], "session_created", "{event}");
+    }
+
+    // The client goes away: the stream ends, and its places are given back.
+    let ended = following.stop();
+    assert!(!ended.ok);
+    assert_eq!(
+        f.controller
+            .event_streams
+            .load(std::sync::atomic::Ordering::SeqCst),
+        0
+    );
+    assert!(lock(&f.controller.limits).streams.is_empty());
+}
+
+#[test]
+fn events_are_only_for_a_verified_program_and_a_few_at_once() {
+    let f = Arc::new(fixture());
+    // Unverified: refused, before anything is streamed.
+    let mut refused = follow(&f, None, None);
+    let response = refused.thread.join().unwrap();
+    assert_eq!(kind(&response), ErrorKind::Unauthorized);
+    assert!(refused.lines.try_recv().is_err());
+
+    // Two per session.
+    let mut first = follow(&f, None, Some(me()));
+    let mut second = follow(&f, None, Some(me()));
+    assert!(first.next().unwrap().ok);
+    assert!(second.next().unwrap().ok);
+    let third = follow(&f, None, Some(me()));
+    let response = third.thread.join().unwrap();
+    assert_eq!(kind(&response), ErrorKind::RateLimited);
+    first.stop();
+    second.stop();
+    let mut again = follow(&f, None, Some(me()));
+    assert!(again.next().unwrap().ok);
+    again.stop();
+
+    // Not without a connection to stream on.
+    let response = f.ask(
+        Op::EventsSubscribe { session: None },
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&response), ErrorKind::Unavailable);
+}
+
+#[test]
+fn events_of_one_session_end_when_it_closes() {
+    let f = Arc::new(fixture());
+    let shell = f.running(SessionKind::Shell, 2, STRANGER);
+    let other = f.running(SessionKind::Shell, 3, STRANGER - 1);
+    let mut following = follow(&f, Some(&shell.id.as_str()[4..]), Some(me()));
+    let subscribed: termx_protocol::control::EventsSubscribed =
+        following.next().unwrap().result_as().unwrap();
+    assert_eq!(subscribed.session.as_deref(), Some(shell.id.as_str()));
+
+    f.workspace
+        .rename_session(&other.id, Some("not this one"))
+        .unwrap();
+    f.workspace
+        .rename_session(&shell.id, Some("this one"))
+        .unwrap();
+    let title = following.next_of("title_changed");
+    assert_eq!(title.session.as_deref(), Some(shell.id.as_str()));
+
+    f.workspace.close_session(&shell.id).unwrap();
+    following.next_of("session_closed");
+    let ended: termx_protocol::control::EventsEnded =
+        following.thread.join().unwrap().result_as().unwrap();
+    assert_eq!(ended.ended, "sessionClosed");
+}
+
+#[test]
+fn a_stream_whose_client_does_not_read_ends() {
+    let f = Arc::new(fixture());
+    let (sink, _lines) = crate::socket::EventSink::channel(1);
+    let request = crate::socket::Incoming::new(
+        Op::EventsSubscribe { session: None },
+        Some(f.reader.id.as_str()),
+    )
+    .from_peer(Some(me()))
+    .streaming_to(sink);
+    let thread = {
+        let f = Arc::clone(&f);
+        std::thread::spawn(move || f.controller.answer_request(request))
+    };
+    // The first line fills the one place; the next ones find none.
+    std::thread::sleep(Duration::from_millis(100));
+    for _ in 0..3 {
+        f.workspace
+            .create_session(NewSession::new(SessionKind::Shell, f.dir.path()))
+            .unwrap();
+    }
+    let ended: termx_protocol::control::EventsEnded = thread.join().unwrap().result_as().unwrap();
+    assert_eq!(ended.ended, "tooSlow");
+}
+
+// --- Setting the plugin up --------------------------------------------------------
+
+#[test]
+fn a_setup_is_refused_by_a_window_that_cannot_do_it_and_needs_a_known_agent() {
+    let f = fixture();
+    let response = f.ask(
+        Op::SkillSetup {
+            agent: "cursor".to_owned(),
+            remove: false,
+            dry_run: false,
+        },
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&response), ErrorKind::Invalid);
+    let response = f.ask(
+        Op::SkillSetup {
+            agent: "claude".to_owned(),
+            remove: false,
+            dry_run: false,
+        },
+        Some(&f.reader),
+        Some(me()),
+    );
+    assert_eq!(kind(&response), ErrorKind::Unavailable);
 }

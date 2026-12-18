@@ -1138,6 +1138,7 @@ fn run_tool_now(
                     state: text_arg(arguments, "state")?,
                     pattern: text_arg(arguments, "pattern")?,
                     timeout_seconds: number_arg(arguments, "timeout_seconds")?,
+                    exit: false,
                 },
             )?;
             let text = match (&waited.outcome, &waited.matched) {

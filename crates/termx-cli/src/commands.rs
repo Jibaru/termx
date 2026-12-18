@@ -628,6 +628,7 @@ fn session(command: SessionCommand, termx: Option<&Termx>) -> Answer {
                     state,
                     pattern,
                     timeout_seconds: Some(timeout),
+                    exit: false,
                 },
             )?)?;
             let mut printed = Printed::new(json, describe_wait(&waited));

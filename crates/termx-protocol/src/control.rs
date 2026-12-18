@@ -1,5 +1,6 @@
-//! What the version 2 operations of the protocol answer: the `result` of a
-//! [`Response`](crate::Response), and the arguments they share.
+//! What the version 2 and 3 operations of the protocol answer: the
+//! `result` (and the `event`) of a [`Response`](crate::Response), and the
+//! arguments they share.
 //!
 //! These are the operations of the `termx` command and of its MCP server:
 //! reading and changing the configuration, themes and key bindings,
@@ -8,7 +9,9 @@
 //! the line [`SessionWaited`] matched carry what a terminal printed, as
 //! plain text; [`SessionSend`](crate::Op::SessionSend) is the only way to
 //! type into a terminal, and only once the user allowed it. Nothing here
-//! carries the content of a file or a secret of termx.
+//! carries the content of a file or a secret of termx. [`Event`]s,
+//! [`SessionInspected`] and [`Whoami`] are metadata only: no output, no
+//! text a program chose (the title it sets, the message of its status).
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -415,6 +418,10 @@ pub struct SessionWaited {
     pub matched: Option<String>,
     /// How long it waited, in milliseconds.
     pub waited_ms: u64,
+    /// The status the program ended with, for [`WaitOutcome::Exited`];
+    /// `None` when a signal ended it or it is not known (version 3).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<u32>,
 }
 
 /// The answer to `sessionSend`: the user allowed it, and it was typed.
@@ -437,6 +444,238 @@ pub struct OpenedPreview {
     /// The line it is scrolled to.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line: Option<u32>,
+}
+
+/// The ways an operation on another session may name it, as the guide
+/// lists them: `(form, what it names)`. Resolved by termx before anything
+/// is done; a form that names no session, or more than one, is refused
+/// (`unknownSession`, `ambiguous`) with the sessions it could mean.
+pub const TARGET_FORMS: &[(&str, &str)] = &[
+    (
+        "s-0123456789abcdef",
+        "the session with this identifier, as `termx session list` prints it",
+    ),
+    (
+        "89abcdef",
+        "the one session whose identifier ends with these hexadecimal digits (4 or more)",
+    ),
+    (
+        "\"Dev server\"",
+        "the one session with this title or name, compared without case",
+    ),
+    (
+        "self",
+        "the session this program runs in, as termx finds it from the processes; never from TERMX_SESSION_ID",
+    ),
+    ("focused", "the session the focused pane shows"),
+];
+
+/// The fewest hexadecimal digits of an identifier a target may give.
+pub const MIN_TARGET_SUFFIX: usize = 4;
+
+/// The most sessions listed in the `candidates` of a target that names
+/// none or several.
+pub const MAX_CANDIDATES: usize = 20;
+
+/// A session a target could mean.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidate {
+    /// Its identifier.
+    pub id: String,
+    /// Its title.
+    pub title: String,
+    /// Its project.
+    pub project: String,
+}
+
+/// The details of `unknownSession` and `ambiguous` for a target.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Candidates {
+    /// The sessions the target could mean, at most [`MAX_CANDIDATES`]:
+    /// those it matches when it is ambiguous, else every session it may
+    /// name.
+    pub candidates: Vec<Candidate>,
+}
+
+/// The answer to `whoami`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Whoami {
+    /// The session the program runs in, as termx found it from its
+    /// process; `None` when it could not ([`verified`](Self::verified) is
+    /// then `false`).
+    pub session: Option<SessionInfo>,
+    /// Whether termx found the session from the process that asked. An
+    /// unverified program has no `self`, and may not read, wait on or
+    /// follow sessions.
+    pub verified: bool,
+    /// The project of the session, when it is verified.
+    pub project: Option<String>,
+    /// Its folder, with the home directory as `~`, when it is verified.
+    pub folder: Option<String>,
+    /// The version of termx.
+    pub termx_version: String,
+    /// Every version of the protocol it speaks.
+    pub protocols: Vec<u32>,
+    /// Whether termx answered: always `true` in an answer of termx; the
+    /// `termx` command sets it `false` when it could not reach termx.
+    pub socket_reachable: bool,
+    /// What the user allows tools to do.
+    pub settings: WhoamiSettings,
+}
+
+/// What the user allows tools to do: settings only the user changes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WhoamiSettings {
+    /// Typing into other sessions is on (`mcp.allow_send`, confirmed in
+    /// the window); every send still waits for the user to allow it.
+    pub allow_send: bool,
+    /// Which sessions may be read: `project` or `all` (`mcp.read_scope`,
+    /// `all` once confirmed in the window).
+    pub read_scope: String,
+    /// Whether a program may title its own session (`claude.auto_title`).
+    pub auto_title: bool,
+}
+
+/// What the agent of a session does, as termx follows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentDetail {
+    /// As [`SessionInfo::agent`] names it.
+    pub status: String,
+    /// Where it comes from: `hooks` (of Claude Code) or `programStatus`
+    /// (`OSC 7501`).
+    pub source: String,
+    /// Since when, in milliseconds since 1970.
+    pub since: u64,
+    /// Since when it waits for the user, while it does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_since: Option<u64>,
+    /// termx can no longer vouch for it: the status is then `unknown`.
+    #[serde(default)]
+    pub stale: bool,
+}
+
+/// What a program last reported with `OSC 7501`, without its title or
+/// message: only what termx parsed into known values.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProgramStatus {
+    /// `idle`, `working`, `blocked`, `done` or `error`.
+    pub state: String,
+    /// What a `blocked` program waits for: `permission`, `question` or
+    /// `auth`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<String>,
+    /// How far along it is, 0 to 100, when it said so.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<u8>,
+}
+
+/// The answer to `sessionInspect`: a [`SessionInfo`] and more.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SessionInspected {
+    /// The session.
+    #[serde(flatten)]
+    pub session: SessionInfo,
+    /// What its agent does, when anything reported it.
+    #[serde(default)]
+    pub agent_state: Option<AgentDetail>,
+    /// What its program last reported with `OSC 7501`, while that is what
+    /// termx shows for it.
+    #[serde(default)]
+    pub program_status: Option<ProgramStatus>,
+    /// The status its program ended with, once it exited; `None` when a
+    /// signal ended it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub exit_code: Option<u32>,
+}
+
+/// The types of [`Event`], as they are sent.
+pub const EVENT_TYPES: &[&str] = &[
+    "session_created",
+    "session_closed",
+    "session_exited",
+    "agent_state_changed",
+    "program_status_changed",
+    "title_changed",
+    "focus_changed",
+];
+
+/// One thing that happened, as `eventsSubscribe` streams it: metadata
+/// only, never output, text a program chose, the clipboard or a link.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Event {
+    /// One of [`EVENT_TYPES`].
+    #[serde(rename = "type")]
+    pub kind: String,
+    /// When termx saw it, in milliseconds since 1970.
+    pub at: u64,
+    /// The session it is about; `None` for `focus_changed` to a session
+    /// the subscriber may not follow, or to no session.
+    pub session: Option<String>,
+    /// What changed: `{exitCode}` for `session_exited`, `{state}` for
+    /// `agent_state_changed`, `{state, kind, progress}` for
+    /// `program_status_changed`, `{source}` (`user` or `task`) for
+    /// `title_changed`, `{}` otherwise.
+    pub payload: Value,
+}
+
+/// The first answer to `eventsSubscribe`: what is followed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EventsSubscribed {
+    /// The project whose sessions are followed; `None` for every session
+    /// (`mcp.read_scope = "all"`).
+    pub project: Option<String>,
+    /// The one session followed, when one was asked for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub session: Option<String>,
+}
+
+/// The last answer to `eventsSubscribe`, when termx ends the stream.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EventsEnded {
+    /// Why: `sessionClosed` (the one session followed was closed),
+    /// `quitting`, or `tooSlow` (the client did not read its events).
+    pub ended: String,
+}
+
+/// The most event streams at once, all sessions together.
+pub const MAX_EVENT_STREAMS: usize = 8;
+
+/// The most event streams of one session at once.
+pub const MAX_EVENT_STREAMS_PER_CALLER: usize = 2;
+
+/// The agents `skillSetup` knows.
+pub const SKILL_AGENTS: &[&str] = &["claude"];
+
+/// How long the user has to answer a `skillSetup`, in seconds.
+pub const SKILL_CONFIRM_SECONDS: u32 = 120;
+
+/// One change `skillSetup` makes, or would make.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillChange {
+    /// The file or folder, with the home directory as `~`.
+    pub path: String,
+    /// What changes in it.
+    pub description: String,
+}
+
+/// The answer to `skillSetup`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillChanged {
+    /// The agent.
+    pub agent: String,
+    /// `setup` or `remove`.
+    pub action: String,
+    /// Whether anything was written: `false` for a dry run.
+    pub applied: bool,
+    /// What changes (a dry run), or changed. Empty when nothing would.
+    pub changes: Vec<SkillChange>,
 }
 
 /// The details of `requiresUser`.
@@ -565,6 +804,7 @@ mod tests {
                 state: None,
                 pattern: Some("ready".to_owned()),
                 timeout_seconds: Some(5),
+                exit: false,
             }
         );
         let op: Op = serde_json::from_value(serde_json::json!({
@@ -597,6 +837,110 @@ mod tests {
         for (name, typed) in SEND_KEYS {
             assert!(!typed.is_empty() && typed.len() <= 3, "{name}");
         }
+    }
+
+    #[test]
+    fn version_3_operations_say_so_and_version_2_ones_stay_version_2() {
+        assert_eq!(Op::Whoami.version(), 3);
+        assert_eq!(
+            Op::SessionInspect {
+                session: "self".to_owned()
+            }
+            .version(),
+            3
+        );
+        assert_eq!(Op::EventsSubscribe { session: None }.version(), 3);
+        let wait = |exit| Op::SessionWait {
+            session: "s-1".to_owned(),
+            state: None,
+            pattern: None,
+            timeout_seconds: None,
+            exit,
+        };
+        // A version 2 termx would ignore `exit` and wait for any change:
+        // a wait for the exit is only ever sent as version 3.
+        assert_eq!(wait(true).version(), 3);
+        assert_eq!(wait(false).version(), 2);
+        assert_eq!(
+            serde_json::to_value(Request::new("t", wait(false))).unwrap(),
+            serde_json::json!({"v": 2, "ticket": "t", "op": "sessionWait", "session": "s-1"})
+        );
+        assert_eq!(Op::SessionList.version(), 2);
+        // Every name of version 2 is a name of version 3.
+        for name in Op::names(2) {
+            assert!(Op::names(3).contains(name), "{name}");
+        }
+        for name in Op::names(3) {
+            let known = serde_json::from_value::<Op>(serde_json::json!({ "op": name }));
+            if let Err(error) = known {
+                assert!(
+                    !error.to_string().contains("unknown variant"),
+                    "{name}: {error}"
+                );
+            }
+        }
+        let op: Op = serde_json::from_value(serde_json::json!({
+            "op": "skillSetup", "agent": "claude", "remove": true, "dryRun": true
+        }))
+        .unwrap();
+        assert_eq!(
+            op,
+            Op::SkillSetup {
+                agent: "claude".to_owned(),
+                remove: true,
+                dry_run: true
+            }
+        );
+    }
+
+    #[test]
+    fn events_are_lines_of_their_own_with_metadata_only() {
+        let event = Event {
+            kind: "title_changed".to_owned(),
+            at: 5,
+            session: Some("s-1".to_owned()),
+            payload: serde_json::json!({"source": "task"}),
+        };
+        let line = Response::with_event(&event).to_line();
+        let read: serde_json::Value = serde_json::from_slice(&line).unwrap();
+        assert_eq!(
+            read,
+            serde_json::json!({"v": 3, "ok": true, "event": {
+                "type": "title_changed", "at": 5, "session": "s-1", "payload": {"source": "task"}
+            }})
+        );
+        let read: Response = serde_json::from_slice(&line).unwrap();
+        assert!(read.result.is_none());
+        // An older client that knows no `event` still reads the line.
+        let inspected = SessionInspected {
+            session: SessionInfo {
+                id: "s-1".to_owned(),
+                title: "t".to_owned(),
+                kind: SessionKind::Shell,
+                status: "exited".to_owned(),
+                agent: None,
+                folder: "~".to_owned(),
+                project: "p".to_owned(),
+                shown: false,
+                caller: false,
+                user_named: false,
+            },
+            agent_state: None,
+            program_status: Some(ProgramStatus {
+                state: "blocked".to_owned(),
+                kind: Some("auth".to_owned()),
+                progress: Some(40),
+            }),
+            exit_code: Some(3),
+        };
+        let value = serde_json::to_value(&inspected).unwrap();
+        assert_eq!(value["id"], "s-1");
+        assert_eq!(value["programStatus"]["kind"], "auth");
+        assert_eq!(value["exitCode"], 3);
+        assert_eq!(
+            serde_json::from_value::<SessionInspected>(value).unwrap(),
+            inspected
+        );
     }
 
     #[test]

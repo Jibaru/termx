@@ -205,7 +205,7 @@ fn a_future_version_is_refused_with_the_versions_termx_speaks() {
 
     let answers = exchange(
         &running.server,
-        &[format!(r#"{{"v":3,"ticket":"{ticket}","op":"ping"}}"#)],
+        &[format!(r#"{{"v":4,"ticket":"{ticket}","op":"ping"}}"#)],
     );
 
     assert_eq!(answers[0]["error"]["kind"], "unsupportedVersion");
@@ -213,7 +213,7 @@ fn a_future_version_is_refused_with_the_versions_termx_speaks() {
         answers[0]["error"]["message"]
             .as_str()
             .unwrap()
-            .contains("1 and 2")
+            .contains("1, 2 and 3")
     );
 }
 
@@ -253,6 +253,6 @@ fn a_ping_says_which_versions_termx_speaks() {
         Request::new(running.server.ticket(), Op::Ping),
     );
 
-    assert_eq!(pong.protocol, Some(2));
-    assert_eq!(pong.protocols, Some(vec![1, 2]));
+    assert_eq!(pong.protocol, Some(3));
+    assert_eq!(pong.protocols, Some(vec![1, 2, 3]));
 }
