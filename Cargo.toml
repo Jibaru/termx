@@ -3,16 +3,16 @@ resolver = "3"
 members = ["crates/*", "apps/desktop/src-tauri"]
 
 [workspace.package]
-version = "0.3.2"
+version = "0.4.0"
 edition = "2024"
 license = "MIT"
 repository = "https://github.com/Jibaru/termx"
 
 [workspace.dependencies]
-termx-claude = { path = "crates/termx-claude", version = "0.3.2" }
-termx-config = { path = "crates/termx-config", version = "0.3.2" }
-termx-core = { path = "crates/termx-core", version = "0.3.2" }
-termx-protocol = { path = "crates/termx-protocol", version = "0.3.2" }
+termx-claude = { path = "crates/termx-claude", version = "0.4.0" }
+termx-config = { path = "crates/termx-config", version = "0.4.0" }
+termx-core = { path = "crates/termx-core", version = "0.4.0" }
+termx-protocol = { path = "crates/termx-protocol", version = "0.4.0" }
 
 [workspace.lints.rust]
 unsafe_code = "warn"
